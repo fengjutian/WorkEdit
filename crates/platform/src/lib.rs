@@ -13395,12 +13395,42 @@ fn push_tab_bar(
                 viewport,
             );
         }
+        // A page of the editor is marked with what it is: the settings have
+        // the gear in front of their name, the way VS Code draws them.
+        let mark = if item.kind == TabKind::Settings {
+            Some(icons::Icon::Settings)
+        } else {
+            None
+        };
+        let mark_room = if mark.is_some() { shell::ICON_ROOM } else { 0.0 };
         let text = Rect::new(
-            rect.origin.x + shell::TAB_PADDING,
+            rect.origin.x + shell::TAB_PADDING + mark_room,
             rect.origin.y + 7.0,
-            (rect.size.width - shell::TAB_PADDING * 2.0 - shell::CLOSE_ROOM).max(1.0),
+            (rect.size.width
+                - shell::TAB_PADDING * 2.0
+                - shell::CLOSE_ROOM
+                - mark_room)
+                .max(1.0),
             20.0,
         );
+        if let Some(mark) = mark {
+            icons::draw(
+                scene,
+                viewport,
+                Rect::new(
+                    rect.origin.x + shell::TAB_PADDING,
+                    rect.origin.y + 9.0,
+                    14.0,
+                    14.0,
+                ),
+                mark,
+                if item.active {
+                    theme.window.tab_active_foreground
+                } else {
+                    theme.window.tab_inactive_foreground
+                },
+            );
+        }
         scene.push_text(
             item.title.clone(),
             text,

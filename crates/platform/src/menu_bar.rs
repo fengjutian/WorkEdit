@@ -581,6 +581,11 @@ mod tests {
         Rect::new(0.0, 0.0, 800.0, 600.0)
     }
 
+    /// The colors of the window, as the theme that is in force has them.
+    fn theme() -> Palette {
+        crate::theme::builtin::registry().default_theme().palette
+    }
+
     #[test]
     fn the_bar_shows_the_titles_of_the_menus() {
         let laid_out = items(bar());
@@ -737,7 +742,7 @@ mod tests {
         let mut scene = FrameScene::default();
         let mut measurer = MonospaceMeasurer::new(8.0);
 
-        draw_menu(&mut scene, viewport(), bar(), &menu, &mut measurer);
+        draw_menu(&mut scene, viewport(), bar(), &menu, &mut measurer, &theme());
 
         // The ground of the menu is drawn where the menu is.
         let rect = menu_rect(bar(), &menu, viewport());

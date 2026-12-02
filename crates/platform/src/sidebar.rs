@@ -523,7 +523,7 @@ mod tests {
         );
         // The mark of the file is drawn in the colour of its kind, as a glyph
         // of the icon font.
-        let code = file_icons::color_of(file_icons::Kind::Code);
+        let code = file_icons::color_of(file_icons::Kind::Code, &theme());
         assert!(
             scene
                 .glyph_runs

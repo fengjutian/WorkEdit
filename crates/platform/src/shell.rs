@@ -12,7 +12,7 @@ use std::path::Path;
 
 use codeweaver_render::{Point, Rect};
 use codeweaver_ui::TextMeasurer;
-use codeweaver_workbench::{Tab, TabId};
+use codeweaver_workbench::{Tab, TabId, TabKind};
 
 /// The padding on both sides of the text of a tab.
 pub const TAB_PADDING: f32 = 12.0;
@@ -22,12 +22,19 @@ pub const DIRTY_SPACE: f32 = 12.0;
 pub const CLOSE_ROOM: f32 = 20.0;
 /// The size of the close button itself.
 pub const CLOSE_SIZE: f32 = 14.0;
+/// The room the mark of a page takes in the tab.
+pub const ICON_ROOM: f32 = 18.0;
 
 /// One tab of the strip, and where it is drawn.
 #[derive(Clone, Debug)]
 pub struct TabItem {
     pub id: TabId,
     pub title: String,
+    /// What kind of thing the tab shows.
+    ///
+    /// A page of the editor is not a file, and it is drawn with the mark of
+    /// what it is.
+    pub kind: TabKind,
     /// Whether the tab has changes that are not on disk yet.
     pub dirty: bool,
     /// Whether the tab is the one on screen.
@@ -71,13 +78,15 @@ impl TabStrip {
             let width = TAB_PADDING * 2.0
                 + CLOSE_ROOM
                 + measurer.measure(&tab.title, 13.0).width
-                + if *dirty { DIRTY_SPACE } else { 0.0 };
+                + if *dirty { DIRTY_SPACE } else { 0.0 }
+                + if tab.kind == TabKind::Settings { ICON_ROOM } else { 0.0 };
             if x + width > strip.origin.x + strip.size.width {
                 break;
             }
             items.push(TabItem {
                 id: tab.id,
                 title: tab.title.clone(),
+                kind: tab.kind,
                 dirty: *dirty,
                 active: index == active,
                 rect: Rect::new(x, strip.origin.y, width, strip.size.height),

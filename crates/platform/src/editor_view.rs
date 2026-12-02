@@ -1157,7 +1157,7 @@ mod tests {
 
         let mut scene = FrameScene::default();
         let mut measurer = MonospaceMeasurer::new(10.0);
-        let theme = theme();
+        let colors = theme();
         view.draw(
             &mut scene,
             &editor,
@@ -1165,7 +1165,7 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 200.0),
             no_overlay(highlights),
             &mut measurer,
-            &theme,
+            &colors,
         );
 
         let keyword = theme().text.keyword;
@@ -1191,7 +1191,7 @@ mod tests {
         let mut measurer = MonospaceMeasurer::new(10.0);
         let mut overlay = no_overlay(&[]);
         overlay.bracket = Some(closing..closing + 1);
-        let theme = theme();
+        let colors = theme();
         view.draw(
             &mut scene,
             &editor,
@@ -1199,7 +1199,7 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 200.0),
             overlay,
             &mut measurer,
-            &theme,
+            &colors,
         );
 
         assert!(
