@@ -98,7 +98,7 @@ enum Pending {
     Answer(Sender<Result<Value, LspError>>),
     /// A completion is not a JSON-RPC result but a list of items, so it has
     /// its own way in.
-    Completion(Sender<CompletionList>),
+    Completion(Sender<(i64, CompletionList)>),
     /// A formatting answer is a list of edits, and it has to be told apart
     /// from the answers of the other requests.
     Formatting(Sender<Result<Vec<TextEdit>, LspError>>),
@@ -160,9 +160,9 @@ pub struct Client {
     next_id: Arc<Mutex<i64>>,
     pending: Arc<Mutex<HashMap<i64, Pending>>>,
     events: Receiver<LspEvent>,
-    completions: Receiver<CompletionList>,
+    completions: Receiver<(i64, CompletionList)>,
     /// Where the answer of a completion goes.
-    completion_sender: Sender<CompletionList>,
+    completion_sender: Sender<(i64, CompletionList)>,
     responses: Receiver<Result<Value, LspError>>,
     /// Where the answer of an ordinary request goes.
     response_sender: Sender<Result<Value, LspError>>,
@@ -432,7 +432,7 @@ impl Client {
     /// Asks the server what could come next at a place in the document.
     ///
     /// The answer arrives later: it is in [`Client::drain_completions`].
-    pub fn request_completion(&self, uri: &str, position: Position) -> Result<(), LspError> {
+    pub fn request_completion(&self, uri: &str, position: Position) -> Result<i64, LspError> {
         let id = self.next_id();
         self.pending
             .lock()
@@ -448,7 +448,8 @@ impl Client {
                 "position": position,
             },
         });
-        self.write(&message)
+        self.write(&message)?;
+        Ok(id)
     }
 
     /// Asks the server to format the document.
@@ -691,7 +692,7 @@ impl Client {
     }
 
     /// Returns the completions that arrived since the last call.
-    pub fn drain_completions(&self) -> Vec<CompletionList> {
+    pub fn drain_completions(&self) -> Vec<(i64, CompletionList)> {
         self.completions.try_iter().collect()
     }
 
@@ -1042,7 +1043,7 @@ fn dispatch(
             match entry {
                 Pending::Completion(completion) => {
                     if let Ok(value) = outcome {
-                        let _ = completion.send(completion_list(value));
+                        let _ = completion.send((id, completion_list(value)));
                     }
                 }
                 Pending::Formatting(sender) => {

@@ -138,14 +138,15 @@ fn the_completions_of_the_server_arrive() {
         .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
         .expect("the document opens");
 
-    client
+    let request_id = client
         .request_completion("file:///tmp/main.rs", Position::new(0, 3))
         .expect("the request goes through");
 
-    let list = wait_for(|| {
+    let (response_id, list) = wait_for(|| {
         let mut lists = client.drain_completions();
         (!lists.is_empty()).then(|| lists.remove(0))
     });
+    assert_eq!(response_id, request_id);
     assert_eq!(list.items.len(), 2);
     assert_eq!(list.items[0].label, "alpha");
     assert_eq!(list.items[0].insert_text(), "alpha");

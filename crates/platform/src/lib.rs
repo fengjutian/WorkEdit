@@ -299,6 +299,8 @@ pub struct NativeApplication {
     server_generation: i64,
     /// The completions the server offered, when the list is open.
     completion: Option<CompletionPopup>,
+    completion_request: Option<(i64, CompletionOrigin)>,
+    completion_origin: Option<CompletionOrigin>,
     /// The things the server offers to do about the place of the caret, when
     /// the list is open.
     actions: Option<ActionPopup>,
@@ -337,6 +339,9 @@ pub struct NativeApplication {
     explorer_selection: Option<PathBuf>,
     explorer_clipboard: Option<(PathBuf, bool)>,
     explorer_drag: Option<(PathBuf, Point)>,
+    /// The last directory pressed in the Explorer. A double click is one
+    /// gesture: its second press must not immediately undo the first one.
+    last_explorer_directory_click: Option<(PathBuf, Instant)>,
     explorer_refresh_at: Option<Instant>,
     explorer_scroll: usize,
     /// The pending create, rename, or delete operation in the Explorer.
@@ -654,6 +659,14 @@ pub struct NativeApplication {
 }
 
 /// A change that conflicts with what the buffer holds.
+#[derive(PartialEq, Eq)]
+struct CompletionOrigin {
+    tab: usize,
+    uri: String,
+    version: u64,
+    caret: usize,
+}
+
 struct PendingConflict {
     /// The path the change is about.
     path: String,
@@ -999,6 +1012,8 @@ impl NativeApplication {
             navigation_forward: Vec::new(),
             server_generation: 1,
             completion: None,
+            completion_request: None,
+            completion_origin: None,
             actions: None,
             action_target: None,
             task: None,
@@ -1014,6 +1029,7 @@ impl NativeApplication {
             explorer_selection: None,
             explorer_clipboard: None,
             explorer_drag: None,
+            last_explorer_directory_click: None,
             explorer_refresh_at: None,
             explorer_scroll: 0,
             explorer_edit: None,
@@ -3620,9 +3636,7 @@ impl NativeApplication {
             SideBarAction::StageGitPath(path) => self.stage_one_from_source_control_sidebar(path),
             SideBarAction::UnstageGitPath(path) => self.unstage_one_from_source_control_sidebar(path),
             SideBarAction::ToggleDirectory(path) => {
-                if let Some(tree) = self.tree.as_mut() {
-                    tree.toggle(path);
-                }
+                self.toggle_explorer_directory(path);
             }
             SideBarAction::ToggleExtension(id) => {
                 let id = id.clone();
@@ -3637,6 +3651,23 @@ impl NativeApplication {
                 // nothing happens is the one thing that must not be.
                 self.status = Some("这一行没有命令".to_owned());
             }
+        }
+    }
+
+    /// Opens or closes a directory without letting the second press of a
+    /// double click immediately reverse the first press.
+    fn toggle_explorer_directory(&mut self, path: &Path) {
+        let now = Instant::now();
+        let repeated = self
+            .last_explorer_directory_click
+            .as_ref()
+            .is_some_and(|(previous, at)| previous == path && now.duration_since(*at) < Duration::from_millis(500));
+        self.last_explorer_directory_click = Some((path.to_path_buf(), now));
+        if repeated {
+            return;
+        }
+        if let Some(tree) = self.tree.as_mut() {
+            tree.toggle(path);
         }
     }
 
@@ -4408,6 +4439,9 @@ impl NativeApplication {
                     eprintln!("the language server went away: {reason}");
                     self.status = Some(format!("语言服务器断开了：{reason}"));
                     self.server = None;
+                    self.completion = None;
+                    self.completion_request = None;
+                    self.completion_origin = None;
                     self.panes[front_tab(&self.groups)].marks.clear();
                     self.panes[front_tab(&self.groups)].annotations.clear();
                     changed = true;
@@ -4421,13 +4455,21 @@ impl NativeApplication {
 
         // The completions the server offered, with the ones that do not
         // match the word in front of the caret left out.
-        for list in lists {
+        for (id, list) in lists {
+            if !self.completion_request.as_ref().is_some_and(|(pending, _)| *pending == id) {
+                continue;
+            }
+            let (_, origin) = self.completion_request.take().expect("matching request");
+            if self.completion_target().as_ref() != Some(&origin) {
+                continue;
+            }
             let caret = self.panes[front_tab(&self.groups)].editor.caret().0;
             let prefix = completion::word_before(self.panes[front_tab(&self.groups)].editor.buffer(), caret);
             let items = completion::matching(list.items, &prefix);
             let start = completion::word_start(self.panes[front_tab(&self.groups)].editor.buffer(), caret);
             if let Some(popup) = CompletionPopup::new(items, start) {
                 self.completion = Some(popup);
+                self.completion_origin = Some(origin);
                 changed = true;
             }
         }
@@ -5325,6 +5367,10 @@ impl NativeApplication {
             self.hover = None;
             return true;
         }
+        if self.completion.is_some() && self.completion_origin != self.completion_target() {
+            self.completion = None;
+            self.completion_origin = None;
+        }
         if self.completion.is_some() {
             let mut completion = self.completion.take().expect("the list is open");
             match key {
@@ -5364,18 +5410,31 @@ impl NativeApplication {
     }
 
     /// Asks the server what could come next at the caret.
+    fn completion_target(&self) -> Option<CompletionOrigin> {
+        let tab = front_tab(&self.groups);
+        let pane = &self.panes[tab];
+        Some(CompletionOrigin {
+            tab,
+            uri: pane.document_uri.clone()?,
+            version: pane.editor.buffer().version(),
+            caret: pane.editor.caret().0,
+        })
+    }
+
     fn request_completion(&mut self) {
-        let Some(uri) = self.panes[front_tab(&self.groups)].document_uri.clone() else {
+        self.completion = None;
+        self.completion_origin = None;
+        self.completion_request = None;
+        let Some(origin) = self.completion_target() else {
             return;
         };
-        let caret = self.panes[front_tab(&self.groups)].editor.caret().0;
-        let position = lsp::position_of(self.panes[front_tab(&self.groups)].editor.buffer(), caret);
+        let position = lsp::position_of(self.panes[origin.tab].editor.buffer(), origin.caret);
         let outcome = self
             .server
             .as_ref()
-            .map(|server| server.request_completion(&uri, position));
+            .map(|server| server.request_completion(&origin.uri, position));
         match outcome {
-            Some(Ok(())) => {}
+            Some(Ok(id)) => self.completion_request = Some((id, origin)),
             Some(Err(error)) => {
                 eprintln!("could not ask the server for completions: {error}");
                 self.status = Some(format!("补全请求失败：{error}"));
@@ -11577,6 +11636,8 @@ impl ApplicationHandler for NativeApplication {
                 // The columns of the window: each of them shows a file of its
                 // own. They are worked out before the renderer is borrowed.
                 let columns = self.columns_of_the_window();
+                let completion_is_current = self.completion.is_some()
+                    && self.completion_origin == self.completion_target();
                 let Some(renderer) = self.renderer.as_mut() else {
                     return;
                 };
@@ -11620,7 +11681,7 @@ impl ApplicationHandler for NativeApplication {
                         extension_views: &extension_views,
                         find: self.find.as_ref(),
                         rename: self.rename_box.as_ref(),
-                        completion: self.completion.as_ref(),
+                        completion: self.completion.as_ref().filter(|_| completion_is_current),
                         hover: self.hover.as_deref(),
                         actions: self.actions.as_ref(),
                         task_panel,
@@ -20739,6 +20800,23 @@ mod tests {
         let extensions = app.the_actions_of_the_title_bar();
         assert!(extensions.iter().any(|action| action.command == "extension.install"));
         assert!(extensions.iter().any(|action| action.command == "extension.reload"));
+    }
+
+    #[test]
+    fn a_double_click_does_not_immediately_close_an_explorer_directory() {
+        let root = scratch_dir("explorer-directory-double-click");
+        let source = root.join("src");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("main.rs"), "fn main() {}\n").unwrap();
+        let mut app = NativeApplication::new(None).unwrap();
+        assert!(app.open_project_folder(&root));
+
+        app.toggle_explorer_directory(&source);
+        app.toggle_explorer_directory(&source);
+
+        let tree = app.tree.as_ref().unwrap();
+        assert!(tree.nodes().iter().any(|node| node.path == source && node.expanded));
+        assert!(tree.nodes().iter().any(|node| node.path == source.join("main.rs")));
     }
 
     #[test]
