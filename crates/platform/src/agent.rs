@@ -94,7 +94,7 @@ impl AgentSession {
         instruction: &str,
         context: &[ContextItem],
     ) -> Result<(), String> {
-        self.panel.begin_turn();
+        self.panel.begin_turn_with_prompt(instruction);
         self.started_at = Instant::now();
         let mut blocks = vec![PromptBlock::text(instruction)];
         for item in context {

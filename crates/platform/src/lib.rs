@@ -11915,8 +11915,14 @@ fn push_agent_panel(
                 }
             }
 
+            for turn in &panel.history {
+                body.push_str(&format!("\n你：{}\nAI：{}\n", turn.prompt, turn.response));
+            }
+            if !panel.current_prompt.is_empty() {
+                body.push_str(&format!("\n你：{}\nAI：", panel.current_prompt));
+            }
+
             if !panel.transcript.is_empty() {
-                body.push('\n');
                 body.push_str(&panel.transcript);
             }
             for tool in &panel.tools {

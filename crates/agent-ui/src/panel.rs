@@ -201,6 +201,10 @@ impl TraceKind {
 pub struct AgentPanel {
     /// The text the agent has produced so far.
     pub transcript: String,
+    /// Completed turns kept for the visible conversation history.
+    pub history: Vec<ConversationTurn>,
+    /// The question of the turn currently on screen.
+    pub current_prompt: String,
     /// The tools the agent called, in the order they appeared.
     pub tools: Vec<ToolEntry>,
     /// The permission the agent is waiting for, if any.
@@ -222,6 +226,13 @@ pub struct AgentPanel {
     pub patches: BTreeMap<String, String>,
     /// What happened, in the order it happened.
     pub trace: Vec<TraceEntry>,
+}
+
+/// One completed exchange in the conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConversationTurn {
+    pub prompt: String,
+    pub response: String,
 }
 
 impl AgentPanel {
@@ -309,6 +320,7 @@ impl AgentPanel {
     /// The trace is not cleared: what happened earlier in the session is still
     /// what happened, and a trace that forgets is not a trace.
     pub fn begin_turn(&mut self) {
+        self.archive_current_turn();
         self.transcript.clear();
         self.tools.clear();
         self.pending_permission = None;
@@ -318,6 +330,23 @@ impl AgentPanel {
         self.trace.push(TraceEntry {
             kind: TraceKind::Turn,
             detail: "开始新的一轮".to_owned(),
+        });
+    }
+
+    /// Starts a turn and remembers the user's question beside its answer.
+    pub fn begin_turn_with_prompt(&mut self, prompt: &str) {
+        self.begin_turn();
+        self.current_prompt = prompt.to_owned();
+    }
+
+    /// Moves the current exchange into history before another one starts.
+    fn archive_current_turn(&mut self) {
+        if self.current_prompt.is_empty() && self.transcript.is_empty() {
+            return;
+        }
+        self.history.push(ConversationTurn {
+            prompt: std::mem::take(&mut self.current_prompt),
+            response: self.transcript.clone(),
         });
     }
 
@@ -560,6 +589,23 @@ mod tests {
         assert_eq!(panel.tools[0].status, ToolStatus::Completed);
         assert_eq!(panel.tools[0].title, "read_file");
         assert_eq!(panel.tools[0].kind, "read");
+    }
+
+    #[test]
+    fn a_new_turn_keeps_the_previous_exchange_in_history() {
+        let mut panel = AgentPanel::new();
+        panel.begin_turn_with_prompt("first question");
+        panel.apply(SessionEvent::Message {
+            text: "first answer".to_owned(),
+        });
+
+        panel.begin_turn_with_prompt("second question");
+
+        assert_eq!(panel.history.len(), 1);
+        assert_eq!(panel.history[0].prompt, "first question");
+        assert_eq!(panel.history[0].response, "first answer");
+        assert_eq!(panel.current_prompt, "second question");
+        assert!(panel.transcript.is_empty());
     }
 
     #[test]
