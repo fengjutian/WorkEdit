@@ -21,6 +21,7 @@ members = [
     "crates/workbench",
     "crates/workspace",
     "crates/zed-path",
+    "crates/zed-scheduler",
 ]
 default-members = ["crates/app"]
 
