@@ -38,6 +38,7 @@ mod rename;
 mod search;
 mod session;
 mod settings;
+mod smart_edit;
 mod shell;
 mod sidebar;
 mod status_bar;
@@ -4003,6 +4004,7 @@ impl NativeApplication {
                         continue;
                     }
                     let marks = lsp::marks_for(self.panes[front_tab(&self.groups)].editor.buffer(), &diagnostics);
+                    let annotations = lsp::annotations_for(self.panes[front_tab(&self.groups)].editor.buffer(), &diagnostics);
                     self.panes[front_tab(&self.groups)].errors = marks
                         .iter()
                         .filter(|mark| mark.severity == MarkSeverity::Error)
@@ -4012,6 +4014,7 @@ impl NativeApplication {
                         .filter(|mark| mark.severity == MarkSeverity::Warning)
                         .count();
                     self.panes[front_tab(&self.groups)].marks = marks;
+                    self.panes[front_tab(&self.groups)].annotations = annotations;
                     changed = true;
                 }
                 LspEvent::Disconnected { reason } => {
@@ -4019,6 +4022,7 @@ impl NativeApplication {
                     self.status = Some(format!("语言服务器断开了：{reason}"));
                     self.server = None;
                     self.panes[front_tab(&self.groups)].marks.clear();
+                    self.panes[front_tab(&self.groups)].annotations.clear();
                     changed = true;
                 }
                 LspEvent::Message { text } => {
@@ -4540,6 +4544,17 @@ impl NativeApplication {
         };
         let pane = &mut self.panes[tab];
         let line_height = pane.view.zoom().line_height();
+        let caret_line = pane.editor.buffer().line_of_offset(pane.editor.caret().0);
+        let has_fix = pane.annotations.iter().any(|annotation| {
+            pane.editor.buffer().line_of_offset(annotation.range.start) == caret_line
+        });
+        let fix_hit = has_fix && pane.view.y_of_line(pane.editor.buffer(), caret_line).is_some_and(|y| {
+            Rect::new(place.gutter.origin.x + place.gutter.size.width - 20.0, place.body.origin.y + y, 18.0, line_height).contains(cursor)
+        });
+        if fix_hit {
+            self.request_code_action();
+            return;
+        }
         for foldable in &pane.foldables {
             let Some(y) = pane.view.y_of_line(pane.editor.buffer(), foldable.line) else {
                 continue;
@@ -5290,10 +5305,15 @@ impl NativeApplication {
         };
         let caret = self.panes[front_tab(&self.groups)].editor.caret().0;
         let range = lsp::line_range(self.panes[front_tab(&self.groups)].editor.buffer(), caret);
+        let diagnostics: Vec<_> = self.diagnostics.get(&uri).into_iter().flatten()
+            .filter(|diagnostic| diagnostic.range.start.line <= range.start.line
+                && diagnostic.range.end.line >= range.start.line)
+            .cloned()
+            .collect();
         let outcome = self
             .server
             .as_ref()
-            .map(|server| server.request_code_action(&uri, range, &[]));
+            .map(|server| server.request_code_action(&uri, range, &diagnostics));
         match outcome {
             Some(Ok(())) => {
                 // The file the operations are about, and the version of its
@@ -10493,7 +10513,11 @@ impl ApplicationHandler for NativeApplication {
                         pane.view.move_to_line_edge(&mut pane.editor, true);
                         Ok(())
                     }
-                    Key::Named(NamedKey::Enter) => self.panes[front_tab(&self.groups)].editor.insert("\n"),
+                    Key::Named(NamedKey::Enter) => {
+                        let inserted = smart_edit::enter(&mut self.panes[front_tab(&self.groups)].editor);
+                        if let Ok(text) = &inserted { typed = Some(text.clone()); }
+                        inserted.map(|_| ())
+                    }
                     Key::Character(character)
                         if self.modifiers.control_key() && character.eq_ignore_ascii_case("z") =>
                     {
@@ -10509,11 +10533,15 @@ impl ApplicationHandler for NativeApplication {
                         && let Some(text) = event.text
                         && !text.chars().any(char::is_control) =>
                     {
-                        let outcome = self.panes[front_tab(&self.groups)].editor.insert(&text);
+                        let editor = &mut self.panes[front_tab(&self.groups)].editor;
+                        let outcome = match smart_edit::type_pair(editor, &text) {
+                            Some(outcome) => outcome.map(|inserted| {
+                                if !inserted.is_empty() { typed = Some(inserted); }
+                            }),
+                            None => editor.insert(&text).map(|()| { typed = Some(text.to_string()); }),
+                        };
                         if outcome.is_ok() {
-                            // Only text that really went in is text the
-                            // server may be asked about.
-                            typed = Some(text.to_string());
+                            // Only text that really went in is text the server may be asked about.
                         }
                         outcome
                     }
@@ -11086,6 +11114,7 @@ fn push_the_text_of_a_column(
         view,
         highlights,
         marks,
+        annotations,
         matching,
         folds,
         foldables,
@@ -11149,10 +11178,28 @@ fn push_the_text_of_a_column(
             find: overlay,
             highlights: highlights.as_slice(),
             marks: marks.as_slice(),
+            annotations: annotations.as_slice(),
             bracket: matching.as_ref().cloned(),
         },
         measurer,
     );
+
+    let caret_line = editor.buffer().line_of_offset(editor.caret().0);
+    if annotations.iter().any(|annotation| editor.buffer().line_of_offset(annotation.range.start) == caret_line)
+        && let Some(y) = view.y_of_line(editor.buffer(), caret_line)
+    {
+        scene.push_text(
+            "💡",
+            Rect::new(layout.gutter.origin.x + layout.gutter.size.width - 20.0, body.origin.y + y, 18.0, view.zoom().line_height()),
+            TextStyle {
+                clip: layout.gutter,
+                color: Color::rgb(0.95, 0.75, 0.20),
+                font_size: 13.0,
+                line_height: view.zoom().line_height(),
+                family: TextFamily::SansSerif,
+            },
+        );
+    }
 
     // The breakpoints of the file that is on screen are drawn in the margin
     // of the text: a breakpoint that cannot be seen is a breakpoint nobody

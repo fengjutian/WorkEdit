@@ -14,7 +14,7 @@ use codeweaver_lsp::{
 use codeweaver_syntax::Language;
 use codeweaver_text::{Buffer, BufferChange, TextOffset};
 
-use crate::editor_view::{Mark, MarkSeverity};
+use crate::editor_view::{DiagnosticAnnotation, Mark, MarkSeverity};
 
 /// The language server of a language, if the machine has one.
 pub fn server_for(language: Language) -> Option<ServerConfig> {
@@ -116,6 +116,18 @@ pub fn marks_for(buffer: &Buffer, diagnostics: &[Diagnostic]) -> Vec<Mark> {
             })
         })
         .collect()
+}
+
+pub fn annotations_for(buffer: &Buffer, diagnostics: &[Diagnostic]) -> Vec<DiagnosticAnnotation> {
+    diagnostics.iter().filter_map(|diagnostic| {
+        let start = positions::offset_at(buffer, diagnostic.range.start)?;
+        let end = positions::offset_at(buffer, diagnostic.range.end)?;
+        Some(DiagnosticAnnotation {
+            range: start..end,
+            severity: severity_of(diagnostic.severity),
+            message: diagnostic.message.clone(),
+        })
+    }).collect()
 }
 
 /// The edits of a formatting answer, as ranges of the buffer.
@@ -286,6 +298,22 @@ mod tests {
         assert_eq!(marks.len(), 1);
         assert_eq!(marks[0].range, 16..17);
         assert_eq!(marks[0].severity, MarkSeverity::Error);
+    }
+
+    #[test]
+    fn a_diagnostic_becomes_an_inline_annotation() {
+        let buffer = Buffer::new("let value = missing;\n");
+        let diagnostic = Diagnostic {
+            range: Range { start: Position::new(0, 12), end: Position::new(0, 19) },
+            severity: Some(DiagnosticSeverity::Error),
+            message: "cannot find value".to_owned(),
+            source: Some("test".to_owned()),
+        };
+        let annotations = annotations_for(&buffer, &[diagnostic]);
+        assert_eq!(annotations.len(), 1);
+        assert_eq!(annotations[0].range, 12..19);
+        assert_eq!(annotations[0].message, "cannot find value");
+        assert_eq!(annotations[0].severity, MarkSeverity::Error);
     }
 
     #[test]

@@ -22,7 +22,7 @@ use codeweaver_workspace::Document;
 use codeweaver_workbench::TabId;
 
 use crate::breadcrumbs;
-use crate::editor_view::{EditorView, Mark};
+use crate::editor_view::{DiagnosticAnnotation, EditorView, Mark};
 use crate::folding::Folds;
 use crate::multicursor::ColumnSelection;
 
@@ -51,6 +51,8 @@ pub struct EditorPane {
     pub degraded: bool,
     /// What the language server found wrong in the document.
     pub marks: Vec<Mark>,
+    /// Diagnostic messages shown at the end of their source lines.
+    pub annotations: Vec<DiagnosticAnnotation>,
     /// How many of the marks are errors.
     pub errors: usize,
     /// How many of the marks are warnings.
@@ -112,6 +114,7 @@ impl EditorPane {
             highlights: Vec::new(),
             degraded: false,
             marks: Vec::new(),
+            annotations: Vec::new(),
             errors: 0,
             warnings: 0,
             document_uri: None,
@@ -141,6 +144,7 @@ impl EditorPane {
             highlights: Vec::new(),
             degraded: false,
             marks: Vec::new(),
+            annotations: Vec::new(),
             errors: 0,
             warnings: 0,
             document_uri,

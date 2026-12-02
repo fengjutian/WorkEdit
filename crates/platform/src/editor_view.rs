@@ -98,6 +98,14 @@ pub struct Mark {
     pub severity: MarkSeverity,
 }
 
+/// A diagnostic message displayed at the end of the affected line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiagnosticAnnotation {
+    pub range: Range<usize>,
+    pub severity: MarkSeverity,
+    pub message: String,
+}
+
 /// The color of the line under a thing the server found wrong.
 fn mark_color(severity: MarkSeverity) -> Color {
     match severity {
@@ -130,6 +138,8 @@ pub struct BodyOverlay<'a> {
     pub highlights: &'a [Highlight],
     /// The things the language server found wrong.
     pub marks: &'a [Mark],
+    /// Diagnostic messages drawn after the source line.
+    pub annotations: &'a [DiagnosticAnnotation],
     /// The bracket that goes with the one next to the caret.
     pub bracket: Option<Range<usize>>,
 }
@@ -569,17 +579,36 @@ impl EditorView {
                 continue;
             }
             for rect in rects {
-                scene.push_quad(
-                    Rect::new(
-                        body.origin.x + rect.x,
-                        body.origin.y + rect.y + rect.height - 2.0,
-                        rect.width,
-                        2.0,
-                    ),
-                    mark_color(mark.severity),
-                    clip,
-                );
+                let mut x = body.origin.x + rect.x;
+                let end = x + rect.width.max(4.0);
+                let mut raised = false;
+                while x < end {
+                    scene.push_quad(
+                        Rect::new(x, body.origin.y + rect.y + rect.height - if raised { 3.0 } else { 1.5 }, 3.0_f32.min(end - x), 1.5),
+                        mark_color(mark.severity),
+                        clip,
+                    );
+                    x += 3.0;
+                    raised = !raised;
+                }
             }
+        }
+
+        for annotation in overlay.annotations {
+            let line = editor.buffer().line_of_offset(annotation.range.start);
+            let end = editor.buffer().line_range(line).end.0;
+            let Some((x, y)) = self.point_of(end) else { continue; };
+            scene.push_text(
+                format!("  {}", annotation.message.replace('\n', " ")),
+                Rect::new(body.origin.x + x, body.origin.y + y, (body.size.width - x).max(1.0), line_height),
+                TextStyle {
+                    clip,
+                    color: mark_color(annotation.severity),
+                    font_size: (self.zoom.font_size() - 1.0).max(9.0),
+                    line_height,
+                    family: TextFamily::SansSerif,
+                },
+            );
         }
 
         let caret = editor.caret().0;
@@ -934,6 +963,7 @@ mod tests {
             },
             highlights,
             marks: &[],
+            annotations: &[],
             bracket: None,
         }
     }
