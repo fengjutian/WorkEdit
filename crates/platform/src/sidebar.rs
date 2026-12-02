@@ -54,6 +54,8 @@ pub enum Action {
     OpenFile(PathBuf),
     /// The file is opened at a line.
     OpenFileAt { path: PathBuf, line: usize },
+    /// A frame of the active debug session is selected.
+    SelectDebugFrame(usize),
     /// The breakpoint of a line is put in, or taken out.
     ToggleBreakpoint(u32),
     /// A directory of the tree is opened, or closed.
@@ -230,6 +232,7 @@ fn kind_of(action: &Action) -> Option<file_icons::Kind> {
         Action::OpenFile(path) => Some(file_icons::Kind::of(path)),
         Action::OpenFileAt { path, .. } => Some(file_icons::Kind::of(path)),
         Action::None
+        | Action::SelectDebugFrame(_)
         | Action::ToggleBreakpoint(_)
         | Action::ToggleDirectory(_)
         | Action::ToggleExtension(_)

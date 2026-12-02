@@ -2073,10 +2073,48 @@ impl NativeApplication {
     /// does not put buttons on them yet.
     fn the_actions_of_the_title_bar(&self) -> Vec<sidebar::TitleAction> {
         match &self.sidebar.section {
-            Section::Builtin(Activity::SourceControl) => vec![sidebar::TitleAction {
-                title: "刷新".to_owned(),
-                command: "git.refreshSidebar".to_owned(),
-            }],
+            Section::Builtin(Activity::SourceControl) => vec![
+                sidebar::TitleAction {
+                    title: "刷新".to_owned(),
+                    command: "git.refreshSidebar".to_owned(),
+                },
+                sidebar::TitleAction {
+                    title: "+全部".to_owned(),
+                    command: "git.stageAllSidebar".to_owned(),
+                },
+                sidebar::TitleAction {
+                    title: "-全部".to_owned(),
+                    command: "git.unstageAllSidebar".to_owned(),
+                },
+                sidebar::TitleAction {
+                    title: "提交".to_owned(),
+                    command: "git.commitSidebar".to_owned(),
+                },
+            ],
+            Section::Builtin(Activity::Debug) => vec![
+                sidebar::TitleAction {
+                    title: "开始".to_owned(),
+                    command: "debug.start".to_owned(),
+                },
+                sidebar::TitleAction {
+                    title: "停止".to_owned(),
+                    command: "debug.stop".to_owned(),
+                },
+                sidebar::TitleAction {
+                    title: "控制台".to_owned(),
+                    command: "debug.console".to_owned(),
+                },
+            ],
+            Section::Builtin(Activity::Extensions) => vec![
+                sidebar::TitleAction {
+                    title: "安装".to_owned(),
+                    command: "extension.install".to_owned(),
+                },
+                sidebar::TitleAction {
+                    title: "重载".to_owned(),
+                    command: "extension.reload".to_owned(),
+                },
+            ],
             Section::View { id, .. } => self
                 .extension_menu_buttons
                 .iter()
@@ -3130,6 +3168,16 @@ impl NativeApplication {
             SideBarAction::OpenFileAt { path, line } => {
                 self.open_file(path);
                 self.go_to_line(*line);
+            }
+            SideBarAction::SelectDebugFrame(index) => {
+                let changed = self
+                    .debug
+                    .as_mut()
+                    .is_some_and(|debug| debug.select_frame(*index));
+                if changed {
+                    self.status = Some(format!("已切换到第 {} 个调用栈帧", index + 1));
+                }
+                self.jump_to_the_frame(*index);
             }
             SideBarAction::ToggleBreakpoint(line) => self.toggle_breakpoint_at(*line),
             SideBarAction::ToggleDirectory(path) => {
@@ -5989,8 +6037,47 @@ impl NativeApplication {
                     action: SideBarAction::RunCommand("debug.start".to_owned()),
                     rect: Rect::new(0.0, 0.0, 0.0, 0.0),
                 }];
+                if let Some(debug) = self.debug.as_ref() {
+                    if !debug.variables.is_empty() {
+                        rows.push(sidebar::Row::text("变量", debug.variables.len().to_string()));
+                        rows.extend(debug.variables.iter().map(|variable| sidebar::Row {
+                            title: variable.name.clone(),
+                            detail: match variable.type_.as_deref() {
+                                Some(type_) if !type_.is_empty() => format!("{type_} = {}", variable.value),
+                                _ => variable.value.clone(),
+                            },
+                            depth: 1,
+                            directory: false,
+                            expanded: false,
+                            action: SideBarAction::None,
+                            rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+                        }));
+                    }
+                    if !debug.frames.is_empty() {
+                        rows.push(sidebar::Row::text("调用栈", debug.frames.len().to_string()));
+                        rows.extend(debug.frames.iter().enumerate().map(|(index, frame)| {
+                            sidebar::Row {
+                                title: frame.name.clone(),
+                                detail: if index == debug.selected_frame {
+                                    format!("● {}", frame.line())
+                                } else {
+                                    frame.line()
+                                },
+                                depth: 1,
+                                directory: false,
+                                expanded: false,
+                                action: SideBarAction::SelectDebugFrame(index),
+                                rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+                            }
+                        }));
+                    }
+                }
                 if let Some(uri) = self.uri_of_the_open_file() {
-                    for line in self.breakpoints.lines_of(&uri) {
+                    let lines = self.breakpoints.lines_of(&uri);
+                    if !lines.is_empty() {
+                        rows.push(sidebar::Row::text("断点", lines.len().to_string()));
+                    }
+                    for line in lines {
                         // What is said about the breakpoint: the condition it
                         // has, how many times the program has stopped at it,
                         // and which time it stops there.
@@ -6343,6 +6430,54 @@ impl NativeApplication {
         }
     }
 
+    /// Stages every unstaged entry currently shown in the source-control side bar.
+    fn stage_all_from_source_control_sidebar(&mut self) {
+        let Some(root) = self.the_repository_of_the_open_file() else {
+            self.status = Some("这个文件不在 git 仓库里".to_owned());
+            return;
+        };
+        let paths: Vec<String> = self
+            .source_control
+            .as_ref()
+            .map(|status| status.entries.iter().filter(|entry| !entry.staged).map(|entry| entry.path.clone()).collect())
+            .unwrap_or_default();
+        for path in &paths {
+            if let Err(error) = git::stage(&root, path) {
+                self.status = Some(format!("{path} 暂存失败：{error}"));
+                return;
+            }
+        }
+        self.refresh_source_control_sidebar();
+        self.status = Some(format!("已暂存 {} 个文件", paths.len()));
+    }
+
+    /// Unstages every staged entry currently shown in the source-control side bar.
+    fn unstage_all_from_source_control_sidebar(&mut self) {
+        let Some(root) = self.the_repository_of_the_open_file() else {
+            self.status = Some("这个文件不在 git 仓库里".to_owned());
+            return;
+        };
+        let paths: Vec<String> = self
+            .source_control
+            .as_ref()
+            .map(|status| status.entries.iter().filter(|entry| entry.staged).map(|entry| entry.path.clone()).collect())
+            .unwrap_or_default();
+        for path in &paths {
+            if let Err(error) = git::unstage(&root, path) {
+                self.status = Some(format!("{path} 取消暂存失败：{error}"));
+                return;
+            }
+        }
+        self.refresh_source_control_sidebar();
+        self.status = Some(format!("已取消暂存 {} 个文件", paths.len()));
+    }
+
+    /// Opens the commit-message input while the source-control side bar stays visible.
+    fn open_source_control_commit_input(&mut self) {
+        self.commit_box = Some(RenameBox::message("提交说明"));
+        self.status = Some("写提交说明，Enter 提交，Esc 取消".to_owned());
+    }
+
     /// Reads the diff of the file that is picked, or of the commit that is
     /// picked.
     fn load_git_diff(&mut self, panel: &mut GitPanel) -> Result<(), String> {
@@ -6424,6 +6559,7 @@ impl NativeApplication {
     /// person does not know which one he is typing into.
     fn a_modal_is_open(&self) -> bool {
         self.rename_box.is_some()
+            || self.commit_box.is_some()
             || self.rename_preview.is_some()
             || self.command_box.is_some()
             || self.palette.is_some()
@@ -6990,22 +7126,19 @@ impl NativeApplication {
             self.status = Some("提交说明不能是空的".to_owned());
             return;
         }
-        let Some(panel) = self.git.as_ref() else {
-            self.status = Some("改动面板没有打开，不知道往哪儿提交".to_owned());
+        let Some(root) = self.the_root_of_the_session() else {
+            self.status = Some("这个文件不在 git 仓库里".to_owned());
             return;
         };
-        let root = panel.root.clone();
         match git::commit(&root, message) {
-            Ok(said) => match self.load_git_panel(&root, GitView::Files) {
-                Ok(fresh) => {
-                    self.git = Some(fresh);
-                    self.status = Some(format!("提交了：{said}"));
+            Ok(said) => {
+                if self.git.is_some() {
+                    self.git = self.load_git_panel(&root, GitView::Files).ok();
+                } else if let Ok(status) = git::status(&root) {
+                    self.source_control = Some(status);
                 }
-                Err(error) => {
-                    self.git = None;
-                    self.status = Some(format!("提交了，但改动读不了：{error}"));
-                }
-            },
+                self.status = Some(format!("提交了：{said}"));
+            }
             Err(error) => self.status = Some(format!("提交没成：{error}")),
         }
     }
@@ -8138,6 +8271,9 @@ impl NativeApplication {
             "task.build" => self.start_build_task(),
             "git.showChanges" => self.open_git_panel(),
             "git.refreshSidebar" => self.refresh_source_control_sidebar(),
+            "git.stageAllSidebar" => self.stage_all_from_source_control_sidebar(),
+            "git.unstageAllSidebar" => self.unstage_all_from_source_control_sidebar(),
+            "git.commitSidebar" => self.open_source_control_commit_input(),
             "git.showBranches" => self.open_the_git_panel(GitView::Branches),
             "git.fetch" => self.fetch_from_the_command(),
             "git.pull" => self.update_from_the_command(),
@@ -10635,6 +10771,7 @@ fn build_scene(
             .or(chrome.command)
             .or(chrome.breakpoint_box)
             .or(chrome.expression)
+            .or(chrome.commit)
             .or(chrome.git_box.map(|box_| &box_.input))
             .or(chrome.add_folder)
             .or(chrome.extension_box),
@@ -17479,6 +17616,44 @@ mod tests {
     }
 
     #[test]
+    fn source_control_groups_staged_and_unstaged_changes() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.source_control = Some(GitStatus {
+            entries: vec![
+                git::GitEntry {
+                    path: "staged.rs".to_owned(),
+                    state: "M".to_owned(),
+                    staged: true,
+                },
+                git::GitEntry {
+                    path: "working.rs".to_owned(),
+                    state: "M".to_owned(),
+                    staged: false,
+                },
+            ],
+        });
+        app.sidebar.section = Section::Builtin(Activity::SourceControl);
+
+        let rows = app.sidebar_rows(Rect::new(0.0, 28.0, 220.0, 600.0));
+
+        assert_eq!(rows[0].title, "暂存的更改");
+        assert_eq!(rows[1].title, "staged.rs");
+        assert_eq!(rows[2].title, "更改");
+        assert_eq!(rows[3].title, "working.rs");
+    }
+
+    #[test]
+    fn source_control_commit_input_does_not_need_the_old_git_panel() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        assert!(app.git.is_none());
+
+        app.open_source_control_commit_input();
+
+        assert!(app.commit_box.is_some());
+        assert!(app.status.as_deref().is_some_and(|status| status.contains("提交说明")));
+    }
+
+    #[test]
     fn the_agent_input_edits_text_and_escape_returns_the_keyboard() {
         let mut app = NativeApplication::new(None).expect("the application starts");
         app.focus_agent_input();
@@ -18259,6 +18434,24 @@ mod tests {
             app.the_actions_of_the_title_bar().is_empty(),
             "an extension does not put buttons on the sections of the editor"
         );
+    }
+
+    #[test]
+    fn tool_sections_put_their_primary_actions_in_the_title_bar() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+
+        app.sidebar.section = Section::Builtin(Activity::SourceControl);
+        assert_eq!(app.the_actions_of_the_title_bar()[0].command, "git.refreshSidebar");
+
+        app.sidebar.section = Section::Builtin(Activity::Debug);
+        let debug = app.the_actions_of_the_title_bar();
+        assert!(debug.iter().any(|action| action.command == "debug.start"));
+        assert!(debug.iter().any(|action| action.command == "debug.stop"));
+
+        app.sidebar.section = Section::Builtin(Activity::Extensions);
+        let extensions = app.the_actions_of_the_title_bar();
+        assert!(extensions.iter().any(|action| action.command == "extension.install"));
+        assert!(extensions.iter().any(|action| action.command == "extension.reload"));
     }
 
     #[test]

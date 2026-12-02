@@ -389,6 +389,9 @@ pub fn default_registry() -> CommandRegistry {
         command("task.build", "运行构建任务", "终端", "ctrl+shift+b", When::HasFile),
         command("git.showChanges", "显示源代码管理更改", "源代码管理", "ctrl+shift+g", When::HasRepository),
         command("git.refreshSidebar", "刷新源代码管理侧栏", "源代码管理", "ctrl+alt+g", When::HasRepository),
+        command("git.stageAllSidebar", "全部暂存", "源代码管理", "ctrl+alt+s", When::HasRepository),
+        command("git.unstageAllSidebar", "全部取消暂存", "源代码管理", "ctrl+alt+z", When::HasRepository),
+        command("git.commitSidebar", "提交暂存的更改", "源代码管理", "ctrl+alt+o", When::HasRepository),
         // The four keys are the same letters the branch view uses inside the
         // panel (B for the branches, F to fetch, U to update, P to push), so
         // that the panel and the command table are said in one voice.
