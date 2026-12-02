@@ -157,6 +157,7 @@ pub struct WindowLayout {
     /// A line between two columns side by side is vertical; a line between a
     /// column and the one under it is horizontal.
     pub separators: Vec<Rect>,
+    pub split_bounds: Vec<(Rect, Axis)>,
 }
 
 impl WindowLayout {
@@ -200,6 +201,14 @@ impl WindowLayout {
         sidebar_width: f32,
         agent_width: Option<f32>,
     ) -> Self {
+        Self::custom(size, bottom, sidebar_open, shape, agent_open, sidebar_width, agent_width, &[], false, false)
+    }
+
+    pub fn custom(
+        size: Size, bottom: f32, sidebar_open: bool, shape: &Shape, agent_open: bool,
+        sidebar_width: f32, agent_width: Option<f32>, ratios: &[Option<f32>],
+        zen: bool, centered: bool,
+    ) -> Self {
         let status_bar = Rect::new(
             0.0,
             (size.height - STATUS_BAR_HEIGHT).max(0.0),
@@ -222,17 +231,18 @@ impl WindowLayout {
             above,
         );
 
-        let activity_bar = Rect::new(0.0, 0.0, ACTIVITY_BAR_WIDTH, size.height);
+        let activity_width = if zen { 0.0 } else { ACTIVITY_BAR_WIDTH };
+        let activity_bar = Rect::new(0.0, 0.0, activity_width, size.height);
         let sidebar_width = if sidebar_open {
             sidebar_width.min((size.width - agent_width - ACTIVITY_BAR_WIDTH - 140.0).max(0.0))
         } else {
             0.0
         };
-        let sidebar = Rect::new(ACTIVITY_BAR_WIDTH, 0.0, sidebar_width, above);
+        let sidebar = Rect::new(activity_width, 0.0, sidebar_width, above);
 
         // The text of the document starts after the side bar and stops
         // before the panel of the agent.
-        let edge = ACTIVITY_BAR_WIDTH + sidebar_width;
+        let edge = activity_width + sidebar_width;
         let left = edge + GAP;
         let right = (agent_panel.origin.x - GAP).max(left + 1.0);
         // The row that says where the file is is between the tabs and the
@@ -241,10 +251,13 @@ impl WindowLayout {
 
         // The columns share the room between the side bar and the panel of
         // the agent, in the shape the window has.
-        let area = Rect::new(edge, 0.0, (right - edge).max(1.0), height);
+        let width = (right - edge).max(1.0);
+        let inset = if centered { (width * 0.12).min(160.0) } else { 0.0 };
+        let area = Rect::new(edge + inset, 0.0, width - 2.0 * inset, height);
         let mut places = Vec::new();
         let mut separators = Vec::new();
-        divide(shape, area, &mut places, &mut separators);
+        let mut split_bounds = Vec::new();
+        divide(shape, area, &mut places, &mut separators, &mut split_bounds, ratios);
         let columns = places
             .into_iter()
             .map(|place| ColumnLayout::of(place.origin.x, place.origin.y, place.size.width, place.size.height))
@@ -259,6 +272,7 @@ impl WindowLayout {
             agent_panel,
             columns,
             separators,
+            split_bounds,
         }
     }
 
@@ -294,7 +308,8 @@ impl WindowLayout {
 /// columns in proportion to how many of them there are on each side of the
 /// line. That is why a window of three columns side by side gives each of
 /// them a third, and not the first one a half.
-fn divide(shape: &Shape, area: Rect, places: &mut Vec<Rect>, lines: &mut Vec<Rect>) {
+fn divide(shape: &Shape, area: Rect, places: &mut Vec<Rect>, lines: &mut Vec<Rect>,
+    bounds: &mut Vec<(Rect, Axis)>, ratios: &[Option<f32>]) {
     let Shape::Split { axis, first, second } = shape else {
         places.push(area);
         return;
@@ -307,7 +322,10 @@ fn divide(shape: &Shape, area: Rect, places: &mut Vec<Rect>, lines: &mut Vec<Rec
         Axis::Side => (area.size.width - SEPARATOR * shape.lines() as f32).max(1.0),
         Axis::Stacked => (area.size.height - SEPARATOR * shape.lines() as f32).max(1.0),
     };
-    let first_share = usable * (first_leaves as f32 / total_leaves as f32);
+    let ratio = ratios.get(bounds.len()).copied().flatten()
+        .unwrap_or(first_leaves as f32 / total_leaves as f32);
+    bounds.push((area, *axis));
+    let first_share = usable * ratio;
     let second_share = usable - first_share;
     match axis {
         Axis::Side => {
@@ -329,8 +347,8 @@ fn divide(shape: &Shape, area: Rect, places: &mut Vec<Rect>, lines: &mut Vec<Rec
                 SEPARATOR,
                 area.size.height,
             ));
-            divide(first, first_place, places, lines);
-            divide(second, second_place, places, lines);
+            divide(first, first_place, places, lines, bounds, ratios);
+            divide(second, second_place, places, lines, bounds, ratios);
         }
         Axis::Stacked => {
             let first_place = Rect::new(
@@ -351,8 +369,8 @@ fn divide(shape: &Shape, area: Rect, places: &mut Vec<Rect>, lines: &mut Vec<Rec
                 area.size.width,
                 SEPARATOR,
             ));
-            divide(first, first_place, places, lines);
-            divide(second, second_place, places, lines);
+            divide(first, first_place, places, lines, bounds, ratios);
+            divide(second, second_place, places, lines, bounds, ratios);
         }
     }
 }

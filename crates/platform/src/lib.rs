@@ -137,7 +137,7 @@ use winit::{
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, ModifiersState, NamedKey, NativeKey},
-    window::{CursorIcon, ImePurpose, Window, WindowAttributes, WindowId},
+    window::{CursorIcon, Fullscreen, ImePurpose, Window, WindowAttributes, WindowId},
 };
 
 use agent::AgentSession;
@@ -199,6 +199,7 @@ impl Prompt {
 
 #[derive(Clone, Copy)]
 enum PanelEdge {
+    Split(usize, Axis),
     Sidebar,
     Agent,
     Bottom,
@@ -219,7 +220,12 @@ fn panel_edge_at(layout: &WindowLayout, point: Point) -> Option<PanelEdge> {
     {
         return Some(PanelEdge::Bottom);
     }
-    None
+    layout.separators.iter().copied().enumerate().find_map(|(index, line)| {
+        let axis = layout.split_bounds[index].1;
+        let hit = Rect::new(line.origin.x - 3.0, line.origin.y - 3.0,
+            line.size.width + 6.0, line.size.height + 6.0);
+        hit.contains(point).then_some(PanelEdge::Split(index, axis))
+    })
 }
 
 pub struct NativeApplication {
@@ -247,6 +253,11 @@ pub struct NativeApplication {
     sidebar_width: f32,
     agent_width: Option<f32>,
     resizing_panel: Option<PanelEdge>,
+    split_ratios: Vec<Option<f32>>,
+    zen_mode: bool,
+    centered_layout: bool,
+    fullscreen: bool,
+    pinned_paths: std::collections::HashSet<PathBuf>,
     bottom_height: Option<f32>,
     bottom_tab: Option<BottomTab>,
     bottom_hidden: bool,
@@ -945,6 +956,11 @@ impl NativeApplication {
             sidebar_width: layout::SIDEBAR_WIDTH,
             agent_width: None,
             resizing_panel: None,
+            split_ratios: Vec::new(),
+            zen_mode: false,
+            centered_layout: false,
+            fullscreen: false,
+            pinned_paths: Default::default(),
             bottom_height: None,
             bottom_tab: None,
             bottom_hidden: false,
@@ -1269,6 +1285,9 @@ impl NativeApplication {
         }
         let before = self.tabs.len();
         let tab = self.tabs.open(path.to_path_buf(), shell::title_of(path));
+        if self.pinned_paths.contains(path) {
+            self.pinned_tabs.insert(tab);
+        }
         let index = self.tabs
             .index_of(tab)
             .expect("the tab was just opened, so it is in the list");
@@ -1434,6 +1453,18 @@ impl NativeApplication {
     /// The entry point of the editor sets this; a test leaves it alone, and
     /// then nothing is read and nothing is written.
     pub fn set_session_path(&mut self, path: PathBuf) {
+        if let Ok(data) = std::fs::read(path.with_file_name("workbench-layout.json"))
+            && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&data)
+        {
+            self.zen_mode = value["zen"].as_bool().unwrap_or(false);
+            self.centered_layout = value["centered"].as_bool().unwrap_or(false);
+            self.fullscreen = value["fullscreen"].as_bool().unwrap_or(false);
+            self.sidebar_width = value["sidebarWidth"].as_f64().unwrap_or(220.0).clamp(96.0, 2000.0) as f32;
+            self.agent_width = value["agentWidth"].as_f64().map(|width| width.clamp(140.0, 2000.0) as f32);
+            self.split_ratios = value["splits"].as_array().into_iter().flatten().take(32)
+                .map(|ratio| ratio.as_f64().map(|ratio| ratio.clamp(0.15, 0.85) as f32)).collect();
+            self.pinned_paths = serde_json::from_value(value["pinned"].clone()).unwrap_or_default();
+        }
         if let Ok(data) = std::fs::read(path.with_file_name("bottom-panel.json"))
             && let Some(preferences) = bottom_panel::Preferences::parse(&data)
         {
@@ -1706,6 +1737,14 @@ impl NativeApplication {
         let session = self.session();
         if let Err(said) = session::write(&path, &session) {
             self.status = Some(format!("窗口的样子没有记住：{said}"));
+        }
+        let layout = serde_json::json!({
+            "zen": self.zen_mode, "centered": self.centered_layout, "fullscreen": self.fullscreen,
+            "sidebarWidth": self.sidebar_width, "agentWidth": self.agent_width,
+            "splits": self.split_ratios, "pinned": self.pinned_paths,
+        });
+        if let Err(error) = std::fs::write(path.with_file_name("workbench-layout.json"), layout.to_string()) {
+            self.note(&format!("无法保存布局：{error}"));
         }
     }
 
@@ -4786,6 +4825,14 @@ impl NativeApplication {
             if !self.pinned_tabs.remove(&menu.tab) {
                 self.pinned_tabs.insert(menu.tab);
             }
+            if let Some(path) = self.tabs.tab(menu.tab).and_then(|tab| tab.path.clone()) {
+                if self.pinned_tabs.contains(&menu.tab) {
+                    self.pinned_paths.insert(path);
+                } else {
+                    self.pinned_paths.remove(&path);
+                }
+            }
+            self.save_session();
             return;
         }
         if action == TabMenuAction::KeepPreview {
@@ -4997,6 +5044,16 @@ impl NativeApplication {
         if let Some(edge) = self.resizing_panel && let Some(cursor) = self.cursor {
             let size = self.window_size(scale_factor);
             match edge {
+                PanelEdge::Split(index, axis) => {
+                    if let Some((area, _)) = self.window_layout(size).split_bounds.get(index) {
+                        let ratio = match axis {
+                            Axis::Side => (cursor.x - area.origin.x) / area.size.width.max(1.0),
+                            Axis::Stacked => (cursor.y - area.origin.y) / area.size.height.max(1.0),
+                        };
+                        self.split_ratios.resize(self.split_ratios.len().max(index + 1), None);
+                        self.split_ratios[index] = Some(ratio.clamp(0.15, 0.85));
+                    }
+                }
                 PanelEdge::Agent => self.agent_width = Some((size.width - cursor.x).max(140.0)),
                 PanelEdge::Sidebar => self.sidebar_width = (cursor.x - layout::ACTIVITY_BAR_WIDTH).max(96.0),
                 PanelEdge::Bottom => {
@@ -6547,20 +6604,23 @@ impl NativeApplication {
     /// drawn in one place and clicked in another is a tab that cannot be
     /// clicked.
     fn window_layout(&self, size: Size) -> WindowLayout {
-        let natural_height = self.bottom_panel_height();
+        let natural_height = if self.zen_mode { 0.0 } else { self.bottom_panel_height() };
         let bottom = if natural_height > 0.0 {
             self.bottom_height.unwrap_or(natural_height).min((size.height - layout::STATUS_BAR_HEIGHT - 80.0).max(0.0))
         } else {
             0.0
         };
-        WindowLayout::with_panel_widths(
+        WindowLayout::custom(
             size,
             bottom,
-            self.sidebar.is_open(),
+            self.sidebar.is_open() && !self.zen_mode,
             self.groups.shape(),
-            self.agent_panel_open,
+            self.agent_panel_open && !self.zen_mode,
             self.sidebar_width,
             self.agent_width,
+            &self.split_ratios,
+            self.zen_mode,
+            self.centered_layout,
         )
     }
 
@@ -9358,6 +9418,24 @@ impl NativeApplication {
             "terminal.toggle" => self.open_terminal(),
             "terminal.close" => self.close_terminal(),
             "view.toggleBottomPanel" => self.toggle_bottom_panel(),
+            "view.zenMode" => {
+                self.zen_mode = !self.zen_mode;
+                self.take_the_keyboard_from_the_terminal();
+                self.agent_input_focused = false;
+                self.activity_focus = false;
+                self.save_session();
+            }
+            "view.centeredLayout" => {
+                self.centered_layout = !self.centered_layout;
+                self.save_session();
+            }
+            "view.fullscreen" => {
+                self.fullscreen = !self.fullscreen;
+                if let Some(window) = &self.window {
+                    window.set_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)));
+                }
+                self.save_session();
+            }
             "view.problemsPanel" => self.select_bottom_tab(BottomTab::Problems),
             "view.outputPanel" => self.select_bottom_tab(BottomTab::Output),
             "terminal.runCommand" => {
@@ -10641,8 +10719,8 @@ impl ApplicationHandler for NativeApplication {
                     panel_edge_at(&self.window_layout(self.window_size(scale_factor)), point)
                 });
                 window.set_cursor(match edge {
-                    Some(PanelEdge::Sidebar | PanelEdge::Agent) => CursorIcon::EwResize,
-                    Some(PanelEdge::Bottom) => CursorIcon::NsResize,
+                    Some(PanelEdge::Sidebar | PanelEdge::Agent | PanelEdge::Split(_, Axis::Side)) => CursorIcon::EwResize,
+                    Some(PanelEdge::Bottom | PanelEdge::Split(_, Axis::Stacked)) => CursorIcon::NsResize,
                     None => CursorIcon::Default,
                 });
                 self.drag_body(scale_factor);
@@ -10663,8 +10741,9 @@ impl ApplicationHandler for NativeApplication {
                     match state {
                         ElementState::Pressed => self.press_body(scale_factor),
                         ElementState::Released => {
-                            if matches!(self.resizing_panel.take(), Some(PanelEdge::Bottom)) {
-                                self.save_bottom_panel();
+                            if let Some(edge) = self.resizing_panel.take() {
+                                if matches!(edge, PanelEdge::Bottom) { self.save_bottom_panel(); }
+                                self.save_session();
                             }
                             self.finish_tab_drag(scale_factor);
                             self.panes[front_tab(&self.groups)].view.release();
