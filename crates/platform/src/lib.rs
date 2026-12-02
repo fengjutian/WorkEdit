@@ -2072,17 +2072,22 @@ impl NativeApplication {
     /// that is on screen. The sections of the editor have none: an extension
     /// does not put buttons on them yet.
     fn the_actions_of_the_title_bar(&self) -> Vec<sidebar::TitleAction> {
-        let Section::View { id, .. } = &self.sidebar.section else {
-            return Vec::new();
-        };
-        self.extension_menu_buttons
-            .iter()
-            .filter(|button| &button.view == id)
-            .map(|button| sidebar::TitleAction {
-                title: button.title.clone(),
-                command: button.command.clone(),
-            })
-            .collect()
+        match &self.sidebar.section {
+            Section::Builtin(Activity::SourceControl) => vec![sidebar::TitleAction {
+                title: "刷新".to_owned(),
+                command: "git.refreshSidebar".to_owned(),
+            }],
+            Section::View { id, .. } => self
+                .extension_menu_buttons
+                .iter()
+                .filter(|button| &button.view == id)
+                .map(|button| sidebar::TitleAction {
+                    title: button.title.clone(),
+                    command: button.command.clone(),
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The sections of the side bar: the editor's own, and the views the
@@ -3186,6 +3191,9 @@ impl NativeApplication {
         self.sidebar.pick(section.clone());
         if section == Section::Builtin(Activity::Search) && self.sidebar.is_open() {
             self.open_search_panel(false);
+        }
+        if section == Section::Builtin(Activity::SourceControl) && self.sidebar.is_open() {
+            self.refresh_source_control_sidebar();
         }
         if let Section::View { id, .. } = section {
             self.load_the_extension_of_the_view(&id);
@@ -6317,6 +6325,24 @@ impl NativeApplication {
         Ok(panel)
     }
 
+    /// Refreshes the source-control side bar without covering the editor.
+    fn refresh_source_control_sidebar(&mut self) {
+        let Some(root) = self.the_repository_of_the_open_file() else {
+            self.status = Some("这个文件不在 git 仓库里".to_owned());
+            return;
+        };
+        match git::status(&root) {
+            Ok(status) => {
+                let count = status.entries.len();
+                self.source_control = Some(status);
+                self.remember_the_branch(&root);
+                self.sidebar.show(Section::Builtin(Activity::SourceControl));
+                self.status = Some(format!("源代码管理已刷新：{count} 个文件有改动"));
+            }
+            Err(error) => self.status = Some(format!("git 问不了：{error}")),
+        }
+    }
+
     /// Reads the diff of the file that is picked, or of the commit that is
     /// picked.
     fn load_git_diff(&mut self, panel: &mut GitPanel) -> Result<(), String> {
@@ -8111,6 +8137,7 @@ impl NativeApplication {
             }
             "task.build" => self.start_build_task(),
             "git.showChanges" => self.open_git_panel(),
+            "git.refreshSidebar" => self.refresh_source_control_sidebar(),
             "git.showBranches" => self.open_the_git_panel(GitView::Branches),
             "git.fetch" => self.fetch_from_the_command(),
             "git.pull" => self.update_from_the_command(),
