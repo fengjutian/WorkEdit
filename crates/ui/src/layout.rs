@@ -136,9 +136,7 @@ impl TextLayout {
 
     /// The visual line that contains a byte offset.
     pub fn line_of(&self, offset: usize) -> Option<&VisualLine> {
-        self.lines
-            .iter()
-            .find(|line| offset >= line.range.start && offset <= line.range.end)
+        self.lines.get(self.line_index_of(offset)?)
     }
 
     /// The index of the visual line that contains a byte offset.
@@ -157,6 +155,13 @@ impl TextLayout {
         Some((line.offset_at(offset), line.y))
     }
 
+    /// Moves to another displayed row at the closest character to the starting x.
+    pub fn offset_on_adjacent_row(&self, offset: usize, rows: isize) -> Option<usize> {
+        let current = self.line_index_of(offset)?;
+        let target = self.lines.get(current.checked_add_signed(rows)?)?;
+        Some(Self::nearest_offset(target, self.lines[current].offset_at(offset)))
+    }
+
     /// The byte offset at a point, relative to the layout's top left corner.
     ///
     /// The offset snaps to the nearest character boundary, the way a click
@@ -168,8 +173,10 @@ impl TextLayout {
 
         let line_index = ((y / self.line_height).floor() as isize)
             .clamp(0, self.lines.len() as isize - 1) as usize;
-        let line = &self.lines[line_index];
+        Some(Self::nearest_offset(&self.lines[line_index], x))
+    }
 
+    fn nearest_offset(line: &VisualLine, x: f32) -> usize {
         // The character boundaries of the line, with their x offsets.
         let boundaries = line.char_boundaries();
         let mut best = boundaries[0];
@@ -183,7 +190,7 @@ impl TextLayout {
                 best = offset;
             }
         }
-        Some(best)
+        best
     }
 }
 

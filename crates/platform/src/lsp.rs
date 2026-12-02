@@ -37,6 +37,7 @@ pub fn language_id(language: Language) -> &'static str {
         Language::C => "c",
         Language::Cpp => "cpp",
         Language::Go => "go",
+        Language::Markdown => "markdown",
     }
 }
 

@@ -316,18 +316,7 @@ impl EditorView {
         let mut targets = Vec::new();
         for selection in editor.selections() {
             let caret = selection.head(editor.buffer()).0;
-            let Some(index) = self.layout.line_index_of(caret) else {
-                return false;
-            };
-            let target = index as isize + delta;
-            if target < 0 || target >= self.layout.lines.len() as isize {
-                return false;
-            }
-            // The caret keeps its column: the new offset is the character
-            // closest to the same x on the line above or below.
-            let x = self.layout.lines[index].offset_at(caret);
-            let y = self.layout.lines[target as usize].y;
-            let Some(offset) = self.layout.hit_test(x, y) else {
+            let Some(offset) = self.layout.offset_on_adjacent_row(caret, delta) else {
                 return false;
             };
             targets.push(TextOffset(offset));
@@ -344,16 +333,7 @@ impl EditorView {
         let mut offsets = Vec::new();
         for selection in editor.selections() {
             let caret = selection.head(editor.buffer()).0;
-            let Some(index) = self.layout.line_index_of(caret) else {
-                continue;
-            };
-            let target = index as isize + delta;
-            if target < 0 || target >= self.layout.lines.len() as isize {
-                continue;
-            }
-            let x = self.layout.lines[index].offset_at(caret);
-            let y = self.layout.lines[target as usize].y;
-            let Some(offset) = self.layout.hit_test(x, y) else {
+            let Some(offset) = self.layout.offset_on_adjacent_row(caret, delta) else {
                 continue;
             };
             offsets.push(TextOffset(offset));
@@ -370,16 +350,7 @@ impl EditorView {
         let mut heads = Vec::new();
         for selection in editor.selections() {
             let head = selection.head(editor.buffer()).0;
-            let Some(index) = self.layout.line_index_of(head) else {
-                return false;
-            };
-            let target = index as isize + delta;
-            if target < 0 || target >= self.layout.lines.len() as isize {
-                return false;
-            }
-            let x = self.layout.lines[index].offset_at(head);
-            let y = self.layout.lines[target as usize].y;
-            let Some(offset) = self.layout.hit_test(x, y) else {
+            let Some(offset) = self.layout.offset_on_adjacent_row(head, delta) else {
                 return false;
             };
             heads.push(TextOffset(offset));

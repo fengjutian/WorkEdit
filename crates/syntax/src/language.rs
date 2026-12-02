@@ -44,6 +44,7 @@ pub enum Language {
     C,
     Cpp,
     Go,
+    Markdown,
 }
 
 impl Language {
@@ -74,6 +75,7 @@ impl Language {
             "c" | "h" => Language::C,
             "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Language::Cpp,
             "go" => Language::Go,
+            "md" | "markdown" => Language::Markdown,
             _ => return None,
         })
     }
@@ -90,6 +92,7 @@ impl Language {
             Language::C => "C",
             Language::Cpp => "C++",
             Language::Go => "Go",
+            Language::Markdown => "Markdown",
         }
     }
 
@@ -105,6 +108,7 @@ impl Language {
             Language::C => Grammar::new(tree_sitter_c::LANGUAGE),
             Language::Cpp => Grammar::new(tree_sitter_cpp::LANGUAGE),
             Language::Go => Grammar::new(tree_sitter_go::LANGUAGE),
+            Language::Markdown => Grammar::new(tree_sitter_md::LANGUAGE),
         }
     }
 
@@ -124,6 +128,7 @@ impl Language {
             Language::C => vec![C],
             Language::Cpp => vec![C, CPP],
             Language::Go => vec![GO],
+            Language::Markdown => Vec::new(),
         }
     }
 
@@ -139,7 +144,7 @@ impl Language {
             Language::Python => vec![PYTHON_TAGS],
             Language::JavaScript => vec![JAVASCRIPT_TAGS],
             Language::TypeScript | Language::Tsx => vec![JAVASCRIPT_TAGS, TYPESCRIPT_TAGS],
-            Language::Json => Vec::new(),
+            Language::Json | Language::Markdown => Vec::new(),
             Language::C | Language::Cpp => Vec::new(),
             Language::Go => vec![GO_TAGS],
         }

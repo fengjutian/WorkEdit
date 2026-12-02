@@ -17,6 +17,7 @@ pub mod brackets;
 pub mod folding;
 pub mod highlight;
 pub mod language;
+mod markdown;
 pub mod policy;
 pub mod symbols;
 pub mod worker;
@@ -212,7 +213,11 @@ impl Syntax {
     /// has to be parsed first with [`Syntax::update`].
     pub fn highlights(&mut self, buffer: &Buffer, range: Range<usize>) -> &[Highlight] {
         if self.computed.as_ref() != Some(&range) {
-            self.compute(NodeText { buffer }, range);
+            if self.language == Some(Language::Markdown) {
+                self.compute_markdown(&buffer.text(), range);
+            } else {
+                self.compute(NodeText { buffer }, range);
+            }
         }
         &self.highlights
     }
@@ -248,9 +253,21 @@ impl Syntax {
     /// The text has to be parsed first with [`Syntax::parse_text`].
     pub fn highlights_of_text(&mut self, text: &str, range: Range<usize>) -> &[Highlight] {
         if self.computed.as_ref() != Some(&range) {
-            self.compute(NodeTextStr { text }, range);
+            if self.language == Some(Language::Markdown) {
+                self.compute_markdown(text, range);
+            } else {
+                self.compute(NodeTextStr { text }, range);
+            }
         }
         &self.highlights
+    }
+
+    fn compute_markdown(&mut self, text: &str, range: Range<usize>) {
+        self.highlights.clear();
+        self.computed = Some(range.clone());
+        if let Some(tree) = &self.tree {
+            markdown::highlight_fences(tree.root_node(), text, &range, &mut self.highlights);
+        }
     }
 
     /// Makes the highlights of the byte range.

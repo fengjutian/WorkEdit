@@ -78,6 +78,9 @@ debug = false
 [profile.dev.package.tree-sitter-javascript]
 debug = false
 
+[profile.dev.package.tree-sitter-md]
+debug = false
+
 [profile.dev.package.tree-sitter-json]
 debug = false
 
