@@ -201,6 +201,8 @@ pub struct NativeApplication {
     find: Option<FindBar>,
     /// The language server of the open document, if there is one.
     server: Option<LspClient>,
+    /// Diagnostics kept by document URI for the Problems view.
+    diagnostics: std::collections::HashMap<String, Vec<codeweaver_lsp::protocol::Diagnostic>>,
     /// The version the server is told next.
     server_generation: i64,
     /// The completions the server offered, when the list is open.
@@ -861,6 +863,7 @@ impl NativeApplication {
             cursor: None,
             find: None,
             server,
+            diagnostics: std::collections::HashMap::new(),
             server_generation: 1,
             completion: None,
             actions: None,
@@ -3901,6 +3904,11 @@ impl NativeApplication {
         for event in events {
             match event {
                 LspEvent::Diagnostics { uri, diagnostics } => {
+                    if diagnostics.is_empty() {
+                        self.diagnostics.remove(&uri);
+                    } else {
+                        self.diagnostics.insert(uri.clone(), diagnostics.clone());
+                    }
                     // The server may talk about other documents; only the one
                     // on screen is drawn.
                     if Some(uri.as_str()) != self.panes[front_tab(&self.groups)].document_uri.as_deref() {
@@ -5820,6 +5828,7 @@ impl NativeApplication {
                 .iter()
                 .map(|(_, lines)| lines.len())
                 .sum(),
+            problems: self.diagnostics.values().map(Vec::len).sum(),
         }
     }
 
@@ -6205,6 +6214,41 @@ impl NativeApplication {
                         }
                     })
                     .collect();
+                sidebar::list_rows(panel, rows)
+            }
+            Section::Builtin(Activity::Problems) => {
+                if self.diagnostics.is_empty() {
+                    return sidebar::list_rows(panel, vec![sidebar::Row::text(
+                        "没有问题",
+                        "语言服务器尚未报告诊断",
+                    )]);
+                }
+                let mut groups: Vec<_> = self.diagnostics.iter().collect();
+                groups.sort_by(|(left, _), (right, _)| left.cmp(right));
+                let mut rows = Vec::new();
+                for (uri, diagnostics) in groups {
+                    let path = codeweaver_lsp::protocol::uri_to_path(uri);
+                    let title = path.as_ref()
+                        .and_then(|path| path.file_name())
+                        .and_then(|name| name.to_str())
+                        .unwrap_or(uri);
+                    rows.push(sidebar::Row::text(title, diagnostics.len().to_string()));
+                    for diagnostic in diagnostics {
+                        let line = diagnostic.range.start.line as usize + 1;
+                        rows.push(sidebar::Row {
+                            title: diagnostic.message.clone(),
+                            detail: format!("第 {line} 行"),
+                            depth: 1,
+                            directory: false,
+                            expanded: false,
+                            action: path.as_ref().map(|path| SideBarAction::OpenFileAt {
+                                path: path.clone(),
+                                line,
+                            }).unwrap_or(SideBarAction::None),
+                            rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+                        });
+                    }
+                }
                 sidebar::list_rows(panel, rows)
             }
             Section::Builtin(Activity::Agent) => sidebar::list_rows(
@@ -12936,6 +12980,31 @@ mod tests {
     }
 
     #[test]
+    fn problems_are_grouped_by_file_and_open_the_reported_line() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let path = PathBuf::from("C:/project/src/main.rs");
+        let uri = codeweaver_lsp::protocol::file_uri(&path);
+        app.diagnostics.insert(uri, vec![codeweaver_lsp::protocol::Diagnostic {
+            range: codeweaver_lsp::protocol::Range {
+                start: codeweaver_lsp::protocol::Position::new(4, 2),
+                end: codeweaver_lsp::protocol::Position::new(4, 5),
+            },
+            severity: Some(codeweaver_lsp::protocol::DiagnosticSeverity::Error),
+            message: "expected semicolon".to_owned(),
+            source: Some("rust-analyzer".to_owned()),
+        }]);
+        app.sidebar.section = Section::Builtin(Activity::Problems);
+
+        let rows = app.sidebar_rows(Rect::new(0.0, 28.0, 300.0, 600.0));
+
+        assert_eq!(rows[0].title, "main.rs");
+        assert_eq!(rows[1].title, "expected semicolon");
+        assert_eq!(rows[1].detail, "第 5 行");
+        assert_eq!(rows[1].action, SideBarAction::OpenFileAt { path, line: 5 });
+        assert_eq!(app.badges().problems, 1);
+    }
+
+    #[test]
     fn the_panel_of_the_search_takes_the_keys_while_it_is_open() {
         let mut app = app_with_search();
         assert!(app.handle_search_key(&character("n"), Some("n")));
@@ -17865,7 +17934,7 @@ mod tests {
         app.press_activity_bar(
             Point {
                 x: layout.activity_bar.origin.x + 24.0,
-                y: layout.activity_bar.origin.y + 5.0 * activity_bar::ITEM_HEIGHT + 10.0,
+                y: layout.activity_bar.origin.y + 6.0 * activity_bar::ITEM_HEIGHT + 10.0,
             },
             &layout,
         );
@@ -18424,11 +18493,11 @@ mod tests {
         assert_eq!(views.len(), 1, "the extension brought one view");
         assert_eq!(views[0].label(), "我的面板");
 
-        // The sections are the editor's own six, and then the views.
+        // The sections are the editor's own seven, and then the views.
         let sections = app.the_sections();
-        assert_eq!(sections.len(), 7);
-        assert_eq!(sections[6], views[0]);
-        assert_eq!(sections[6].id(), "one.panel");
+        assert_eq!(sections.len(), 8);
+        assert_eq!(sections[7], views[0]);
+        assert_eq!(sections[7].id(), "one.panel");
     }
 
     #[test]
@@ -18643,7 +18712,7 @@ mod tests {
         app.press_activity_bar(
             Point {
                 x: layout.activity_bar.origin.x + 10.0,
-                y: layout.activity_bar.origin.y + 6.0 * 48.0 + 10.0,
+                y: layout.activity_bar.origin.y + 7.0 * 48.0 + 10.0,
             },
             &layout,
         );

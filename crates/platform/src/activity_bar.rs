@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_has_six_activities_in_the_order_they_are_drawn() {
+    fn the_bar_has_seven_activities_in_the_order_they_are_drawn() {
         let items = the_bar();
         let sections: Vec<Section> = items.items.iter().map(|item| item.section.clone()).collect();
         assert_eq!(sections, vec![
@@ -463,6 +463,7 @@ mod tests {
             Section::Builtin(Activity::SourceControl),
             Section::Builtin(Activity::Debug),
             Section::Builtin(Activity::Extensions),
+            Section::Builtin(Activity::Problems),
             Section::Builtin(Activity::Agent),
         ]);
     }
@@ -518,6 +519,7 @@ mod tests {
             search: 3,
             source_control: 12,
             debug: 0,
+            problems: 0,
         };
         let items = ActivityBar::layout(bar(), None, &badges, &[]);
         assert_eq!(items.items[1].badge, Some(3));
@@ -540,7 +542,7 @@ mod tests {
             Section::Builtin(Activity::SourceControl)
         );
         side.show(Section::Builtin(Activity::Extensions));
-        assert_eq!(side.next(&sections), Section::Builtin(Activity::Agent));
+        assert_eq!(side.next(&sections), Section::Builtin(Activity::Problems));
         assert_eq!(
             side.previous(&sections),
             Section::Builtin(Activity::Debug)
@@ -601,17 +603,17 @@ mod tests {
     fn the_view_of_an_extension_is_on_the_bar_after_the_own_ones() {
         let view = a_view("one.panel", "我的面板");
         let items = ActivityBar::layout(bar(), None, &Badges::default(), std::slice::from_ref(&view));
-        assert_eq!(items.items.len(), 7);
-        assert_eq!(items.items[6].section, view);
-        // It is drawn below the six of the editor.
-        assert_eq!(items.items[6].rect.origin.y, 6.0 * ITEM_HEIGHT);
+        assert_eq!(items.items.len(), 8);
+        assert_eq!(items.items[7].section, view);
+        // It is drawn below the seven of the editor.
+        assert_eq!(items.items[7].rect.origin.y, 7.0 * ITEM_HEIGHT);
     }
 
     #[test]
     fn the_view_of_an_extension_can_be_clicked() {
         let view = a_view("one.panel", "我的面板");
         let items = ActivityBar::layout(bar(), None, &Badges::default(), std::slice::from_ref(&view));
-        assert_eq!(items.hit(Point { x: 24.0, y: 6.0 * ITEM_HEIGHT + 10.0 }), Some(view));
+        assert_eq!(items.hit(Point { x: 24.0, y: 7.0 * ITEM_HEIGHT + 10.0 }), Some(view));
     }
 
     #[test]
@@ -631,6 +633,8 @@ mod tests {
         sections.push(view.clone());
         let mut side = SideBar::default();
         side.show(Section::Builtin(Activity::Extensions));
+        assert_eq!(side.next(&sections), Section::Builtin(Activity::Problems));
+        side.show(Section::Builtin(Activity::Problems));
         assert_eq!(side.next(&sections), Section::Builtin(Activity::Agent));
         side.show(Section::Builtin(Activity::Agent));
         assert_eq!(side.next(&sections), view);
