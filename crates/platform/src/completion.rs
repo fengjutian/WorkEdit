@@ -115,15 +115,30 @@ impl CompletionPopup {
         let Some(item) = self.selected_item() else {
             return Ok(());
         };
-        let (text, selection) = if item.insert_text_format == Some(2) {
-            expand_vscode_snippet(item.insert_text())?
+        let (start, end, source) = if let Some(edit) = &item.text_edit {
+            use codeweaver_lsp::positions::{offset_at, position_at};
+            let start = offset_at(editor.buffer(), edit.range.start)
+                .ok_or_else(|| anyhow::anyhow!("invalid completion start"))?;
+            let end = offset_at(editor.buffer(), edit.range.end)
+                .ok_or_else(|| anyhow::anyhow!("invalid completion end"))?;
+            anyhow::ensure!(
+                start <= end
+                    && position_at(editor.buffer(), start) == edit.range.start
+                    && position_at(editor.buffer(), end) == edit.range.end,
+                "invalid completion range"
+            );
+            (start, end, edit.new_text.as_str())
         } else {
-            (item.insert_text().to_owned(), None)
+            (self.start, editor.caret().0, item.insert_text())
         };
-        let caret = editor.caret();
-        editor.replace_ranges(vec![TextOffset(self.start)..caret], &text)?;
-        if let Some((start, end)) = selection {
-            editor.select_range(TextOffset(self.start + start), TextOffset(self.start + end));
+        let (text, selection) = if item.insert_text_format == Some(2) {
+            expand_vscode_snippet(source)?
+        } else {
+            (source.to_owned(), None)
+        };
+        editor.replace_ranges(vec![TextOffset(start)..TextOffset(end)], &text)?;
+        if let Some((from, to)) = selection {
+            editor.select_range(TextOffset(start + from), TextOffset(start + to));
         }
         Ok(())
     }
@@ -279,6 +294,7 @@ mod tests {
             kind: None,
             insert_text: None,
             insert_text_format: None,
+            text_edit: None,
             sort_text: None,
             filter_text: None,
         }
@@ -318,5 +334,25 @@ mod tests {
         assert_eq!(popup.selected(), 1);
         popup.apply(&mut editor).unwrap();
         assert_eq!(editor.text(), "let other = 1;\n");
+    }
+
+    #[test]
+    fn accepting_a_snippet_expands_vscode_syntax_and_selects_the_first_placeholder() {
+        let item = serde_json::from_value(serde_json::json!({
+            "label": "snippet",
+            "insertTextFormat": 2,
+            "textEdit": {
+                "range": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 3}},
+                "newText": "前${1|中,英|} $1$0"
+            }
+        })).unwrap();
+        let mut editor = Editor::new("界sn!");
+        editor.set_carets(&[TextOffset(5)]);
+        let popup = CompletionPopup::new(vec![item], 3).unwrap();
+        popup.apply(&mut editor).unwrap();
+        assert_eq!(editor.text(), "界前中 中!");
+        assert_eq!(editor.selection_ranges(), [TextOffset(6)..TextOffset(9)]);
+        editor.undo();
+        assert_eq!(editor.text(), "界sn!");
     }
 }
