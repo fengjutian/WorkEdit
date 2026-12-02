@@ -75,6 +75,9 @@ pub fn apply_proposal(
     current_version: u64,
     approved: &BTreeSet<usize>,
 ) -> ApplyOutcome {
+    if proposal.from_snapshot {
+        return apply_snapshot(proposal, base_text, current_text, current_version, approved);
+    }
     let Some(file) = codeweaver_diff::parse_unified(patch)
         .into_iter()
         .find(|file| codeweaver_diff::same_file(&file.path, &proposal.path))
@@ -175,6 +178,53 @@ pub fn apply_proposal(
     }
 }
 
+fn apply_snapshot(
+    proposal: &DiffProposal,
+    base: &str,
+    current: &str,
+    version: u64,
+    approved: &BTreeSet<usize>,
+) -> ApplyOutcome {
+    if base != current {
+        return ApplyOutcome::DoesNotFit {
+            hunk: 0,
+            line: proposal.hunks.first().map_or(1, |hunk| hunk.line),
+            expected: "Agent 编辑前的文件内容".into(),
+            found: "文件内容已变化，请重新生成改动".into(),
+        };
+    }
+    let lines: Vec<_> = base.split_inclusive('\n').collect();
+    let mut text = String::with_capacity(base.len());
+    let (mut cursor, mut added, mut removed) = (0, 0, 0);
+    for (index, hunk) in proposal.hunks.iter().enumerate() {
+        if !approved.contains(&index) {
+            continue;
+        }
+        let start = hunk.line - 1;
+        let end = start + hunk.removed.len();
+        for line in &lines[cursor..start] {
+            text.push_str(line);
+        }
+        for line in &hunk.added {
+            text.push_str(line);
+        }
+        cursor = end;
+        added += hunk.added.len();
+        removed += hunk.removed.len();
+    }
+    for line in &lines[cursor..] {
+        text.push_str(line);
+    }
+    ApplyOutcome::Applied {
+        text,
+        hunks: approved.len(),
+        added,
+        removed,
+        from_version: version,
+        to_version: version,
+    }
+}
+
 /// Whether the two texts can be aligned at all.
 ///
 /// Two texts that share nothing cannot be merged: there is no point to merge
@@ -207,8 +257,25 @@ mod tests {
     use super::*;
     use codeweaver_agent_ui::{DiffProposal, HunkEntry};
 
+    #[test]
+    fn snapshot_applies_only_approved_blocks_and_preserves_line_endings() {
+        let mut proposal = proposal("f.txt", 2);
+        proposal.from_snapshot = true;
+        proposal.hunks[0].removed = vec!["old\r\n".into()];
+        proposal.hunks[0].added = vec!["new\r\n".into()];
+        proposal.hunks[1].removed = vec!["end\r\n".into()];
+        proposal.hunks[1].added = vec!["end".into()];
+        let base = "old\r\nend\r\n";
+        let approved = BTreeSet::from([1]);
+        let outcome = apply_proposal(&proposal, "", base, 1, base, 2, &approved);
+        assert!(matches!(outcome, ApplyOutcome::Applied { text, hunks: 1, .. } if text == "old\r\nend"));
+        let outcome = apply_proposal(&proposal, "", base, 1, "user edit\r\nend\r\n", 1, &approved);
+        assert!(matches!(outcome, ApplyOutcome::DoesNotFit { .. }));
+    }
+
     fn proposal(path: &str, hunks: usize) -> DiffProposal {
         DiffProposal {
+            from_snapshot: false,
             path: path.to_owned(),
             hunks: (0..hunks)
                 .map(|index| HunkEntry {

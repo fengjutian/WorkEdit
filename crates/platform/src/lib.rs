@@ -763,7 +763,7 @@ impl EditOutcome {
 /// A change the agent proposed for the file that is open.
 struct PendingDiff {
     /// The unified diff the agent sent.
-    patch: String,
+    patch: Option<String>,
     /// The version of the buffer when the change arrived.
     base_version: u64,
     /// The text of the buffer when the change arrived.
@@ -3941,9 +3941,11 @@ impl NativeApplication {
             return;
         }
         // The patch is read from the tool call the change came with.
-        let Some(patch) = self.patch_for(&path) else {
+        let patch = self.patch_for(&path);
+        if patch.is_none() && !self.agent.as_ref().and_then(|session| session.panel().diff_for(&path))
+            .is_some_and(|proposal| proposal.from_snapshot) {
             return;
-        };
+        }
         self.note_pending_diff(path, patch);
     }
 
@@ -4142,7 +4144,7 @@ impl NativeApplication {
     /// the change is compared against when the user approves it. When the
     /// panel already holds a baseline — it was recorded when the change
     /// arrived — that one is used.
-    fn note_pending_diff(&mut self, path: String, patch: String) {
+    fn note_pending_diff(&mut self, path: String, patch: Option<String>) {
         let Some(pane) = self.panes.get(front_tab(&self.groups)) else {
             return;
         };
@@ -4152,7 +4154,7 @@ impl NativeApplication {
             .agent
             .as_ref()
             .and_then(|session| session.panel().diff_for(&path))
-            .and_then(|proposal| Some((proposal.base_version?, proposal.base_text.clone()?)));
+            .and_then(|proposal| Some((proposal.base_version.unwrap_or(current_version), proposal.base_text.clone()?)));
         let (base_version, base_text) = baseline.unwrap_or((current_version, current_text));
         self.pending_diff = Some(PendingDiff {
             patch,
@@ -4200,7 +4202,7 @@ impl NativeApplication {
 
         let outcome = diff_review::apply_proposal(
             &proposal,
-            &pending.patch,
+            pending.patch.as_deref().unwrap_or_default(),
             &pending.base_text,
             pending.base_version,
             &current_text,
@@ -13669,7 +13671,7 @@ fn push_agent_panel(
                     body.push_str(&format!("\n第 {} 行 {}", change.line, change.summary()));
                     for (mark, lines) in [('-', &change.removed), ('+', &change.added)] {
                         for line in lines.iter().take(4) {
-                            let text: String = line.chars().take(180).collect();
+                            let text: String = line.trim_end_matches(['\r', '\n']).chars().take(180).collect();
                             body.push_str(&format!("\n{mark} {text}"));
                         }
                     }
@@ -13698,7 +13700,7 @@ fn push_agent_panel(
                     ));
                     for (mark, lines) in [('-', &hunk.removed), ('+', &hunk.added)] {
                         for line in lines.iter().take(4) {
-                            let text: String = line.chars().take(180).collect();
+                            let text: String = line.trim_end_matches(['\r', '\n']).chars().take(180).collect();
                             body.push_str(&format!("\n{mark} {text}"));
                         }
                     }

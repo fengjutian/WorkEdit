@@ -118,6 +118,8 @@ impl HunkEntry {
 /// A change the agent proposes, waiting for the user's decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffProposal {
+    /// Snapshot hunks retain the original line endings.
+    pub from_snapshot: bool,
     /// The path the change is about.
     pub path: String,
     /// The blocks of the change, in order.
@@ -221,6 +223,7 @@ pub struct AgentPanel {
     pub pending_diffs: Vec<DiffProposal>,
     /// Latest read-only text preview for each tool and file in this turn.
     pub diff_previews: BTreeMap<(String, String), Vec<HunkEntry>>,
+    snapshot_bases: BTreeMap<(String, String), String>,
     /// The unified diffs the agent sent, by path.
     ///
     /// The patch is kept as it arrived: it is what the blocks were read from,
@@ -287,6 +290,7 @@ impl AgentPanel {
                     match item {
                         ToolCallContent::Diff { path, patch } => {
                             self.diff_previews.remove(&(tool_call_id.clone(), path.clone()));
+                            self.snapshot_bases.remove(&(tool_call_id.clone(), path.clone()));
                             self.offer_diff(path, &patch);
                         }
                         ToolCallContent::DiffSnapshot { path, old_text, new_text } => {
@@ -294,7 +298,9 @@ impl AgentPanel {
                             let changes = preview_hunks(&old_text, &new_text);
                             if changes.is_empty() {
                                 self.diff_previews.remove(&key);
+                                self.snapshot_bases.remove(&key);
                             } else {
+                                self.snapshot_bases.insert(key.clone(), old_text);
                                 self.diff_previews.insert(key, changes);
                             }
                         }
@@ -303,6 +309,9 @@ impl AgentPanel {
                 }
                 if status == ToolStatus::Failed {
                     self.diff_previews.retain(|(id, _), _| id != &tool_call_id);
+                    self.snapshot_bases.retain(|(id, _), _| id != &tool_call_id);
+                } else if status == ToolStatus::Completed {
+                    self.finish_snapshot_previews(&tool_call_id);
                 }
             }
             SessionEvent::PermissionRequested {
@@ -342,6 +351,7 @@ impl AgentPanel {
         self.transcript.clear();
         self.tools.clear();
         self.diff_previews.clear();
+        self.snapshot_bases.clear();
         self.pending_permission = None;
         self.last_stop_reason = None;
         self.error = None;
@@ -425,11 +435,35 @@ impl AgentPanel {
         });
         self.patches.insert(path.clone(), patch.to_owned());
         self.pending_diffs.push(DiffProposal {
+            from_snapshot: false,
             path,
             hunks,
             base_version: None,
             base_text: None,
         });
+    }
+
+    fn finish_snapshot_previews(&mut self, tool_call_id: &str) {
+        let keys: Vec<_> = self.diff_previews.keys()
+            .filter(|(id, _)| id == tool_call_id)
+            .cloned()
+            .collect();
+        for key in keys {
+            let base_text = self.snapshot_bases.remove(&key);
+            let Some(hunks) = self.diff_previews.remove(&key) else { continue };
+            let Some(base_text) = base_text else { continue };
+            let (_, path) = key;
+            if self.diff_for(&path).is_some() {
+                continue;
+            }
+            self.pending_diffs.push(DiffProposal {
+                from_snapshot: true,
+                path,
+                hunks,
+                base_version: None,
+                base_text: Some(base_text),
+            });
+        }
     }
 
     /// The change waiting for a decision about the given path.
@@ -453,7 +487,9 @@ impl AgentPanel {
     pub fn set_diff_base(&mut self, path: &str, version: u64, text: String) {
         if let Some(proposal) = self.diff_for_mut(path) {
             proposal.base_version = Some(version);
-            proposal.base_text = Some(text);
+            if !proposal.from_snapshot {
+                proposal.base_text = Some(text);
+            }
         }
     }
 
@@ -605,7 +641,7 @@ fn preview_hunks(old: &str, new: &str) -> Vec<HunkEntry> {
             let display_lines = |lines: &[&str]| {
                 lines
                     .iter()
-                    .map(|line| line.trim_end_matches(['\r', '\n']).to_owned())
+                    .map(|line| (*line).to_owned())
                     .collect()
             };
             changes.push(HunkEntry {
@@ -646,11 +682,23 @@ mod tests {
         let changes = panel.diff_previews.values().next().unwrap();
         assert_eq!(panel.diff_previews.len(), 1);
         assert_eq!(changes[0].line, 2);
-        assert_eq!(changes[0].added, ["新内容 🚀"]);
-        assert_eq!(changes[0].removed, ["旧内容"]);
+        assert_eq!(changes[0].added, ["新内容 🚀\n"]);
+        assert_eq!(changes[0].removed, ["旧内容\n"]);
         assert!(panel.pending_diffs.is_empty());
         panel.apply(update("keep\n新内容 🚀\nend\n", ToolStatus::Failed));
         assert!(panel.diff_previews.is_empty());
+        panel.apply(update("keep\n新内容 🚀\nend\n", ToolStatus::InProgress));
+        let mut completed = update("", ToolStatus::Completed);
+        if let SessionEvent::ToolCall { content, .. } = &mut completed {
+            content.clear();
+        }
+        panel.apply(completed);
+        assert!(panel.diff_previews.is_empty());
+        panel.set_diff_base("demo.rs", 5, "user edit".into());
+        let proposal = panel.diff_for("demo.rs").unwrap();
+        assert!(proposal.from_snapshot);
+        assert_eq!(proposal.base_text.as_deref(), Some("keep\n旧内容\nend\n"));
+        assert_eq!(proposal.hunks[0].added, ["新内容 🚀\n"]);
     }
 
     #[test]
