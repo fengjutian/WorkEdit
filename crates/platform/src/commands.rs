@@ -381,6 +381,8 @@ pub fn default_registry() -> CommandRegistry {
         command("editor.format", "格式化文档", "编辑", "alt+shift+f", When::HasFile),
         command("editor.rename", "重命名", "编辑", "f2", When::HasNameAtCaret),
         command("editor.codeAction", "代码操作", "编辑", "alt+enter", When::HasFile),
+        command("editor.gotoDefinition", "转到定义", "导航", "f12", When::HasFile),
+        command("editor.findReferences", "查找所有引用", "导航", "shift+f12", When::HasFile),
         command("editor.find", "在文件中查找", "编辑", "ctrl+f", When::Always),
         command("editor.columnSelectDown", "列选择向下", "编辑", "ctrl+shift+alt+arrowdown", When::Always),
         command("editor.columnSelectUp", "列选择向上", "编辑", "ctrl+shift+alt+arrowup", When::Always),

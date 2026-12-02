@@ -102,6 +102,12 @@ enum ExplorerEdit {
     Rename(PathBuf),
     Delete(PathBuf),
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NavigationRequest {
+    Definition,
+    References,
+}
 use session::Session;
 use settings::{KeyRow, Kind as SettingKind, Settings};
 use sidebar::{Action as SideBarAction, Row as SideBarRow};
@@ -203,6 +209,8 @@ pub struct NativeApplication {
     server: Option<LspClient>,
     /// Diagnostics kept by document URI for the Problems view.
     diagnostics: std::collections::HashMap<String, Vec<codeweaver_lsp::protocol::Diagnostic>>,
+    /// The kind of location answer currently expected from the server.
+    navigation_request: Option<NavigationRequest>,
     /// The version the server is told next.
     server_generation: i64,
     /// The completions the server offered, when the list is open.
@@ -864,6 +872,7 @@ impl NativeApplication {
             find: None,
             server,
             diagnostics: std::collections::HashMap::new(),
+            navigation_request: None,
             server_generation: 1,
             completion: None,
             actions: None,
@@ -3900,6 +3909,10 @@ impl NativeApplication {
             Some(server) => server.drain_completions(),
             None => Vec::new(),
         };
+        let locations = match self.server.as_ref() {
+            Some(server) => server.drain_responses(),
+            None => Vec::new(),
+        };
         let mut changed = false;
         for event in events {
             match event {
@@ -3951,6 +3964,10 @@ impl NativeApplication {
                 self.completion = Some(popup);
                 changed = true;
             }
+        }
+        for answer in locations {
+            self.receive_navigation_answer(answer);
+            changed = true;
         }
 
         // The formatting answers are put into the buffer. The edits of one
@@ -4632,6 +4649,81 @@ impl NativeApplication {
             }
             None => self.status = Some("没有语言服务器".to_owned()),
         }
+    }
+
+    /// Asks the language server for a definition or all references at the caret.
+    fn request_navigation(&mut self, request: NavigationRequest) {
+        if self.navigation_request.is_some() {
+            self.status = Some("上一个导航请求还没有返回".to_owned());
+            return;
+        }
+        let Some(uri) = self.uri_of_the_open_file() else {
+            self.status = Some("没有打开的文件".to_owned());
+            return;
+        };
+        let position = lsp::position_of(
+            self.panes[front_tab(&self.groups)].editor.buffer(),
+            self.panes[front_tab(&self.groups)].editor.caret().0,
+        );
+        let Some(server) = self.server.as_ref() else {
+            self.status = Some("没有语言服务器，无法导航".to_owned());
+            return;
+        };
+        let (method, params) = match request {
+            NavigationRequest::Definition => (
+                "textDocument/definition",
+                serde_json::json!({ "textDocument": { "uri": uri }, "position": position }),
+            ),
+            NavigationRequest::References => (
+                "textDocument/references",
+                serde_json::json!({
+                    "textDocument": { "uri": uri },
+                    "position": position,
+                    "context": { "includeDeclaration": true }
+                }),
+            ),
+        };
+        match server.request(method, params) {
+            Ok(()) => self.navigation_request = Some(request),
+            Err(error) => self.status = Some(format!("语言服务器请求失败：{error}")),
+        }
+    }
+
+    fn receive_navigation_answer(&mut self, answer: serde_json::Value) {
+        let Some(request) = self.navigation_request.take() else { return; };
+        let values: Vec<serde_json::Value> = match answer {
+            serde_json::Value::Null => Vec::new(),
+            serde_json::Value::Array(values) => values,
+            value => vec![value],
+        };
+        let locations: Vec<codeweaver_lsp::protocol::Location> = values.into_iter()
+            .filter_map(|value| serde_json::from_value(value).ok())
+            .collect();
+        if locations.is_empty() {
+            self.status = Some(match request {
+                NavigationRequest::Definition => "没有找到定义".to_owned(),
+                NavigationRequest::References => "没有找到引用".to_owned(),
+            });
+            return;
+        }
+        if request == NavigationRequest::Definition {
+            let location = &locations[0];
+            if let Some(path) = codeweaver_lsp::protocol::uri_to_path(&location.uri) {
+                self.open_file(&path);
+                self.go_to_line(location.range.start.line as usize + 1);
+                self.status = Some(format!("已转到定义：{}", path.display()));
+            }
+            return;
+        }
+        self.search_hits = locations.into_iter().filter_map(|location| {
+            Some(codeweaver_workspace::search::SearchHit {
+                path: codeweaver_lsp::protocol::uri_to_path(&location.uri)?,
+                line: location.range.start.line as usize + 1,
+                text: "引用".to_owned(),
+            })
+        }).collect();
+        self.sidebar.show(Section::Builtin(Activity::Search));
+        self.status = Some(format!("找到 {} 处引用", self.search_hits.len()));
     }
 
     /// Asks the server to format the file that is open.
@@ -8529,6 +8621,8 @@ impl NativeApplication {
             "editor.format" => self.request_format(),
             "editor.rename" => self.open_rename_box(),
             "editor.codeAction" => self.request_code_action(),
+            "editor.gotoDefinition" => self.request_navigation(NavigationRequest::Definition),
+            "editor.findReferences" => self.request_navigation(NavigationRequest::References),
             "editor.find" => self.open_find(false),
             "editor.columnSelectDown" => {
                 self.column_select(multicursor::Direction::Down);
@@ -13002,6 +13096,50 @@ mod tests {
         assert_eq!(rows[1].detail, "第 5 行");
         assert_eq!(rows[1].action, SideBarAction::OpenFileAt { path, line: 5 });
         assert_eq!(app.badges().problems, 1);
+    }
+
+    #[test]
+    fn a_definition_answer_opens_its_file_at_the_reported_line() {
+        let root = scratch_dir("definition-navigation");
+        let path = root.join("definition.rs");
+        fs::write(&path, "one\ntwo\nthree\n").expect("the definition file is written");
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.navigation_request = Some(NavigationRequest::Definition);
+
+        app.receive_navigation_answer(serde_json::json!({
+            "uri": codeweaver_lsp::protocol::file_uri(&path),
+            "range": {
+                "start": { "line": 1, "character": 0 },
+                "end": { "line": 1, "character": 3 }
+            }
+        }));
+
+        assert_eq!(app.panes[front_tab(&app.groups)].document.as_ref().unwrap().path(), path);
+        assert_eq!(app.caret_position().0, 2);
+    }
+
+    #[test]
+    fn reference_answers_become_clickable_search_results() {
+        let first = PathBuf::from("C:/project/src/one.rs");
+        let second = PathBuf::from("C:/project/src/two.rs");
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.navigation_request = Some(NavigationRequest::References);
+
+        app.receive_navigation_answer(serde_json::json!([
+            {
+                "uri": codeweaver_lsp::protocol::file_uri(&first),
+                "range": { "start": { "line": 2, "character": 1 }, "end": { "line": 2, "character": 4 } }
+            },
+            {
+                "uri": codeweaver_lsp::protocol::file_uri(&second),
+                "range": { "start": { "line": 7, "character": 0 }, "end": { "line": 7, "character": 3 } }
+            }
+        ]));
+
+        assert_eq!(app.search_hits.len(), 2);
+        assert_eq!(app.search_hits[0].line, 3);
+        assert_eq!(app.search_hits[1].line, 8);
+        assert_eq!(app.sidebar.section, Section::Builtin(Activity::Search));
     }
 
     #[test]

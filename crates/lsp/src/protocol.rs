@@ -280,6 +280,13 @@ pub struct Diagnostic {
     pub source: Option<String>,
 }
 
+/// A place in a document returned by definition and references requests.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Location {
+    pub uri: String,
+    pub range: Range,
+}
+
 /// A document the server knows about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextDocumentIdentifier {
