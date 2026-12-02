@@ -200,8 +200,16 @@ fn apply_snapshot(
         if !approved.contains(&index) {
             continue;
         }
-        let start = hunk.line - 1;
-        let end = start + hunk.removed.len();
+        let start = hunk.line.saturating_sub(1);
+        let end = start.saturating_add(hunk.removed.len());
+        if start < cursor || end > lines.len() || lines[start..end] != hunk.removed {
+            return ApplyOutcome::DoesNotFit {
+                hunk: index,
+                line: hunk.line,
+                expected: hunk.removed.concat(),
+                found: lines.get(start..end).unwrap_or_default().concat(),
+            };
+        }
         for line in &lines[cursor..start] {
             text.push_str(line);
         }

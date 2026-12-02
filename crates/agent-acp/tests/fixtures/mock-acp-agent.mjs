@@ -6,7 +6,7 @@
 // one, so the test needs no Hermes runtime.
 //
 // Usage: node mock-acp-agent.js <scenario>
-//   scenarios: echo | tool | permission | slow | diff | context
+//   scenarios: echo | tool | permission | slow | diff | snapshot | context
 //
 // The repository root is taken from CODEWEAVER_REPO_ROOT, or derived from this
 // file's location.
@@ -112,6 +112,29 @@ function scriptedBackend(serverHandle) {
         });
         emit({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "proposed a change" } });
         emit({ sessionUpdate: "tool_call_update", toolCallId: "call-diff", status: "completed" });
+        return "end_turn";
+      }
+      if (scenario === "snapshot") {
+        const snapshot = newText => [{
+          type: "diff",
+          path: "fixture.txt",
+          oldText: "first\nkeep\nlast\n",
+          newText,
+        }];
+        emit({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-snapshot",
+          title: "Propose an edit",
+          kind: "edit",
+          status: "in_progress",
+          content: snapshot("FIRST\nkeep\nlast\n"),
+        });
+        emit({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-snapshot",
+          content: snapshot("FIRST\nkeep\nLAST\n"),
+        });
+        emit({ sessionUpdate: "tool_call_update", toolCallId: "call-snapshot", status: "completed" });
         return "end_turn";
       }
       if (scenario === "context") {

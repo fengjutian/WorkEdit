@@ -3942,8 +3942,12 @@ impl NativeApplication {
         }
         // The patch is read from the tool call the change came with.
         let patch = self.patch_for(&path);
-        if patch.is_none() && !self.agent.as_ref().and_then(|session| session.panel().diff_for(&path))
-            .is_some_and(|proposal| proposal.from_snapshot) {
+        let from_snapshot = self
+            .agent
+            .as_ref()
+            .and_then(|session| session.panel().diff_for(&path))
+            .is_some_and(|proposal| proposal.from_snapshot);
+        if patch.is_none() && !from_snapshot {
             return;
         }
         self.note_pending_diff(path, patch);
@@ -4154,7 +4158,12 @@ impl NativeApplication {
             .agent
             .as_ref()
             .and_then(|session| session.panel().diff_for(&path))
-            .and_then(|proposal| Some((proposal.base_version.unwrap_or(current_version), proposal.base_text.clone()?)));
+            .and_then(|proposal| {
+                Some((
+                    proposal.base_version.unwrap_or(current_version),
+                    proposal.base_text.clone()?,
+                ))
+            });
         let (base_version, base_text) = baseline.unwrap_or((current_version, current_text));
         self.pending_diff = Some(PendingDiff {
             patch,
@@ -19835,6 +19844,53 @@ mod tests {
 
         assert!(app.agent.is_none());
         assert_eq!(app.agent_error.as_deref(), Some("请输入问题后再发送"));
+    }
+
+    #[test]
+    fn acp_snapshot_updates_can_be_approved_in_the_editor() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let endpoint = root.parent().unwrap().join("codeweaver-hermes-lab/dist/acp/server.js");
+        if !endpoint.is_file() {
+            eprintln!("Skipping ACP integration test: {} is unavailable", endpoint.display());
+            return;
+        }
+        let node = std::env::var("CODEWEAVER_TEST_NODE").unwrap_or_else(|_| "node".into());
+        if let Err(error) = std::process::Command::new(&node).arg("--version").output() {
+            assert!(std::env::var_os("CODEWEAVER_TEST_NODE").is_none(), "could not start configured Node.js: {error}");
+            eprintln!("Skipping ACP integration test: could not start Node.js: {error}");
+            return;
+        }
+        let fixture = root.join("crates/agent-acp/tests/fixtures/mock-acp-agent.mjs");
+        let directory = scratch_dir("acp-snapshot-review");
+        let path = directory.join("fixture.txt");
+        let original = "first\nkeep\nlast\n";
+        std::fs::write(&path, original).unwrap();
+        let mut app = NativeApplication::new(Some(path.clone())).unwrap();
+        let mut session = AgentSession::start(&EndpointSettings {
+            program: node,
+            args: vec![fixture.to_string_lossy().into_owned(), "snapshot".into()],
+            cwd: directory,
+        }).unwrap();
+        session.start_prompt_with_context("Propose a change", &[]).unwrap();
+        app.agent = Some(session);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.agent.as_ref().unwrap().is_running() && std::time::Instant::now() < deadline {
+            app.pump_agent();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let panel = app.agent.as_ref().unwrap().panel();
+        assert_eq!(panel.last_stop_reason, Some(codeweaver_agent_acp::StopReason::EndTurn));
+        assert!(panel.diff_previews.is_empty());
+        assert_eq!(panel.diff_for("fixture.txt").unwrap().hunks.len(), 2);
+        assert!(app.decide_hunk(0, HunkDecision::Rejected));
+        assert!(app.decide_hunk(1, HunkDecision::Approved));
+        app.apply_pending_diff();
+        assert_eq!(app.panes[front_tab(&app.groups)].editor.text(), "first\nkeep\nLAST\n");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), original);
     }
 
     #[test]

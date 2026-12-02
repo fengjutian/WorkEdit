@@ -444,14 +444,20 @@ impl AgentPanel {
     }
 
     fn finish_snapshot_previews(&mut self, tool_call_id: &str) {
-        let keys: Vec<_> = self.diff_previews.keys()
+        let keys: Vec<_> = self
+            .diff_previews
+            .keys()
             .filter(|(id, _)| id == tool_call_id)
             .cloned()
             .collect();
         for key in keys {
             let base_text = self.snapshot_bases.remove(&key);
-            let Some(hunks) = self.diff_previews.remove(&key) else { continue };
-            let Some(base_text) = base_text else { continue };
+            let Some(hunks) = self.diff_previews.remove(&key) else {
+                continue;
+            };
+            let Some(base_text) = base_text else {
+                continue;
+            };
             let (_, path) = key;
             if self.diff_for(&path).is_some() {
                 continue;
