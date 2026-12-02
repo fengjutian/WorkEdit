@@ -32,7 +32,8 @@ console.log(JSON.stringify([text, offset < 0 ? null : [bytes(offset), bytes(offs
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let mut child = command.spawn()?;
+    use anyhow::Context;
+    let mut child = command.spawn().context("无法启动 Node.js snippet 解析器")?;
     let script = format!("const source = {};\n{PARSER}\n{BRIDGE}", serde_json::to_string(source)?);
     let written = child.stdin.take().expect("piped stdin").write_all(script.as_bytes());
     let output = child.wait_with_output()?;
@@ -337,6 +338,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires Node.js and permission to spawn it from the native test executable"]
     fn accepting_a_snippet_expands_vscode_syntax_and_selects_the_first_placeholder() {
         let item = serde_json::from_value(serde_json::json!({
             "label": "snippet",
@@ -352,7 +354,7 @@ mod tests {
         popup.apply(&mut editor).unwrap();
         assert_eq!(editor.text(), "界前中 中!");
         assert_eq!(editor.selection_ranges(), [TextOffset(6)..TextOffset(9)]);
-        editor.undo();
+        editor.undo().unwrap();
         assert_eq!(editor.text(), "界sn!");
     }
 }
