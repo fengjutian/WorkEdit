@@ -372,6 +372,28 @@ fn is_han(ch: char) -> bool {
         | 0x20000..=0x2EE5F | 0x2F800..=0x2FA1F | 0x30000..=0x323AF)
 }
 
+#[test]
+fn common_han_glyphs_use_the_preferred_family_in_mixed_text() {
+    let mut shaper = TextShaper::new();
+    let Some(name) = shaper.han_family else { return };
+    let text = "A当前状态0已经包含";
+    let shaped = shape_text(
+        &mut shaper.font_system, text, 14.0, 22.0, TextFamily::Monospace,
+        Some(name), None, None,
+    );
+    let mut han_count = 0;
+    for run in shaped.buffer().layout_runs() {
+        for glyph in run.glyphs {
+            if text[glyph.start..].chars().next().is_some_and(is_han) {
+                let face = shaper.font_system.db().face(glyph.font_id).unwrap();
+                assert!(face.families.iter().any(|(family, _)| family == name));
+                han_count += 1;
+            }
+        }
+    }
+    assert_eq!(han_count, 8);
+}
+
 /// Shapes a run of text and works out where its byte boundaries are.
 fn shape_text(
     font_system: &mut FontSystem,
