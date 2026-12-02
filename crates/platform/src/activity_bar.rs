@@ -92,7 +92,10 @@ impl Activity {
 
     /// The sections of the side bar that belong to the editor.
     pub fn sections() -> Vec<Section> {
-        Activity::ALL.iter().map(|one| Section::Builtin(*one)).collect()
+        Activity::ALL
+            .iter()
+            .map(|one| Section::Builtin(*one))
+            .collect()
     }
 }
 
@@ -376,7 +379,12 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, items: &[Activity
 
 /// The settings button at the bottom of the activity bar.
 pub fn settings_rect(bar: Rect) -> Rect {
-    Rect::new(bar.origin.x, bar.max_y() - ITEM_HEIGHT, bar.size.width, ITEM_HEIGHT)
+    Rect::new(
+        bar.origin.x,
+        bar.max_y() - ITEM_HEIGHT,
+        bar.size.width,
+        ITEM_HEIGHT,
+    )
 }
 
 pub fn draw_settings(scene: &mut FrameScene, viewport: Rect, bar: Rect) {
@@ -391,13 +399,7 @@ pub fn draw_settings(scene: &mut FrameScene, viewport: Rect, bar: Rect) {
 }
 
 /// Draws the icon of one activity.
-fn draw_icon(
-    scene: &mut FrameScene,
-    viewport: Rect,
-    section: &Section,
-    icon: Rect,
-    color: Color,
-) {
+fn draw_icon(scene: &mut FrameScene, viewport: Rect, section: &Section, icon: Rect, color: Color) {
     icons::draw(scene, viewport, icon, icon_of(section), color);
 }
 
@@ -436,7 +438,12 @@ fn draw_badge(scene: &mut FrameScene, viewport: Rect, item: Rect, count: usize) 
     scene.push_quad(badge, BADGE_COLOR, viewport);
     scene.push_text(
         text,
-        Rect::new(badge.origin.x, badge.origin.y + 1.0, badge.size.width, BADGE_HEIGHT),
+        Rect::new(
+            badge.origin.x,
+            badge.origin.y + 1.0,
+            badge.size.width,
+            BADGE_HEIGHT,
+        ),
         codeweaver_render::TextStyle {
             clip: viewport,
             color: BADGE_TEXT_COLOR,
@@ -472,16 +479,23 @@ mod tests {
     #[test]
     fn the_bar_has_seven_activities_in_the_order_they_are_drawn() {
         let items = the_bar();
-        let sections: Vec<Section> = items.items.iter().map(|item| item.section.clone()).collect();
-        assert_eq!(sections, vec![
-            Section::Builtin(Activity::Files),
-            Section::Builtin(Activity::Search),
-            Section::Builtin(Activity::SourceControl),
-            Section::Builtin(Activity::Debug),
-            Section::Builtin(Activity::Extensions),
-            Section::Builtin(Activity::Problems),
-            Section::Builtin(Activity::Agent),
-        ]);
+        let sections: Vec<Section> = items
+            .items
+            .iter()
+            .map(|item| item.section.clone())
+            .collect();
+        assert_eq!(
+            sections,
+            vec![
+                Section::Builtin(Activity::Files),
+                Section::Builtin(Activity::Search),
+                Section::Builtin(Activity::SourceControl),
+                Section::Builtin(Activity::Debug),
+                Section::Builtin(Activity::Extensions),
+                Section::Builtin(Activity::Problems),
+                Section::Builtin(Activity::Agent),
+            ]
+        );
     }
 
     #[test]
@@ -509,6 +523,13 @@ mod tests {
         );
         assert_eq!(items.hit(Point { x: 24.0, y: 500.0 }), None);
         assert_eq!(items.hit(Point { x: 100.0, y: 10.0 }), None);
+    }
+
+    #[test]
+    fn the_settings_button_is_at_the_bottom_of_the_bar() {
+        let rect = settings_rect(bar());
+        assert_eq!(rect.max_y(), bar().max_y());
+        assert_eq!(rect.size.height, ITEM_HEIGHT);
     }
 
     #[test]
@@ -559,10 +580,7 @@ mod tests {
         );
         side.show(Section::Builtin(Activity::Extensions));
         assert_eq!(side.next(&sections), Section::Builtin(Activity::Problems));
-        assert_eq!(
-            side.previous(&sections),
-            Section::Builtin(Activity::Debug)
-        );
+        assert_eq!(side.previous(&sections), Section::Builtin(Activity::Debug));
         side.show(Section::Builtin(Activity::Debug));
         assert_eq!(
             side.previous(&sections),
@@ -612,13 +630,17 @@ mod tests {
         assert!(!side.is_open());
         side.show(Section::Builtin(Activity::Extensions));
         assert!(side.is_open());
-        assert_eq!(side.selected(), Some(&Section::Builtin(Activity::Extensions)));
+        assert_eq!(
+            side.selected(),
+            Some(&Section::Builtin(Activity::Extensions))
+        );
     }
 
     #[test]
     fn the_view_of_an_extension_is_on_the_bar_after_the_own_ones() {
         let view = a_view("one.panel", "我的面板");
-        let items = ActivityBar::layout(bar(), None, &Badges::default(), std::slice::from_ref(&view));
+        let items =
+            ActivityBar::layout(bar(), None, &Badges::default(), std::slice::from_ref(&view));
         assert_eq!(items.items.len(), 8);
         assert_eq!(items.items[7].section, view);
         // It is drawn below the seven of the editor.
@@ -628,8 +650,15 @@ mod tests {
     #[test]
     fn the_view_of_an_extension_can_be_clicked() {
         let view = a_view("one.panel", "我的面板");
-        let items = ActivityBar::layout(bar(), None, &Badges::default(), std::slice::from_ref(&view));
-        assert_eq!(items.hit(Point { x: 24.0, y: 7.0 * ITEM_HEIGHT + 10.0 }), Some(view));
+        let items =
+            ActivityBar::layout(bar(), None, &Badges::default(), std::slice::from_ref(&view));
+        assert_eq!(
+            items.hit(Point {
+                x: 24.0,
+                y: 7.0 * ITEM_HEIGHT + 10.0
+            }),
+            Some(view)
+        );
     }
 
     #[test]

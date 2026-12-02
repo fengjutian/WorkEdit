@@ -103,12 +103,7 @@ impl ColumnLayout {
         let text_height = (height - TAB_BAR_HEIGHT - breadcrumbs::HEIGHT).max(1.0);
         let gutter = Rect::new(x + GAP, top, GUTTER_WIDTH, text_height);
         let (body, minimap) = if MINIMAP_SHOWN && width >= MINIMAP_MIN_WIDTH {
-            let minimap = Rect::new(
-                x + width - minimap::WIDTH,
-                top,
-                minimap::WIDTH,
-                text_height,
-            );
+            let minimap = Rect::new(x + width - minimap::WIDTH, top, minimap::WIDTH, text_height);
             let body = Rect::new(
                 gutter.max_x(),
                 top,
@@ -193,7 +188,15 @@ impl WindowLayout {
         shape: &Shape,
         agent_open: bool,
     ) -> Self {
-        Self::with_panel_widths(size, bottom, sidebar_open, shape, agent_open, SIDEBAR_WIDTH, None)
+        Self::with_panel_widths(
+            size,
+            bottom,
+            sidebar_open,
+            shape,
+            agent_open,
+            SIDEBAR_WIDTH,
+            None,
+        )
     }
 
     pub fn with_panel_widths(
@@ -205,13 +208,31 @@ impl WindowLayout {
         sidebar_width: f32,
         agent_width: Option<f32>,
     ) -> Self {
-        Self::custom(size, bottom, sidebar_open, shape, agent_open, sidebar_width, agent_width, &[], false, false)
+        Self::custom(
+            size,
+            bottom,
+            sidebar_open,
+            shape,
+            agent_open,
+            sidebar_width,
+            agent_width,
+            &[],
+            false,
+            false,
+        )
     }
 
     pub fn custom(
-        size: Size, bottom: f32, sidebar_open: bool, shape: &Shape, agent_open: bool,
-        sidebar_width: f32, agent_width: Option<f32>, ratios: &[Option<f32>],
-        zen: bool, centered: bool,
+        size: Size,
+        bottom: f32,
+        sidebar_open: bool,
+        shape: &Shape,
+        agent_open: bool,
+        sidebar_width: f32,
+        agent_width: Option<f32>,
+        ratios: &[Option<f32>],
+        zen: bool,
+        centered: bool,
     ) -> Self {
         let status_bar = Rect::new(
             0.0,
@@ -225,7 +246,8 @@ impl WindowLayout {
         let content_top = MENU_BAR_HEIGHT;
         let above = (size.height - STATUS_BAR_HEIGHT - content_top).max(1.0);
         let agent_width = if agent_open {
-            agent_width.unwrap_or_else(|| (size.width * AGENT_SHARE).clamp(AGENT_MIN, AGENT_MAX))
+            agent_width
+                .unwrap_or_else(|| (size.width * AGENT_SHARE).clamp(AGENT_MIN, AGENT_MAX))
                 .min((size.width * 0.45).max(0.0))
         } else {
             0.0
@@ -258,15 +280,33 @@ impl WindowLayout {
         // The columns share the room between the side bar and the panel of
         // the agent, in the shape the window has.
         let width = (right - edge).max(1.0);
-        let inset = if centered { (width * 0.12).min(160.0) } else { 0.0 };
+        let inset = if centered {
+            (width * 0.12).min(160.0)
+        } else {
+            0.0
+        };
         let area = Rect::new(edge + inset, content_top, width - 2.0 * inset, height);
         let mut places = Vec::new();
         let mut separators = Vec::new();
         let mut split_bounds = Vec::new();
-        divide(shape, area, &mut places, &mut separators, &mut split_bounds, ratios);
+        divide(
+            shape,
+            area,
+            &mut places,
+            &mut separators,
+            &mut split_bounds,
+            ratios,
+        );
         let columns = places
             .into_iter()
-            .map(|place| ColumnLayout::of(place.origin.x, place.origin.y, place.size.width, place.size.height))
+            .map(|place| {
+                ColumnLayout::of(
+                    place.origin.x,
+                    place.origin.y,
+                    place.size.width,
+                    place.size.height,
+                )
+            })
             .collect();
 
         WindowLayout {
@@ -315,9 +355,20 @@ impl WindowLayout {
 /// columns in proportion to how many of them there are on each side of the
 /// line. That is why a window of three columns side by side gives each of
 /// them a third, and not the first one a half.
-fn divide(shape: &Shape, area: Rect, places: &mut Vec<Rect>, lines: &mut Vec<Rect>,
-    bounds: &mut Vec<(Rect, Axis)>, ratios: &[Option<f32>]) {
-    let Shape::Split { axis, first, second } = shape else {
+fn divide(
+    shape: &Shape,
+    area: Rect,
+    places: &mut Vec<Rect>,
+    lines: &mut Vec<Rect>,
+    bounds: &mut Vec<(Rect, Axis)>,
+    ratios: &[Option<f32>],
+) {
+    let Shape::Split {
+        axis,
+        first,
+        second,
+    } = shape
+    else {
         places.push(area);
         return;
     };
@@ -329,7 +380,10 @@ fn divide(shape: &Shape, area: Rect, places: &mut Vec<Rect>, lines: &mut Vec<Rec
         Axis::Side => (area.size.width - SEPARATOR * shape.lines() as f32).max(1.0),
         Axis::Stacked => (area.size.height - SEPARATOR * shape.lines() as f32).max(1.0),
     };
-    let ratio = ratios.get(bounds.len()).copied().flatten()
+    let ratio = ratios
+        .get(bounds.len())
+        .copied()
+        .flatten()
         .unwrap_or(first_leaves as f32 / total_leaves as f32);
     bounds.push((area, *axis));
     let first_share = usable * ratio;
@@ -391,8 +445,18 @@ mod tests {
 
     #[test]
     fn custom_split_ratio_changes_the_two_column_widths() {
-        let layout = WindowLayout::custom(size(), 0.0, false, &row(2), false,
-            SIDEBAR_WIDTH, None, &[Some(0.7)], false, false);
+        let layout = WindowLayout::custom(
+            size(),
+            0.0,
+            false,
+            &row(2),
+            false,
+            SIDEBAR_WIDTH,
+            None,
+            &[Some(0.7)],
+            false,
+            false,
+        );
         assert!(layout.columns[0].tab_bar.size.width > layout.columns[1].tab_bar.size.width);
         assert!(layout.columns[0].tab_bar.max_x() <= layout.columns[1].tab_bar.origin.x);
         assert_eq!(layout.split_bounds.len(), 1);
@@ -433,8 +497,14 @@ mod tests {
         let open = WindowLayout::with_agent(size(), 0.0, true, &one(), true);
         let closed = WindowLayout::with_agent(size(), 0.0, true, &one(), false);
 
-        assert!(open.agent_panel.size.width > 0.0, "the open panel has width");
-        assert_eq!(closed.agent_panel.size.width, 0.0, "the closed panel takes no room");
+        assert!(
+            open.agent_panel.size.width > 0.0,
+            "the open panel has width"
+        );
+        assert_eq!(
+            closed.agent_panel.size.width, 0.0,
+            "the closed panel takes no room"
+        );
         let open_body = open.column(0).expect("there is a column").body;
         let closed_body = closed.column(0).expect("there is a column").body;
         assert!(
@@ -457,15 +527,24 @@ mod tests {
     fn the_text_of_the_document_starts_under_the_path() {
         let layout = WindowLayout::of(size(), 0.0, true, &one());
         let column = layout.column(0).expect("there is a column");
-        assert_eq!(column.body.origin.y, TAB_BAR_HEIGHT + breadcrumbs::HEIGHT);
-        assert_eq!(column.gutter.origin.y, TAB_BAR_HEIGHT + breadcrumbs::HEIGHT);
+        assert_eq!(
+            column.body.origin.y,
+            MENU_BAR_HEIGHT + TAB_BAR_HEIGHT + breadcrumbs::HEIGHT
+        );
+        assert_eq!(
+            column.gutter.origin.y,
+            MENU_BAR_HEIGHT + TAB_BAR_HEIGHT + breadcrumbs::HEIGHT
+        );
     }
 
     #[test]
     fn the_path_is_between_the_tabs_and_the_text() {
         let layout = WindowLayout::of(size(), 0.0, true, &one());
         let column = layout.column(0).expect("there is a column");
-        assert_eq!(column.breadcrumbs.origin.y, TAB_BAR_HEIGHT);
+        assert_eq!(
+            column.breadcrumbs.origin.y,
+            MENU_BAR_HEIGHT + TAB_BAR_HEIGHT
+        );
         assert_eq!(column.breadcrumbs.size.height, breadcrumbs::HEIGHT);
         assert!(column.tab_bar.max_y() <= column.breadcrumbs.origin.y);
         assert!(column.breadcrumbs.max_y() <= column.body.origin.y);
@@ -501,8 +580,14 @@ mod tests {
     fn a_closed_side_bar_gives_its_room_to_the_text() {
         let open = WindowLayout::of(size(), 0.0, true, &one());
         let closed = WindowLayout::of(size(), 0.0, false, &one());
-        assert!(closed.column(0).expect("there is a column").body.size.width > open.column(0).expect("there is a column").body.size.width);
-        assert!(closed.column(0).expect("there is a column").gutter.origin.x < open.column(0).expect("there is a column").gutter.origin.x);
+        assert!(
+            closed.column(0).expect("there is a column").body.size.width
+                > open.column(0).expect("there is a column").body.size.width
+        );
+        assert!(
+            closed.column(0).expect("there is a column").gutter.origin.x
+                < open.column(0).expect("there is a column").gutter.origin.x
+        );
     }
 
     #[test]
@@ -511,17 +596,20 @@ mod tests {
         let with = WindowLayout::of(size(), 200.0, true, &one());
         assert_eq!(
             with.column(0).expect("there is a column").body.size.height,
-            without.column(0).expect("there is a column").body.size.height - 200.0
+            without
+                .column(0)
+                .expect("there is a column")
+                .body
+                .size
+                .height
+                - 200.0
         );
     }
 
     #[test]
     fn the_panel_of_the_agent_stops_above_the_status_bar() {
         let layout = WindowLayout::of(size(), 0.0, true, &one());
-        assert_eq!(
-            layout.agent_panel.max_y(),
-            layout.status_bar.origin.y
-        );
+        assert_eq!(layout.agent_panel.max_y(), layout.status_bar.origin.y);
     }
 
     #[test]
@@ -545,10 +633,7 @@ mod tests {
         let right = layout.column(1).expect("there is a column");
         // The right column starts where the left one ends, with a line
         // between them.
-        assert_eq!(
-            right.tab_bar.origin.x - left.tab_bar.max_x(),
-            SEPARATOR
-        );
+        assert_eq!(right.tab_bar.origin.x - left.tab_bar.max_x(), SEPARATOR);
         assert_eq!(left.gutter.size.width, right.gutter.size.width);
         assert_eq!(left.body.size.height, right.body.size.height);
         assert_eq!(left.body.size.width, right.body.size.width);
@@ -622,7 +707,7 @@ mod tests {
         let bottom = layout.column(1).expect("there is a column");
         // The one below does not start at the top of the window: it starts
         // where the one above ends, and it has a strip of tabs of its own.
-        assert_eq!(top.tab_bar.origin.y, 0.0);
+        assert_eq!(top.tab_bar.origin.y, MENU_BAR_HEIGHT);
         assert!(bottom.tab_bar.origin.y > 0.0);
         assert_eq!(bottom.tab_bar.size.height, TAB_BAR_HEIGHT);
         assert_eq!(bottom.breadcrumbs.origin.y, bottom.tab_bar.max_y());

@@ -14098,7 +14098,10 @@ mod tests {
         let layout = WindowLayout::of(Size::new(1280.0, 800.0), 0.0, true, &Shape::leaf());
 
         // The second activity is the search.
-        let point = Point { x: 24.0, y: 60.0 };
+        let point = Point {
+            x: 24.0,
+            y: layout.activity_bar.origin.y + 60.0,
+        };
         app.press_activity_bar(point, &layout);
         assert_eq!(app.sidebar.section, Section::Builtin(Activity::Search));
         assert!(app.sidebar.is_open(), "the side bar is shown");
@@ -14111,7 +14114,10 @@ mod tests {
 
         // The search is not the section that is on screen: picking it shows
         // it.
-        let point = Point { x: 24.0, y: 60.0 };
+        let point = Point {
+            x: 24.0,
+            y: layout.activity_bar.origin.y + 60.0,
+        };
         app.press_activity_bar(point, &layout);
         assert!(app.sidebar.is_open());
         // Picking it again hides the side bar.
@@ -14123,7 +14129,10 @@ mod tests {
     fn leaving_search_from_the_activity_bar_releases_the_keyboard() {
         let mut app = app_with_search();
         let layout = WindowLayout::of(Size::new(1280.0, 800.0), 0.0, true, &Shape::leaf());
-        let files = Point { x: 24.0, y: 20.0 };
+        let files = Point {
+            x: 24.0,
+            y: layout.activity_bar.origin.y + 20.0,
+        };
 
         app.press_activity_bar(files, &layout);
 
@@ -18298,7 +18307,7 @@ mod tests {
         );
         let top = layout.column(0).expect("there is a column");
         let bottom = layout.column(1).expect("there is a column");
-        assert_eq!(top.tab_bar.origin.y, 0.0);
+        assert_eq!(top.tab_bar.origin.y, layout::MENU_BAR_HEIGHT);
         assert!(bottom.tab_bar.origin.y > 0.0);
         assert!(top.body.max_y() <= bottom.body.origin.y);
 

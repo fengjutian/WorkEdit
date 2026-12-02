@@ -145,7 +145,7 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, icon: Icon, colo
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 17] = [
+    const ALL: [Icon; 18] = [
         Icon::Files,
         Icon::Search,
         Icon::SourceControl,
