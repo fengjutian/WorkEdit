@@ -57,6 +57,12 @@ struct TextState {
     atlas: TextAtlas,
     viewport: Viewport,
     renderer: TextRenderer,
+    /// The renderer of the things that are drawn over the text of the window.
+    ///
+    /// The text of the window is drawn in one round and the text that floats
+    /// over it in another, so the two need a renderer each: a renderer holds
+    /// the letters of one round only.
+    overlay: TextRenderer,
 }
 
 /// Owns all GPU resources for one window and consumes immutable `FrameScene`s.
@@ -70,6 +76,9 @@ pub struct Renderer {
     rect_pipeline: wgpu::RenderPipeline,
     quad_buffer: wgpu::Buffer,
     quad_capacity: usize,
+    /// The buffer of the rectangles that are drawn over the text.
+    overlay_quad_buffer: wgpu::Buffer,
+    overlay_quad_capacity: usize,
     text: TextState,
 }
 
@@ -531,17 +540,23 @@ impl Renderer {
         let rect_pipeline = create_rect_pipeline(&device, format);
         let quad_capacity = 64;
         let quad_buffer = create_quad_buffer(&device, quad_capacity);
+        let overlay_quad_buffer = create_quad_buffer(&device, quad_capacity);
         let cache = Cache::new(&device);
         let mut atlas = TextAtlas::new(&device, &queue, &cache, format);
         let viewport = Viewport::new(&device, &cache);
         let renderer =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
+        // The letters of the overlay are drawn in another round, so they need
+        // a renderer of their own. The atlas is shared: the letters of both
+        // rounds live in the same texture.
+        let overlay = TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
         let text = TextState {
             shaper: TextShaper::new(),
             swash_cache: SwashCache::new(),
             atlas,
             viewport,
             renderer,
+            overlay,
         };
 
         Ok(Self {
@@ -554,6 +569,8 @@ impl Renderer {
             rect_pipeline,
             quad_buffer,
             quad_capacity,
+            overlay_quad_buffer,
+            overlay_quad_capacity: quad_capacity,
             text,
         })
     }
@@ -585,7 +602,25 @@ impl Renderer {
             .iter()
             .filter_map(|quad| quad_instance(quad, scale, self.size))
             .collect();
-        self.upload_quads(&instances);
+        let overlay_instances: Vec<_> = scene
+            .overlay_quads
+            .iter()
+            .filter_map(|quad| quad_instance(quad, scale, self.size))
+            .collect();
+        upload_quads(
+            &self.device,
+            &self.queue,
+            &instances,
+            &mut self.quad_buffer,
+            &mut self.quad_capacity,
+        );
+        upload_quads(
+            &self.device,
+            &self.queue,
+            &overlay_instances,
+            &mut self.overlay_quad_buffer,
+            &mut self.overlay_quad_capacity,
+        );
         self.prepare_text(scene, scale)?;
 
         let output = self.surface.get_current_texture()?;
@@ -620,22 +655,23 @@ impl Renderer {
             self.text
                 .renderer
                 .render(&self.text.atlas, &self.text.viewport, &mut pass)?;
+            // The rectangles that float over the window are drawn after its
+            // text: a menu that opens over the file tree covers the tree, and
+            // not the other way round.
+            if !overlay_instances.is_empty() {
+                pass.set_pipeline(&self.rect_pipeline);
+                pass.set_vertex_buffer(0, self.overlay_quad_buffer.slice(..));
+                pass.draw(0..6, 0..overlay_instances.len() as u32);
+            }
+            // The text of those rectangles is drawn last of all.
+            self.text
+                .overlay
+                .render(&self.text.atlas, &self.text.viewport, &mut pass)?;
         }
         self.queue.submit([encoder.finish()]);
         output.present();
         self.text.atlas.trim();
         Ok(())
-    }
-
-    fn upload_quads(&mut self, instances: &[QuadInstance]) {
-        if instances.len() > self.quad_capacity {
-            self.quad_capacity = instances.len().next_power_of_two();
-            self.quad_buffer = create_quad_buffer(&self.device, self.quad_capacity);
-        }
-        if !instances.is_empty() {
-            self.queue
-                .write_buffer(&self.quad_buffer, 0, bytemuck::cast_slice(instances));
-        }
     }
 
     fn prepare_text(&mut self, scene: &FrameScene, scale: f32) -> Result<(), RendererError> {
@@ -661,6 +697,17 @@ impl Renderer {
                 Some(run.bounds.size.height * scale),
             ));
         }
+        let mut overlay_ids = Vec::with_capacity(scene.overlay_glyph_runs.len());
+        for run in &scene.overlay_glyph_runs {
+            overlay_ids.push(self.text.shaper.shape(
+                &run.text,
+                run.font_size * scale,
+                run.line_height * scale,
+                run.family,
+                Some(run.bounds.size.width * scale),
+                Some(run.bounds.size.height * scale),
+            ));
+        }
 
         let TextState {
             shaper,
@@ -668,7 +715,7 @@ impl Renderer {
             atlas,
             viewport,
             renderer,
-            ..
+            overlay,
         } = &mut self.text;
         let TextShaper {
             font_system,
@@ -699,6 +746,30 @@ impl Renderer {
                 custom_glyphs: &[],
             })
             .collect();
+        let overlay_areas: Vec<_> = scene
+            .overlay_glyph_runs
+            .iter()
+            .zip(&overlay_ids)
+            .map(|(run, id)| TextArea {
+                buffer: shapes.get(*id).buffer(),
+                left: run.bounds.origin.x * scale,
+                top: run.bounds.origin.y * scale,
+                scale: 1.0,
+                bounds: TextBounds {
+                    left: (run.clip.origin.x * scale) as i32,
+                    top: (run.clip.origin.y * scale) as i32,
+                    right: (run.clip.max_x() * scale) as i32,
+                    bottom: (run.clip.max_y() * scale) as i32,
+                },
+                default_color: TextColor::rgba(
+                    (run.color.r * 255.0) as u8,
+                    (run.color.g * 255.0) as u8,
+                    (run.color.b * 255.0) as u8,
+                    (run.color.a * 255.0) as u8,
+                ),
+                custom_glyphs: &[],
+            })
+            .collect();
         renderer.prepare(
             &self.device,
             &self.queue,
@@ -708,7 +779,36 @@ impl Renderer {
             areas,
             swash_cache,
         )?;
+        // The letters of the overlay are prepared before the window is drawn:
+        // the atlas is written to, and a texture that is written to cannot be
+        // read in the same pass.
+        overlay.prepare(
+            &self.device,
+            &self.queue,
+            font_system,
+            atlas,
+            viewport,
+            overlay_areas,
+            swash_cache,
+        )?;
         Ok(())
+    }
+}
+
+/// Puts the rectangles of one round into the buffer of that round.
+fn upload_quads(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    instances: &[QuadInstance],
+    buffer: &mut wgpu::Buffer,
+    capacity: &mut usize,
+) {
+    if instances.len() > *capacity {
+        *capacity = instances.len().next_power_of_two();
+        *buffer = create_quad_buffer(device, *capacity);
+    }
+    if !instances.is_empty() {
+        queue.write_buffer(buffer, 0, bytemuck::cast_slice(instances));
     }
 }
 

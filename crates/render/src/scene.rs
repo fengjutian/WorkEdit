@@ -130,6 +130,18 @@ pub struct FrameScene {
     pub clear: Color,
     pub quads: Vec<Quad>,
     pub glyph_runs: Vec<GlyphRun>,
+    /// The things that are drawn over the text of the window.
+    ///
+    /// The window is drawn in two rounds: first all the rectangles, then all
+    /// the text. A thing that is drawn in the first round is therefore
+    /// under every piece of text of the window — a panel that floats over
+    /// the document would have the text of the document painted over it.
+    ///
+    /// These are the things that are drawn after the text: a menu that opens
+    /// over the file tree covers the file tree.
+    pub overlay_quads: Vec<Quad>,
+    /// The text that is drawn over the text of the window.
+    pub overlay_glyph_runs: Vec<GlyphRun>,
 }
 
 impl Default for FrameScene {
@@ -138,6 +150,8 @@ impl Default for FrameScene {
             clear: Color::rgb(0.047, 0.055, 0.071),
             quads: Vec::new(),
             glyph_runs: Vec::new(),
+            overlay_quads: Vec::new(),
+            overlay_glyph_runs: Vec::new(),
         }
     }
 }
@@ -157,6 +171,33 @@ impl FrameScene {
         let text = text.into();
         if !text.is_empty() && bounds.intersection(style.clip).is_some() {
             self.glyph_runs.push(GlyphRun {
+                text,
+                bounds,
+                clip: style.clip,
+                color: style.color,
+                font_size: style.font_size,
+                line_height: style.line_height,
+                family: style.family,
+            });
+        }
+    }
+
+    /// Draws a rectangle over the text of the window.
+    pub fn push_overlay_quad(&mut self, bounds: Rect, color: Color, clip: Rect) {
+        if bounds.intersection(clip).is_some() {
+            self.overlay_quads.push(Quad {
+                bounds,
+                color,
+                clip,
+            });
+        }
+    }
+
+    /// Writes text over the text of the window.
+    pub fn push_overlay_text(&mut self, text: impl Into<String>, bounds: Rect, style: TextStyle) {
+        let text = text.into();
+        if !text.is_empty() && bounds.intersection(style.clip).is_some() {
+            self.overlay_glyph_runs.push(GlyphRun {
                 text,
                 bounds,
                 clip: style.clip,
@@ -199,5 +240,42 @@ mod tests {
         assert!(rect.contains(Point { x: 40.0, y: 60.0 }));
         assert!(!rect.contains(Point { x: 9.0, y: 20.0 }));
         assert!(!rect.contains(Point { x: 10.0, y: 61.0 }));
+    }
+
+    #[test]
+    fn the_overlay_is_a_round_of_its_own() {
+        let mut scene = FrameScene::default();
+        let window = Rect::new(0.0, 0.0, 100.0, 100.0);
+        scene.push_quad(Rect::new(0.0, 0.0, 10.0, 10.0), Color::rgb(1.0, 0.0, 0.0), window);
+        scene.push_overlay_quad(
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            Color::rgb(0.0, 1.0, 0.0),
+            window,
+        );
+        // The two rounds are kept apart: the overlay is drawn after the text
+        // of the window, and the window is not drawn after the overlay.
+        assert_eq!(scene.quads.len(), 1);
+        assert_eq!(scene.overlay_quads.len(), 1);
+        assert_eq!(scene.quads[0].color, Color::rgb(1.0, 0.0, 0.0));
+        assert_eq!(scene.overlay_quads[0].color, Color::rgb(0.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn the_text_of_the_overlay_is_kept_apart_as_well() {
+        let mut scene = FrameScene::default();
+        let window = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let style = TextStyle {
+            clip: window,
+            color: Color::rgb(1.0, 1.0, 1.0),
+            font_size: 12.0,
+            line_height: 16.0,
+            family: TextFamily::SansSerif,
+        };
+        scene.push_text("window", Rect::new(0.0, 0.0, 50.0, 16.0), style);
+        scene.push_overlay_text("menu", Rect::new(0.0, 0.0, 50.0, 16.0), style);
+        assert_eq!(scene.glyph_runs.len(), 1);
+        assert_eq!(scene.glyph_runs[0].text, "window");
+        assert_eq!(scene.overlay_glyph_runs.len(), 1);
+        assert_eq!(scene.overlay_glyph_runs[0].text, "menu");
     }
 }

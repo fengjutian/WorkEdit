@@ -11218,6 +11218,9 @@ impl ApplicationHandler for NativeApplication {
                     }
                     window.request_redraw();
                 } else if button == MouseButton::Right && state == ElementState::Pressed {
+                    // The menu of the bar gives up its place: two menus at
+                    // once would have the person looking at the wrong one.
+                    self.app_menu = None;
                     if !self.press_tab_context_menu(window.scale_factor()) {
                         self.press_explorer_context_menu(window.scale_factor());
                     }
@@ -12785,9 +12788,12 @@ fn push_hover(scene: &mut FrameScene, viewport: Rect, body: Rect, caret: (f32, f
     let below = body.origin.y + caret.1 + 24.0;
     let y = if below + height <= body.max_y() { below } else { (body.origin.y + caret.1 - height).max(body.origin.y) };
     let panel = Rect::new(x, y, width, height);
-    scene.push_quad(panel, Color::rgb(0.09, 0.10, 0.13), viewport);
-    scene.push_quad(Rect::new(x, y, width, 1.0), Color::rgb(0.30, 0.58, 0.96), viewport);
-    scene.push_text(
+    // The tip floats over the text of the document: it is drawn in the round
+    // that comes after the text, or the text of the document would be
+    // painted over it.
+    scene.push_overlay_quad(panel, Color::rgb(0.09, 0.10, 0.13), viewport);
+    scene.push_overlay_quad(Rect::new(x, y, width, 1.0), Color::rgb(0.30, 0.58, 0.96), viewport);
+    scene.push_overlay_text(
         text.to_owned(),
         Rect::new(x + 10.0, y + 8.0, width - 20.0, height - 16.0),
         TextStyle {

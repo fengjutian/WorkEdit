@@ -298,8 +298,8 @@ pub fn draw_panel(
     let rows = shown.len();
     let rect = box_rect(body, rows);
 
-    scene.push_quad(rect, Color::rgb(0.10, 0.12, 0.16), viewport);
-    scene.push_quad(
+    scene.push_overlay_quad(rect, Color::rgb(0.10, 0.12, 0.16), viewport);
+    scene.push_overlay_quad(
         Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),
         Color::rgb(0.30, 0.58, 0.96),
         viewport,
@@ -308,7 +308,7 @@ pub fn draw_panel(
     // The line the name is typed into.
     let label = panel.field().title();
     let label_width = measurer.measure(&label, 13.0).width;
-    scene.push_text(
+    scene.push_overlay_text(
         label,
         Rect::new(
             rect.origin.x + 12.0,
@@ -331,8 +331,8 @@ pub fn draw_panel(
         (rect.size.width - label_width - 32.0).max(1.0),
         24.0,
     );
-    scene.push_quad(field, Color::rgb(0.06, 0.07, 0.09), viewport);
-    scene.push_quad(
+    scene.push_overlay_quad(field, Color::rgb(0.06, 0.07, 0.09), viewport);
+    scene.push_overlay_quad(
         Rect::new(field.origin.x, field.origin.y, field.size.width, 1.0),
         Color::rgb(0.30, 0.58, 0.96),
         viewport,
@@ -340,7 +340,7 @@ pub fn draw_panel(
     let text = panel.field().text();
     let before = text.get(..panel.field().caret().min(text.len())).unwrap_or("");
     let width_before = measurer.measure(before, 14.0).width;
-    scene.push_text(
+    scene.push_overlay_text(
         text.to_owned(),
         Rect::new(
             field.origin.x + 6.0,
@@ -356,7 +356,7 @@ pub fn draw_panel(
             family: TextFamily::SansSerif,
         },
     );
-    scene.push_quad(
+    scene.push_overlay_quad(
         Rect::new(
             field.origin.x + 6.0 + width_before + 1.0,
             field.origin.y + 4.0,
@@ -377,7 +377,7 @@ pub fn draw_panel(
         let y = rect.origin.y + INPUT_HEIGHT + 4.0 + row as f32 * ROW_HEIGHT;
         let picked = row == panel.selected();
         if picked {
-            scene.push_quad(
+            scene.push_overlay_quad(
                 Rect::new(
                     rect.origin.x + 4.0,
                     y,
@@ -388,7 +388,7 @@ pub fn draw_panel(
                 viewport,
             );
         }
-        scene.push_text(
+        scene.push_overlay_text(
             entry.name.clone(),
             Rect::new(
                 rect.origin.x + 12.0,
@@ -404,7 +404,7 @@ pub fn draw_panel(
                 family: TextFamily::SansSerif,
             },
         );
-        scene.push_text(
+        scene.push_overlay_text(
             entry.kind.name().to_owned(),
             Rect::new(
                 rect.origin.x + 12.0 + rect.size.width - KIND_WIDTH - PLACE_WIDTH,
@@ -420,7 +420,7 @@ pub fn draw_panel(
                 family: TextFamily::SansSerif,
             },
         );
-        scene.push_text(
+        scene.push_overlay_text(
             format!("{}:{}", panel.place_of(entry), entry.line),
             Rect::new(
                 rect.origin.x + 12.0 + rect.size.width - PLACE_WIDTH,

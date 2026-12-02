@@ -101,8 +101,8 @@ pub fn draw(
     let x = (body.origin.x + caret.0).min(body.max_x() - width);
     let list = Rect::new(x.max(body.origin.x), y, width, height);
 
-    scene.push_quad(list, Color::rgb(0.11, 0.12, 0.16), viewport);
-    scene.push_quad(
+    scene.push_overlay_quad(list, Color::rgb(0.11, 0.12, 0.16), viewport);
+    scene.push_overlay_quad(
         Rect::new(list.origin.x, list.origin.y, list.size.width, 1.0),
         Color::rgb(0.24, 0.27, 0.34),
         viewport,
@@ -116,7 +116,7 @@ pub fn draw(
         let row = index - first;
         let y = list.origin.y + PADDING + row as f32 * ITEM_HEIGHT;
         if index == popup.selected() {
-            scene.push_quad(
+            scene.push_overlay_quad(
                 Rect::new(list.origin.x, y, list.size.width, ITEM_HEIGHT),
                 Color::rgb(0.18, 0.30, 0.52),
                 viewport,
@@ -124,7 +124,7 @@ pub fn draw(
         }
         // The kind of the action is in a quieter colour, so that the title
         // is what the eye goes to.
-        scene.push_text(
+        scene.push_overlay_text(
             action.title.clone(),
             Rect::new(
                 list.origin.x + 8.0,
@@ -142,7 +142,7 @@ pub fn draw(
         );
         if let Some(kind) = action.kind.as_ref() {
             let width = measurer.measure(kind, 12.0).width;
-            scene.push_text(
+            scene.push_overlay_text(
                 kind.clone(),
                 Rect::new(
                     list.origin.x + list.size.width - width - 8.0,

@@ -19,7 +19,7 @@ const ITEM_HEIGHT: f32 = 26.0;
 /// The height of the line that separates two things.
 const SEPARATOR_HEIGHT: f32 = 9.0;
 /// The width of the menu that opens under a title.
-const MENU_WIDTH: f32 = 220.0;
+const MENU_WIDTH: f32 = 260.0;
 /// The padding around the things of a menu.
 const PADDING: f32 = 6.0;
 
@@ -67,8 +67,8 @@ pub const MENUS: [Menu; 7] = [
         entries: &[
             Entry::run("快速打开文件…", "workbench.quickOpen"),
             Entry::run("打开文件夹…", "workspace.openFolder"),
-            Entry::run("把文件夹加进工作区…", "workspace.addFolder"),
-            Entry::run("把文件夹拿出工作区…", "workspace.removeFolder"),
+            Entry::run("加入工作区…", "workspace.addFolder"),
+            Entry::run("移出工作区…", "workspace.removeFolder"),
             Entry::separator(),
             Entry::run("保存文件", "workbench.save"),
             Entry::run("保存全部", "workbench.saveAll"),
@@ -79,8 +79,8 @@ pub const MENUS: [Menu; 7] = [
             Entry::run("关闭所有标签页", "workbench.closeAll"),
             Entry::run("恢复关闭的标签页", "workbench.reopenClosedTab"),
             Entry::separator(),
-            Entry::run("资源管理器：新建文件", "explorer.newFile"),
-            Entry::run("资源管理器：新建文件夹", "explorer.newFolder"),
+            Entry::run("新建文件", "explorer.newFile"),
+            Entry::run("新建文件夹", "explorer.newFolder"),
             Entry::run("刷新资源管理器", "explorer.refresh"),
             Entry::separator(),
             Entry::run("打开设置…", "workbench.settings"),
@@ -359,6 +359,36 @@ pub fn hit(bar: Rect, menu: &MenuState, point: Point, viewport: Rect) -> Hit {
     Hit::Outside
 }
 
+/// The name of a thing, cut so that it fits where it is written.
+///
+/// A name that is too long is cut and marked with an ellipsis: a name that is
+/// quietly cut in the middle says something else than the thing it names.
+fn fitted(measurer: &mut dyn TextMeasurer, label: &str, size: f32, room: f32) -> String {
+    if measurer.measure(label, size).width <= room {
+        return label.to_owned();
+    }
+    let ellipsis = "…";
+    let room = room - measurer.measure(ellipsis, size).width;
+    if room <= 0.0 {
+        return ellipsis.to_owned();
+    }
+    let characters: Vec<char> = label.chars().collect();
+    let mut low = 0usize;
+    let mut high = characters.len();
+    while low < high {
+        let middle = (low + high + 1) / 2;
+        let candidate: String = characters[..middle].iter().collect();
+        if measurer.measure(&candidate, size).width <= room {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    let mut text: String = characters[..low].iter().collect();
+    text.push('…');
+    text
+}
+
 /// Draws the bar across the top of the editor.
 ///
 /// The title of the menu that is open is written brighter: the person has to
@@ -409,8 +439,8 @@ pub fn draw_menu(
     measurer: &mut dyn TextMeasurer,
 ) {
     let rect = menu_rect(bar, menu, viewport);
-    scene.push_quad(rect, Color::rgb(0.10, 0.11, 0.15), viewport);
-    scene.push_quad(
+    scene.push_overlay_quad(rect, Color::rgb(0.10, 0.11, 0.15), viewport);
+    scene.push_overlay_quad(
         Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 2.0),
         Color::rgb(0.30, 0.58, 0.96),
         viewport,
@@ -422,7 +452,7 @@ pub fn draw_menu(
         let row = Rect::new(rect.origin.x, y, rect.size.width, height);
         if item.command.is_none() {
             // The line that separates two things.
-            scene.push_quad(
+            scene.push_overlay_quad(
                 Rect::new(
                     rect.origin.x + PADDING,
                     y + height / 2.0,
@@ -436,7 +466,7 @@ pub fn draw_menu(
             continue;
         }
         if index == menu.selected() {
-            scene.push_quad(row, Color::rgb(0.18, 0.31, 0.48), viewport);
+            scene.push_overlay_quad(row, Color::rgb(0.18, 0.31, 0.48), viewport);
         }
         // A thing that cannot be used now is written dim: it is there, but it
         // is not for now.
@@ -450,12 +480,16 @@ pub fn draw_menu(
             .as_ref()
             .map(|keys| measurer.measure(keys, 12.0).width)
             .unwrap_or(0.0);
-        scene.push_text(
-            item.label.to_owned(),
+        // The name is written where there is room for it: a name that does not
+        // fit is cut and marked, and never quietly cut in the middle.
+        let room = (row.size.width - keys_width - PADDING * 2.0 - 16.0).max(20.0);
+        let label = fitted(measurer, item.label, 13.0, room);
+        scene.push_overlay_text(
+            label,
             Rect::new(
                 row.origin.x + PADDING + 4.0,
                 y + 4.0,
-                (row.size.width - keys_width - PADDING * 2.0 - 12.0).max(20.0),
+                room,
                 20.0,
             ),
             TextStyle {
@@ -468,7 +502,7 @@ pub fn draw_menu(
         );
         if let Some(keys) = item.keys.as_ref() {
             let width = measurer.measure(keys, 12.0).width;
-            scene.push_text(
+            scene.push_overlay_text(
                 keys.clone(),
                 Rect::new(
                     row.origin.x + row.size.width - width - PADDING - 4.0,
@@ -652,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn the_open_menu_is_drawn_with_its_things_and_their_keys() {
+    fn the_open_menu_is_drawn_over_the_text_of_the_window() {
         let registry = default_registry();
         let context = Context::default();
         let menu = MenuState::open(0, &registry, &context);
@@ -664,7 +698,7 @@ mod tests {
         // The ground of the menu is drawn where the menu is.
         let rect = menu_rect(bar(), &menu, viewport());
         assert!(
-            scene.quads.iter().any(|quad| quad.bounds == rect),
+            scene.overlay_quads.iter().any(|quad| quad.bounds == rect),
             "the menu is drawn"
         );
         // The name of every thing is written, and the keys of it as well.
@@ -673,18 +707,39 @@ mod tests {
                 continue;
             }
             assert!(
-                scene.glyph_runs.iter().any(|run| run.text == item.label),
+                scene
+                    .overlay_glyph_runs
+                    .iter()
+                    .any(|run| run.text == item.label),
                 "「{}」is written",
                 item.label
             );
             if let Some(keys) = item.keys.as_ref() {
                 assert!(
-                    scene.glyph_runs.iter().any(|run| run.text == *keys),
+                    scene.overlay_glyph_runs.iter().any(|run| run.text == *keys),
                     "the keys of 「{}」are written",
                     item.label
                 );
             }
         }
+        // The menu is drawn in the round that comes after the text of the
+        // window: the file tree under it does not show through.
+        assert!(
+            scene.quads.is_empty() && scene.glyph_runs.is_empty(),
+            "the menu is not in the round of the window"
+        );
+    }
+
+    #[test]
+    fn a_name_that_is_too_long_is_cut_and_marked() {
+        let mut measurer = MonospaceMeasurer::new(8.0);
+        // The name fits: it is written as it is.
+        assert_eq!(fitted(&mut measurer, "保存文件", 13.0, 100.0), "保存文件");
+        // The name does not fit: it is cut and marked.
+        let cut = fitted(&mut measurer, "把文件夹加进工作区", 13.0, 60.0);
+        assert!(cut.ends_with('…'), "the cut name is marked");
+        assert!(cut.chars().count() < "把文件夹加进工作区".chars().count());
+        assert!(measurer.measure(&cut, 13.0).width <= 60.0);
     }
 
     #[test]

@@ -143,15 +143,15 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, body: Rect, panel: &QuickOpe
     let first_row = panel.selected().saturating_sub(VISIBLE_ROWS - 1);
     let shown: Vec<_> = panel.shown().skip(first_row).take(VISIBLE_ROWS).collect();
     let rect = Rect::new(body.origin.x + 12.0, body.origin.y + 12.0, width, 42.0 + shown.len() as f32 * ROW_HEIGHT);
-    scene.push_quad(rect, Color::rgb(0.10, 0.12, 0.16), viewport);
-    scene.push_text(format!("快速打开  {}", panel.input().text()), Rect::new(rect.origin.x + 12.0, rect.origin.y + 9.0, width - 24.0, 24.0), TextStyle { clip: rect, color: Color::rgb(0.88,0.90,0.95), font_size: 14.0, line_height: 20.0, family: TextFamily::SansSerif });
+    scene.push_overlay_quad(rect, Color::rgb(0.10, 0.12, 0.16), viewport);
+    scene.push_overlay_text(format!("快速打开  {}", panel.input().text()), Rect::new(rect.origin.x + 12.0, rect.origin.y + 9.0, width - 24.0, 24.0), TextStyle { clip: rect, color: Color::rgb(0.88,0.90,0.95), font_size: 14.0, line_height: 20.0, family: TextFamily::SansSerif });
     for (row, path) in shown.into_iter().enumerate() {
         let y = rect.origin.y + 40.0 + row as f32 * ROW_HEIGHT;
-        if first_row + row == panel.selected() { scene.push_quad(Rect::new(rect.origin.x, y, width, ROW_HEIGHT), Color::rgb(0.18,0.30,0.52), viewport); }
+        if first_row + row == panel.selected() { scene.push_overlay_quad(Rect::new(rect.origin.x, y, width, ROW_HEIGHT), Color::rgb(0.18,0.30,0.52), viewport); }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
-        scene.push_text(name.to_owned(), Rect::new(rect.origin.x + 12.0, y + 2.0, width * 0.4, 20.0), TextStyle { clip: rect, color: Color::rgb(0.88,0.90,0.95), font_size: 13.0, line_height: 19.0, family: TextFamily::SansSerif });
+        scene.push_overlay_text(name.to_owned(), Rect::new(rect.origin.x + 12.0, y + 2.0, width * 0.4, 20.0), TextStyle { clip: rect, color: Color::rgb(0.88,0.90,0.95), font_size: 13.0, line_height: 19.0, family: TextFamily::SansSerif });
         let place = panel.place(path); let measured = measurer.measure(&place, 12.0).width;
-        scene.push_text(place, Rect::new(rect.max_x() - measured - 12.0, y + 3.0, measured, 18.0), TextStyle { clip: rect, color: Color::rgb(0.52,0.57,0.66), font_size: 12.0, line_height: 17.0, family: TextFamily::SansSerif });
+        scene.push_overlay_text(place, Rect::new(rect.max_x() - measured - 12.0, y + 3.0, measured, 18.0), TextStyle { clip: rect, color: Color::rgb(0.52,0.57,0.66), font_size: 12.0, line_height: 17.0, family: TextFamily::SansSerif });
     }
 }
 
