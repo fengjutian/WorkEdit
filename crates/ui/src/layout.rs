@@ -30,6 +30,7 @@ pub struct VisualPosition {
 /// One visual line: a piece of a logical line that fits the viewport width.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualLine {
+    pub hints: Vec<PositionedHint>,
     /// The byte range of this visual line in the document.
     pub range: Range<usize>,
     /// The text of the visual line.
@@ -40,14 +41,36 @@ pub struct VisualLine {
     pub y: f32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineHint {
+    pub offset: usize,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PositionedHint {
+    pub offset: usize,
+    pub text: String,
+    pub x: f32,
+    pub width: f32,
+}
+
 impl VisualLine {
     /// The x offset of a byte offset within this line.
     pub fn offset_at(&self, byte_offset: usize) -> f32 {
+        if let Some(hint) = self.hints.iter().find(|hint| hint.offset == byte_offset) {
+            return hint.x;
+        }
         let index = byte_offset.saturating_sub(self.range.start);
         self.boundaries
             .get(index)
             .copied()
             .unwrap_or_else(|| self.boundaries.last().copied().unwrap_or(0.0))
+    }
+
+    pub fn text_offset_at(&self, offset: usize) -> f32 {
+        self.offset_at(offset) + self.hints.iter().filter(|hint| hint.offset == offset)
+            .map(|hint| hint.width).sum::<f32>()
     }
 
     /// The byte offsets of the line's characters, in order.
@@ -95,6 +118,22 @@ impl TextLayout {
         hidden_lines: &[usize],
         measurer: &mut dyn TextMeasurer,
     ) -> Self {
+        Self::build_with_hints(buffer, first_line, max_lines, width, font_size, line_height, hidden_lines, &[], measurer)
+    }
+
+    /// Builds the viewport with virtual text ordered by document byte offset.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_hints(
+        buffer: &Buffer,
+        first_line: usize,
+        max_lines: usize,
+        width: f32,
+        font_size: f32,
+        line_height: f32,
+        hidden_lines: &[usize],
+        hints: &[InlineHint],
+        measurer: &mut dyn TextMeasurer,
+    ) -> Self {
         let mut layout = TextLayout {
             lines: Vec::new(),
             line_height,
@@ -122,12 +161,46 @@ impl TextLayout {
 
             let text = buffer.line_text(logical_line);
             let line_range = buffer.line_range(logical_line);
-            let metrics = measurer.measure(&text, font_size);
+            let mut metrics = measurer.measure(&text, font_size);
+            let start = hints.partition_point(|hint| hint.offset < line_range.start.0);
+            let end = hints.partition_point(|hint| hint.offset <= line_range.end.0);
+            let mut positioned = Vec::new();
+            let mut added_width = 0.0;
+            let mut shifts = if start == end { Vec::new() } else { vec![0.0; text.len() + 1] };
+            for hint in &hints[start..end] {
+                let relative = hint.offset - line_range.start.0;
+                if !text.is_char_boundary(relative) {
+                    continue;
+                }
+                let hint_width = measurer.measure(&hint.text, font_size).width;
+                positioned.push(PositionedHint {
+                    offset: hint.offset,
+                    text: hint.text.clone(),
+                    x: metrics.offset_at(relative) + added_width,
+                    width: hint_width,
+                });
+                // Keep an interior hint on the same wrapped row as the next character.
+                shifts[(relative + 1).min(text.len())] += hint_width;
+                added_width += hint_width;
+            }
+            let mut shift = 0.0;
+            for (boundary, amount) in metrics.boundaries.iter_mut().zip(shifts) {
+                shift += amount;
+                *boundary += shift;
+            }
+            metrics.width += added_width;
 
             for (segment, bounds) in wrap(&text, &metrics, width) {
                 let start = line_range.start.0 + segment.start;
                 let end = line_range.start.0 + segment.end;
+                let origin = if segment.is_empty() { 0.0 } else { metrics.offset_at(segment.start) };
+                let hints = positioned.iter()
+                    .filter(|hint| (start..end).contains(&hint.offset) || (hint.offset == end && end == line_range.end.0))
+                    .cloned()
+                    .map(|mut hint| { hint.x -= origin; hint })
+                    .collect();
                 layout.lines.push(VisualLine {
+                    hints,
                     range: start..end,
                     text: text[segment.clone()].to_owned(),
                     boundaries: bounds,
@@ -230,6 +303,9 @@ impl TextLayout {
     }
 
     fn nearest_offset(line: &VisualLine, x: f32) -> usize {
+        if let Some(hint) = line.hints.iter().find(|hint| x >= hint.x && x < hint.x + hint.width) {
+            return hint.offset;
+        }
         // The character boundaries of the line, with their x offsets.
         let boundaries = line.char_boundaries();
         let mut best = boundaries[0];

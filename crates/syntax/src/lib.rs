@@ -36,6 +36,7 @@ pub use worker::{Outcome, SyntaxWorker};
 
 /// The syntax tree of a document, and the highlights it gives.
 pub struct Syntax {
+    markdown_cache: markdown::FenceCache,
     parser: Parser,
     language: Option<Language>,
     query: Option<Query>,
@@ -61,6 +62,7 @@ impl Default for Syntax {
 impl Syntax {
     pub fn new() -> Self {
         Syntax {
+            markdown_cache: Default::default(),
             parser: Parser::new(),
             language: None,
             query: None,
@@ -104,6 +106,7 @@ impl Syntax {
     /// The highlighter is not in a broken state afterwards; it simply has
     /// nothing to say about this text.
     pub fn degrade(&mut self) {
+        self.markdown_cache = Default::default();
         self.tree = None;
         self.version = None;
         self.highlights.clear();
@@ -120,6 +123,7 @@ impl Syntax {
             return false;
         }
         self.language = language;
+        self.markdown_cache = Default::default();
         self.tree = None;
         self.version = None;
         self.highlights.clear();
@@ -266,7 +270,7 @@ impl Syntax {
         self.highlights.clear();
         self.computed = Some(range.clone());
         if let Some(tree) = &self.tree {
-            markdown::highlight_fences(tree.root_node(), text, &range, &mut self.highlights);
+            markdown::highlight_fences(tree.root_node(), text, &range, &mut self.highlights, &mut self.markdown_cache);
         }
     }
 

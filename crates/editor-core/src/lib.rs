@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+pub mod snippet;
+
 use codeweaver_text::{
     Anchor, ApplyError, Bias, Buffer, BufferChange, BufferSnapshot, TextEdit, TextOffset,
     Transaction,
