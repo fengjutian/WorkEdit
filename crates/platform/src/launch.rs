@@ -34,6 +34,8 @@ use std::path::{Path, PathBuf};
 use codeweaver_dap::protocol::LaunchRequest;
 use serde_json::Value;
 
+use crate::theme::Palette;
+
 /// The folder of the file, from the root of the project.
 pub const FOLDER: &str = ".vscode";
 /// The name of the file.
@@ -346,8 +348,9 @@ pub fn draw(
     size: codeweaver_render::Size,
     picker: &Picker,
     measurer: &mut dyn codeweaver_ui::TextMeasurer,
+    theme: &Palette,
 ) {
-    use codeweaver_render::{Color, Rect, TextFamily, TextStyle};
+    use codeweaver_render::{Rect, TextFamily, TextStyle};
 
     let rows = picker.configurations.len().min(VISIBLE);
     let height = 46.0 + rows as f32 * ROW_HEIGHT + 30.0;
@@ -357,11 +360,13 @@ pub fn draw(
         WIDTH.min(size.width - 20.0),
         height,
     );
-    scene.push_quad(viewport, Color::rgb(0.02, 0.03, 0.05), viewport);
-    scene.push_quad(panel, Color::rgb(0.13, 0.15, 0.20), viewport);
+    // The ground that covers the window, and the box of the picker on it.
+    scene.push_quad(viewport, theme.window.panel_background, viewport);
+    scene.push_quad(panel, theme.window.widget_background, viewport);
+    // The line on the top of the box: it says that the box has the focus.
     scene.push_quad(
         Rect::new(panel.origin.x, panel.origin.y, panel.size.width, 3.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
     scene.push_text(
@@ -369,7 +374,7 @@ pub fn draw(
         Rect::new(panel.origin.x + 16.0, panel.origin.y + 10.0, panel.size.width - 32.0, 24.0),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.90, 0.92, 0.96),
+            color: theme.window.panel_title_active_foreground,
             font_size: 15.0,
             line_height: 22.0,
             family: TextFamily::SansSerif,
@@ -387,16 +392,19 @@ pub fn draw(
     {
         let selected = index == picker.selected_index();
         if selected {
+            // The row that is picked is the one that stands out.
             scene.push_quad(
                 Rect::new(panel.origin.x + 6.0, y - 2.0, panel.size.width - 12.0, ROW_HEIGHT),
-                Color::rgb(0.18, 0.30, 0.52),
+                theme.window.list_active_selection_background,
                 viewport,
             );
         }
+        // The name of the configuration that is picked is the strongest text
+        // of the panel; the other ones are said quietly.
         let color = if selected {
-            Color::rgb(0.95, 0.97, 1.00)
+            theme.window.text_strong
         } else {
-            Color::rgb(0.62, 0.68, 0.78)
+            theme.window.text_quiet
         };
         scene.push_text(
             configuration.name.clone(),
@@ -409,6 +417,8 @@ pub fn draw(
                 family: TextFamily::SansSerif,
             },
         );
+        // The program of the configuration is the detail of it: it is said
+        // in the quietest colour of the panel.
         let program = &configuration.program;
         let width = measurer.measure(program, 11.0).width;
         scene.push_text(
@@ -421,7 +431,7 @@ pub fn draw(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.50, 0.55, 0.64),
+                color: theme.window.text_dim,
                 font_size: 11.0,
                 line_height: 18.0,
                 family: TextFamily::Monospace,
@@ -442,7 +452,7 @@ pub fn draw(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.50, 0.55, 0.64),
+            color: theme.window.text_dim,
             font_size: 11.0,
             line_height: 16.0,
             family: TextFamily::SansSerif,

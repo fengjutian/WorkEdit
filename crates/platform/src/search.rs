@@ -14,7 +14,7 @@ use std::{
     sync::mpsc::{channel, Receiver},
 };
 
-use codeweaver_render::{Color, FrameScene, Rect, Size, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Rect, Size, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 use codeweaver_workspace::search::{search_worktree, SearchHit, SearchOptions, SearchResults};
 use codeweaver_workspace::worktree::Worktree;
@@ -22,6 +22,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::rename::RenameBox;
 use crate::key_letter;
+use crate::theme::Palette;
 
 /// The place of the box, from the left of the window.
 const BOX_LEFT: f32 = 16.0;
@@ -589,8 +590,8 @@ impl SearchPanel {
 }
 
 /// The ground the panel of the search stands on.
-pub fn draw_background(scene: &mut FrameScene, viewport: Rect) {
-    scene.push_quad(viewport, Color::rgb(0.055, 0.063, 0.082), viewport);
+pub fn draw_background(scene: &mut FrameScene, viewport: Rect, theme: &Palette) {
+    scene.push_quad(viewport, theme.window.panel_background, viewport);
 }
 
 /// What is written in one of the boxes of the panel.
@@ -615,14 +616,15 @@ fn draw_box(
     width: f32,
     box_text: BoxText<'_>,
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
     let label = box_text.label;
     let text = box_text.text;
     let box_ = Rect::new(BOX_LEFT, top, width, BOX_HEIGHT);
-    scene.push_quad(box_, Color::rgb(0.10, 0.12, 0.16), viewport);
+    scene.push_quad(box_, theme.window.list_background, viewport);
     scene.push_quad(
         Rect::new(box_.origin.x, box_.origin.y, box_.size.width, 1.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
 
@@ -638,7 +640,8 @@ fn draw_box(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.55, 0.60, 0.68),
+            // The name of the box is said in the quiet colour of the theme.
+            color: theme.window.description_foreground,
             font_size: 13.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -665,9 +668,10 @@ fn draw_box(
         TextStyle {
             clip: field,
             color: if empty {
-                Color::rgb(0.38, 0.42, 0.50)
+                // The text that is not written yet is a hint, not a text.
+                theme.window.input_placeholder_foreground
             } else {
-                Color::rgb(0.86, 0.89, 0.94)
+                theme.window.list_foreground
             },
             font_size: 14.0,
             line_height: 20.0,
@@ -684,7 +688,7 @@ fn draw_box(
                 1.5,
                 (field.size.height - 8.0).max(1.0),
             ),
-            Color::rgb(0.30, 0.58, 0.96),
+            theme.window.focus_border,
             field,
         );
     }
@@ -701,12 +705,15 @@ fn draw_toggle(
     label: &str,
     on: bool,
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
-    scene.push_quad(place, Color::rgb(0.10, 0.12, 0.16), viewport);
+    scene.push_quad(place, theme.window.list_background, viewport);
+    // The rule that is on is drawn in the colour of the caret, the rule that
+    // is off in the quiet colour of the border.
     let border = if on {
-        Color::rgb(0.30, 0.58, 0.96)
+        theme.window.focus_border
     } else {
-        Color::rgb(0.22, 0.25, 0.31)
+        theme.window.input_border
     };
     scene.push_quad(
         Rect::new(place.origin.x, place.origin.y, place.size.width, 2.0),
@@ -751,9 +758,9 @@ fn draw_toggle(
         TextStyle {
             clip: place,
             color: if on {
-                Color::rgb(0.86, 0.89, 0.94)
+                theme.window.list_foreground
             } else {
-                Color::rgb(0.45, 0.50, 0.58)
+                theme.window.text_faint
             },
             font_size: 13.0,
             line_height: 18.0,
@@ -769,8 +776,9 @@ pub fn draw_panel(
     size: Size,
     panel: &SearchPanel,
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
-    draw_background(scene, viewport);
+    draw_background(scene, viewport, theme);
 
     // The box the text is written in.
     let width = BOX_WIDTH.min((size.width - BOX_LEFT * 2.0).max(1.0));
@@ -785,6 +793,7 @@ pub fn draw_panel(
             focused: panel.focus() == SearchFocus::Input,
         },
         measurer,
+        theme,
     );
 
     // The buttons that turn the rules of the search on and off.
@@ -796,6 +805,7 @@ pub fn draw_panel(
         "Aa",
         panel.is_case_sensitive(),
         measurer,
+        theme,
     );
     draw_toggle(
         scene,
@@ -809,6 +819,7 @@ pub fn draw_panel(
         "Ab",
         panel.is_whole_word(),
         measurer,
+        theme,
     );
 
     // The box the replacement is written in, when the panel replaces as well
@@ -826,6 +837,7 @@ pub fn draw_panel(
                 focused: panel.focus() == SearchFocus::Replace,
             },
             measurer,
+            theme,
         );
     }
     if panel.show_path {
@@ -840,6 +852,7 @@ pub fn draw_panel(
                 focused: panel.focus() == SearchFocus::Path,
             },
             measurer,
+            theme,
         );
     }
 
@@ -854,7 +867,7 @@ pub fn draw_panel(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.60, 0.65, 0.74),
+            color: theme.window.text_quiet,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::SansSerif,
@@ -883,9 +896,10 @@ pub fn draw_panel(
         let collapsed = panel.collapsed.contains(&hit.path);
         let y = list.origin.y + row as f32 * ROW_HEIGHT;
         if index == panel.selected() {
+            // The place that is picked is the one that stands out.
             scene.push_quad(
                 Rect::new(list.origin.x - 4.0, y, list.size.width, ROW_HEIGHT),
-                Color::rgb(0.18, 0.30, 0.52),
+                theme.window.list_active_selection_background,
                 viewport,
             );
         }
@@ -895,7 +909,7 @@ pub fn draw_panel(
             Rect::new(list.origin.x, y + 1.0, PLACE_WIDTH, 20.0),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.62, 0.70, 0.86),
+                color: theme.window.text_soft,
                 font_size: 13.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
@@ -916,7 +930,7 @@ pub fn draw_panel(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.86, 0.89, 0.94),
+                color: theme.window.list_foreground,
                 font_size: 13.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
@@ -935,7 +949,7 @@ pub fn draw_panel(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.52, 0.57, 0.66),
+            color: theme.window.description_foreground,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::SansSerif,

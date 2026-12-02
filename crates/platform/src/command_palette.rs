@@ -7,12 +7,13 @@
 //! Running a command from the panel is the same thing as pressing its key:
 //! both go through the one place that knows what a command does.
 
-use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Point, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::commands::{Command, CommandRegistry, Context};
 use crate::rename::RenameBox;
+use crate::theme::Palette;
 
 /// The width of the panel.
 const WIDTH: f32 = 640.0;
@@ -237,15 +238,18 @@ pub fn draw(
     viewport: Rect,
     palette: &CommandPalette,
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
-    scene.push_quad(viewport, Color::rgb(0.055, 0.063, 0.082), viewport);
+    // The ground of the panel: it covers the whole window.
+    scene.push_quad(viewport, theme.window.panel_background, viewport);
 
     let rows = palette.rows();
     let panel = panel_rect(viewport, rows.len());
-    scene.push_quad(panel, Color::rgb(0.10, 0.11, 0.15), viewport);
+    scene.push_quad(panel, theme.window.quick_input_background, viewport);
+    // The line on the top of the box: it says that the box has the focus.
     scene.push_quad(
         Rect::new(panel.origin.x, panel.origin.y, panel.size.width, 2.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
 
@@ -268,7 +272,8 @@ pub fn draw(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.55, 0.60, 0.68),
+            // The name of the box is said in the quiet colour of the theme.
+            color: theme.window.description_foreground,
             font_size: 13.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -287,9 +292,10 @@ pub fn draw(
         TextStyle {
             clip: header,
             color: if text.is_empty() {
-                Color::rgb(0.38, 0.42, 0.50)
+                // The text that is not written yet is a hint, not a text.
+                theme.window.input_placeholder_foreground
             } else {
-                Color::rgb(0.86, 0.89, 0.94)
+                theme.window.input_foreground
             },
             font_size: 14.0,
             line_height: 20.0,
@@ -301,18 +307,19 @@ pub fn draw(
     for (index, row) in rows.iter().take(VISIBLE).enumerate() {
         let y = panel.origin.y + PADDING + HEADER_HEIGHT + index as f32 * ITEM_HEIGHT;
         if index == palette.selected {
+            // The row that is picked is the one that stands out.
             scene.push_quad(
                 Rect::new(panel.origin.x, y, panel.size.width, ITEM_HEIGHT),
-                Color::rgb(0.18, 0.30, 0.52),
+                theme.window.quick_input_list_focus_background,
                 viewport,
             );
         }
         // A command that cannot be used is drawn dim: it is there, but it is
         // not for now.
         let color = if row.enabled {
-            Color::rgb(0.88, 0.90, 0.95)
+            theme.window.list_foreground
         } else {
-            Color::rgb(0.45, 0.49, 0.57)
+            theme.window.text_faint
         };
         // The group the command belongs to is written before its name: the
         // person sees which group the command is in — for a command of an
@@ -330,7 +337,7 @@ pub fn draw(
                 Rect::new(left, y + 5.0, group_width + 2.0, 16.0),
                 TextStyle {
                     clip: viewport,
-                    color: Color::rgb(0.52, 0.57, 0.66),
+                    color: theme.window.description_foreground,
                     font_size: 12.0,
                     line_height: 16.0,
                     family: TextFamily::SansSerif,
@@ -366,7 +373,9 @@ pub fn draw(
                 ),
                 TextStyle {
                     clip: viewport,
-                    color: Color::rgb(0.52, 0.57, 0.66),
+                    // The keys of the command are said quietly: they are the
+                    // detail of the command, not the command itself.
+                    color: theme.window.description_foreground,
                     font_size: 12.0,
                     line_height: 16.0,
                     family: TextFamily::SansSerif,

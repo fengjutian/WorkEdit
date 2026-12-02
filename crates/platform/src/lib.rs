@@ -3799,16 +3799,67 @@ impl NativeApplication {
             self.status = Some(format!("已经在这个文件里：{}", crumb.path.display()));
             return;
         }
-        // The folder of the path: the tree of files goes there, and the side
-        // bar shows it. The workspace that was open let go of the tree: the
-        // tree is that folder now, not the folders of the workspace.
+        // A folder of the path is a folder of files, and the side bar shows
+        // it. A folder the tree already holds is shown **where it is**: the
+        // tree keeps its root, so the folders above the folder stay rows. A
+        // tree that moved onto the folder would take the person's place away:
+        // the level they came from would be gone.
         self.sidebar.show(Section::Builtin(Activity::Files));
+        if self.show_the_row_of(&crumb.path) {
+            self.status = Some(format!("文件树里现在看的是 {}", crumb.path.display()));
+            return;
+        }
+        // The folder is not in the tree, so the tree goes there. The workspace
+        // that was open lets go of the tree: the tree is that folder now, not
+        // the folders of the workspace.
         self.tree = Some(FileForest::single(crumb.path.clone()));
         self.open_workspace = None;
-        // The workspace let go of the settings as well: the size of the text
+        // The workspace lets go of the settings as well: the size of the text
         // is the size of the user again.
         self.apply_the_settings_of_the_workspace();
         self.status = Some(format!("文件树现在看的是 {}", crumb.path.display()));
+    }
+
+    /// Opens the folders above `path` in the tree and scrolls its row into
+    /// sight, without moving the tree onto the path.
+    ///
+    /// The tree is left where it is: the folders a person opened to get to a
+    /// place are part of that place. The scroll moves as little as it takes,
+    /// so the folders above the row stay in sight.
+    ///
+    /// Returns false when the tree does not hold the path.
+    fn show_the_row_of(&mut self, path: &Path) -> bool {
+        if !self.tree.as_ref().is_some_and(|tree| tree.covers(path)) {
+            return false;
+        }
+        let scale_factor = self
+            .window
+            .as_ref()
+            .map(|window| window.scale_factor())
+            .unwrap_or(1.0);
+        let content = self.window_layout(self.window_size(scale_factor)).sidebar_content();
+        let visible = ((content.size.height / sidebar::ROW_HEIGHT).floor() as usize).max(1);
+        let Some(tree) = self.tree.as_mut() else { return false; };
+        let mut folders: Vec<PathBuf> = path.ancestors().skip(1).map(Path::to_path_buf).collect();
+        folders.reverse();
+        for folder in folders {
+            if tree.nodes().iter().any(|node| node.path == folder && !node.expanded) {
+                tree.toggle(&folder);
+            }
+        }
+        if tree.nodes().iter().any(|node| node.path == path && !node.expanded) {
+            tree.toggle(path);
+        }
+        let Some(index) = tree.nodes().iter().position(|node| node.path == path) else {
+            return false;
+        };
+        if index < self.explorer_scroll {
+            self.explorer_scroll = index;
+        } else if index >= self.explorer_scroll + visible {
+            self.explorer_scroll = index + 1 - visible;
+        }
+        self.explorer_selection = Some(path.to_path_buf());
+        true
     }
 
     /// Jumps to the part of the file that was clicked on the map.
@@ -7595,21 +7646,11 @@ impl NativeApplication {
             self.status = Some("当前标签页没有文件".to_owned());
             return;
         };
-        let Some(tree) = self.tree.as_mut() else { return; };
-        let mut folders: Vec<_> = path.ancestors().skip(1).collect();
-        folders.reverse();
-        for folder in folders {
-            if tree.nodes().iter().any(|node| node.path == folder && !node.expanded) {
-                tree.toggle(folder);
-            }
-        }
-        let Some(index) = tree.nodes().iter().position(|node| node.path == path) else {
+        if !self.show_the_row_of(&path) {
             self.status = Some("当前文件不在可见的项目树中".to_owned());
             return;
-        };
+        }
         self.sidebar.show(Section::Builtin(Activity::Files));
-        self.explorer_scroll = index;
-        self.explorer_selection = Some(path.clone());
         self.status = Some(format!("已定位 {}", path.display()));
     }
 
@@ -14532,6 +14573,56 @@ mod tests {
             .to_path_buf();
         assert_eq!(root, folder, "the tree looks at the folder of the path");
         assert!(app.sidebar.is_open(), "the side bar shows the files");
+    }
+
+    #[test]
+    fn clicking_a_folder_of_the_path_keeps_the_folders_above_it() {
+        let project = scratch_project("breadcrumbs-keep-levels");
+        let folder = project.join("src");
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("main.rs");
+        fs::write(&file, "one\ntwo\n").unwrap();
+        fs::write(project.join("README.md"), "#\n").unwrap();
+        let mut app = NativeApplication::new(Some(project.join("README.md")))
+            .expect("the application starts");
+        // The file of the deeper folder is opened from the tree: the tree
+        // keeps the folder of the first file as its root.
+        assert!(app.open_file(&file));
+        assert_eq!(app.tree.as_ref().unwrap().roots()[0], project);
+
+        let front = front_tab(&app.groups);
+        let layout = WindowLayout::of(Size::new(1280.0, 800.0), 0.0, true, &Shape::leaf());
+        let mut measurer = MonospaceMeasurer::new(8.0);
+        let strip = breadcrumbs::strip(
+            layout.column(0).expect("there is a column").breadcrumbs,
+            &app.panes[front].crumbs,
+            &mut measurer,
+        );
+        let index = strip
+            .crumbs
+            .iter()
+            .position(|crumb| crumb.label == "src")
+            .expect("the folder is in the path");
+        let place = strip.crumbs[index].rect;
+        app.go_to_the_place_of_the_path(
+            &strip,
+            Point {
+                x: place.origin.x + 1.0,
+                y: place.origin.y + 4.0,
+            },
+        );
+
+        assert_eq!(
+            app.tree.as_ref().unwrap().roots()[0],
+            project,
+            "the tree keeps its root; it does not move onto the folder of the path"
+        );
+        let panel = app.window_layout(Size::new(1280.0, 800.0)).sidebar_content();
+        let rows = app.sidebar_rows(panel);
+        assert!(
+            rows.iter().any(|row| row.action == SideBarAction::ToggleDirectory(folder.clone())),
+            "the folder of the path is a row of the tree, with the folder above it still there"
+        );
     }
 
     #[test]

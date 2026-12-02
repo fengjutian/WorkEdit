@@ -11,7 +11,7 @@
 //! The files of VS Code are in `vendor/vscode-themes/`, with the license of
 //! VS Code next to them.
 
-use crate::theme::{parse, Kind, Registry, Theme};
+use crate::theme::{parse::parse as read_theme, Kind, Registry, Theme};
 
 /// The theme the editor has always had.
 const CODEWEAVER_DARK: &str = include_str!("../themes/codeweaver-dark.json");
@@ -52,7 +52,7 @@ fn read_a_file(name: &str) -> Option<String> {
 
 /// A theme of VS Code, with the name it has in VS Code.
 fn vscode(id: &str, label: &str, text: &str) -> Theme {
-    parse(id, label, Kind::of_name(label), text, &read_a_file)
+    read_theme(id, label, Kind::of_name(label), text, &read_a_file)
 }
 
 /// Every theme the editor knows, in the order they are offered.
@@ -61,7 +61,7 @@ fn vscode(id: &str, label: &str, text: &str) -> Theme {
 /// when nothing says otherwise.
 pub fn registry() -> Registry {
     Registry::new(vec![
-        parse(
+        read_theme(
             "CodeWeaver Dark",
             "CodeWeaver Dark",
             Kind::Dark,

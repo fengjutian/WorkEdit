@@ -16,12 +16,13 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
-use codeweaver_render::{Color, FrameScene, Rect, Size, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Rect, Size, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 use codeweaver_workspace::index::{IndexOptions, SymbolEntry, SymbolIndex, index_in};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::rename::RenameBox;
+use crate::theme::Palette;
 
 /// The width of the box.
 const BOX_WIDTH: f32 = 560.0;
@@ -292,16 +293,18 @@ pub fn draw_panel(
     body: Rect,
     panel: &SymbolPanel,
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
     let viewport = Rect::new(0.0, 0.0, body.size.width, body.size.height);
     let shown = panel.shown();
     let rows = shown.len();
     let rect = box_rect(body, rows);
 
-    scene.push_overlay_quad(rect, Color::rgb(0.10, 0.12, 0.16), viewport);
+    // The ground of the panel, and the line on the top of it.
+    scene.push_overlay_quad(rect, theme.window.list_background, viewport);
     scene.push_overlay_quad(
         Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
 
@@ -318,7 +321,8 @@ pub fn draw_panel(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.55, 0.60, 0.68),
+            // The name of the box is said in the quiet colour of the theme.
+            color: theme.window.description_foreground,
             font_size: 13.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -331,10 +335,10 @@ pub fn draw_panel(
         (rect.size.width - label_width - 32.0).max(1.0),
         24.0,
     );
-    scene.push_overlay_quad(field, Color::rgb(0.06, 0.07, 0.09), viewport);
+    scene.push_overlay_quad(field, theme.window.input_background, viewport);
     scene.push_overlay_quad(
         Rect::new(field.origin.x, field.origin.y, field.size.width, 1.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
     let text = panel.field().text();
@@ -350,12 +354,13 @@ pub fn draw_panel(
         ),
         TextStyle {
             clip: field,
-            color: Color::rgb(0.86, 0.89, 0.94),
+            color: theme.window.list_foreground,
             font_size: 14.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
         },
     );
+    // The caret: it stands after the text that was typed.
     scene.push_overlay_quad(
         Rect::new(
             field.origin.x + 6.0 + width_before + 1.0,
@@ -363,7 +368,7 @@ pub fn draw_panel(
             1.5,
             (field.size.height - 8.0).max(1.0),
         ),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         field,
     );
 
@@ -377,6 +382,7 @@ pub fn draw_panel(
         let y = rect.origin.y + INPUT_HEIGHT + 4.0 + row as f32 * ROW_HEIGHT;
         let picked = row == panel.selected();
         if picked {
+            // The row that is picked is the one that stands out.
             scene.push_overlay_quad(
                 Rect::new(
                     rect.origin.x + 4.0,
@@ -384,7 +390,7 @@ pub fn draw_panel(
                     (rect.size.width - 8.0).max(1.0),
                     ROW_HEIGHT,
                 ),
-                Color::rgb(0.18, 0.30, 0.52),
+                theme.window.list_active_selection_background,
                 viewport,
             );
         }
@@ -398,12 +404,14 @@ pub fn draw_panel(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.86, 0.89, 0.94),
+                color: theme.window.list_foreground,
                 font_size: 13.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
             },
         );
+        // The kind of the symbol is said in a softer colour: it is a detail
+        // of the symbol, not the symbol itself.
         scene.push_overlay_text(
             entry.kind.name().to_owned(),
             Rect::new(
@@ -414,7 +422,7 @@ pub fn draw_panel(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.62, 0.70, 0.86),
+                color: theme.window.text_soft,
                 font_size: 12.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
@@ -430,7 +438,7 @@ pub fn draw_panel(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.55, 0.60, 0.68),
+                color: theme.window.description_foreground,
                 font_size: 12.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,

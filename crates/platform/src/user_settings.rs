@@ -1,0 +1,259 @@
+//! The settings of the person who uses the editor.
+//!
+//! They live in one file: `%APPDATA%\CodeWeaver\settings.json` on Windows,
+//! `~/.config/CodeWeaver/settings.json` everywhere else. The file is JSON,
+//! and the names of the settings are the names **VS Code uses**:
+//!
+//! ```json
+//! {
+//!     "editor.fontSize": 16,
+//!     "editor.maxTokenizationLineLength": 50000
+//! }
+//! ```
+//!
+//! Two rules matter here:
+//!
+//! - **The file is not ours alone.** A person may write settings in it that
+//!   the editor does not know (they may be on their way to a version that
+//!   knows them), and they may write settings of other editors in it. So the
+//!   file is read as a whole, and it is written back as a whole: a setting
+//!   the editor does not know is kept, not dropped.
+//! - **A setting is written where it is changed.** Changing a setting writes
+//!   the file again with that one setting changed, and the other settings of
+//!   the file stay as they were.
+//!
+//! The file of the workspace is a different thing: it belongs to a project
+//! and it is written by [`crate::workspace_file`].
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
+
+/// The name of the file the settings of the user live in.
+pub const FILE_NAME: &str = "settings.json";
+
+/// The settings of the user, as the file writes them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UserSettings {
+    /// The file the settings are in, when there is one.
+    ///
+    /// A machine that has no place for them (no `%APPDATA%`, no `HOME`) has
+    /// no file: the settings live in the editor until it is closed.
+    path: Option<PathBuf>,
+    /// What the file says.
+    ///
+    /// The settings are kept in a map, so they are written back in the order
+    /// of their names: a file that is written twice the same way is the same
+    /// file.
+    values: Map<String, Value>,
+    /// What could not be read, one line per mistake.
+    errors: Vec<String>,
+}
+
+impl UserSettings {
+    /// Reads the settings of the user.
+    ///
+    /// A file that is not there is not a mistake: the editor starts with the
+    /// values it has of its own. A file that cannot be read is named, and the
+    /// editor starts with the same values.
+    pub fn read(path: Option<PathBuf>) -> Self {
+        let mut settings = UserSettings {
+            path,
+            values: Map::new(),
+            errors: Vec::new(),
+        };
+        let Some(path) = settings.path.clone() else {
+            return settings;
+        };
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return settings,
+            Err(error) => {
+                settings
+                    .errors
+                    .push(format!("{} 读不出来：{error}", path.display()));
+                return settings;
+            }
+        };
+        match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(values)) => settings.values = values,
+            Ok(_) => settings.errors.push(format!(
+                "{} 不是一个装着设置的对象，没有用上",
+                path.display()
+            )),
+            Err(error) => settings
+                .errors
+                .push(format!("{} 读不出来：{error}", path.display())),
+        }
+        settings
+    }
+
+    /// The file the settings are in.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// What the file says about one setting.
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.values.get(key)
+    }
+
+    /// What the file says about one setting, as a number.
+    pub fn number(&self, key: &str) -> Option<f64> {
+        self.values.get(key).and_then(Value::as_f64)
+    }
+
+    /// What the file says about one setting, as a switch.
+    pub fn flag(&self, key: &str) -> Option<bool> {
+        self.values.get(key).and_then(Value::as_bool)
+    }
+
+    /// What the file says about one setting, as text.
+    pub fn text(&self, key: &str) -> Option<&str> {
+        self.values.get(key).and_then(Value::as_str)
+    }
+
+    /// Every setting the file has, by name.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.values.keys().map(String::as_str)
+    }
+
+    /// What could not be read, one line per mistake.
+    pub fn errors(&self) -> &[String] {
+        &self.errors
+    }
+
+    /// Writes a setting into the file.
+    ///
+    /// The file is written again with that one setting changed; the settings
+    /// the editor does not know stay as they were. Returns the mistake, if
+    /// there was one.
+    pub fn set(&mut self, key: &str, value: Value) -> Result<(), String> {
+        self.values.insert(key.to_owned(), value);
+        self.write()
+    }
+
+    /// Takes a setting out of the file.
+    pub fn remove(&mut self, key: &str) -> Result<(), String> {
+        self.values.remove(key);
+        self.write()
+    }
+
+    /// Writes the file.
+    ///
+    /// A machine with no file for the settings has nowhere to write them:
+    /// the setting is kept in the editor, and the editor says so.
+    pub fn write(&self) -> Result<(), String> {
+        let Some(path) = self.path.as_ref() else {
+            return Err("这台机器上没有地方放设置文件".to_owned());
+        };
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)
+                .map_err(|error| format!("{} 建不出来：{error}", folder.display()))?;
+        }
+        fs::write(path, self.to_text())
+            .map_err(|error| format!("{} 写不进去：{error}", path.display()))
+    }
+
+    /// The file as it is written.
+    ///
+    /// The settings are written the way VS Code writes them: four spaces for
+    /// one step of the indentation, and a new line at the end of the file.
+    pub fn to_text(&self) -> String {
+        let mut keys: Vec<&String> = self.values.keys().collect();
+        keys.sort();
+        let mut text = String::from("{\n");
+        for (index, key) in keys.iter().enumerate() {
+            let name = serde_json::to_string(key).unwrap_or_else(|_| "\"\"".to_owned());
+            let value =
+                serde_json::to_string(&self.values[*key]).unwrap_or_else(|_| "null".to_owned());
+            text.push_str(&format!("    {name}: {value}"));
+            if index + 1 < keys.len() {
+                text.push(',');
+            }
+            text.push('\n');
+        }
+        text.push_str("}\n");
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a_file_with(text: &str) -> (PathBuf, UserSettings) {
+        let folder = std::env::current_exe()
+            .expect("the test binary has a place")
+            .parent()
+            .expect("the test binary is in a folder")
+            .join("user-settings-test");
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).expect("the folder is made");
+        let path = folder.join(FILE_NAME);
+        fs::write(&path, text).expect("the file is written");
+        let settings = UserSettings::read(Some(path.clone()));
+        (path, settings)
+    }
+
+    #[test]
+    fn the_settings_of_the_user_are_read_from_the_file() {
+        let (path, settings) = a_file_with("{ \"editor.fontSize\": 18 }");
+        assert_eq!(settings.number("editor.fontSize"), Some(18.0));
+        assert!(settings.errors().is_empty());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_file_that_is_not_there_leaves_the_settings_alone() {
+        let settings = UserSettings::read(None);
+        assert!(settings.errors().is_empty());
+        assert_eq!(settings.number("editor.fontSize"), None);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_named() {
+        let (path, settings) = a_file_with("{ not a file");
+        assert_eq!(settings.errors().len(), 1);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_setting_that_is_written_can_be_read_again() {
+        let (path, mut settings) = a_file_with("{}");
+        settings
+            .set("editor.fontSize", Value::from(20))
+            .expect("the setting is written");
+        let again = UserSettings::read(Some(path.clone()));
+        assert_eq!(again.number("editor.fontSize"), Some(20.0));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_setting_the_editor_does_not_know_is_kept() {
+        let (path, mut settings) = a_file_with("{ \"editor.tabSize\": 4 }");
+        settings
+            .set("editor.fontSize", Value::from(20))
+            .expect("the setting is written");
+        let again = UserSettings::read(Some(path.clone()));
+        assert_eq!(again.number("editor.tabSize"), Some(4.0));
+        assert_eq!(again.number("editor.fontSize"), Some(20.0));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_file_is_written_the_way_vs_code_writes_it() {
+        let settings = UserSettings {
+            path: None,
+            values: Map::new(),
+            errors: Vec::new(),
+        };
+        let mut settings = settings;
+        settings
+            .values
+            .insert("editor.fontSize".to_owned(), Value::from(16));
+        let text = settings.to_text();
+        assert!(text.starts_with("{\n    \"editor.fontSize\": 16\n}\n"), "got {text}");
+    }
+}

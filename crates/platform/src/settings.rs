@@ -1,559 +1,1442 @@
-//! The settings the user can change.
+//! The settings of the editor, and the page that shows them.
 //!
-//! A few switches of the editor used to live on the command line: the sizes
-//! at which the highlighter gives up. A setting that can only be changed by
-//! restarting the editor with a different word on the command line is a
-//! setting most people never change, so the editor has a panel for them.
+//! The page is the way **VS Code** shows its settings, and the editor follows
+//! it there:
 //!
-//! The panel is a list of settings, each with a few choices. The choices are
-//! steps rather than free text: a number that has to be typed cannot be
-//! changed without a keyboard layout, and a setting with a handful of
-//! sensible values does not need to take any value at all.
+//! - a **search box** at the top, which narrows the list down as the letters
+//!   are written;
+//! - a **tree of the kinds of settings** on the left: 常规, 文本编辑器, and so
+//!   on;
+//! - the **settings themselves** on the right, each with a name, a sentence
+//!   about what it does, the name VS Code gives it, and the control that
+//!   changes it — a switch, a box with a number, or a list of choices.
+//!
+//! The settings that are in the list are the settings the editor really has.
+//! A setting that does nothing is worse than no setting at all: the person
+//! changes it, nothing happens, and the editor loses their trust.
 
-use codeweaver_syntax::HighlightPolicy;
+use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
+use codeweaver_ui::TextMeasurer;
 
-use crate::zoom::{self, Zoom};
+use crate::icons::{self, Icon};
+use crate::rename::RenameBox;
 
-/// What a setting is about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    /// The size at which the highlighter gives up, in bytes.
-    Bytes,
-    /// The number of lines at which the highlighter gives up.
-    Lines,
-    /// The size of the text of the document, in percent.
-    FontSize,
-}
-
-/// One value a setting can take.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Choice {
-    /// How the choice reads to a person.
-    pub label: String,
-    /// The number behind the choice.
-    pub value: u64,
-}
-
-/// One setting the user can change.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Item {
-    /// What the setting is about.
-    pub kind: Kind,
-    /// What the setting is, in words.
-    pub title: String,
-    /// The choices, from the smallest to the largest.
-    pub choices: Vec<Choice>,
-    /// Which choice is picked.
-    pub picked: usize,
-}
-
-/// One line of the panel, ready to be drawn.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Row {
-    /// Whether this is the setting the user is on.
-    pub selected: bool,
-    /// What the setting is, in words.
-    pub title: String,
-    /// The value it has now.
-    pub value: String,
-}
-
-/// One command whose key can be seen and changed here.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeyRow {
-    /// The id of the command.
-    pub command: String,
-    /// The name of the command, for the person.
-    pub title: String,
-    /// The key it has now, the way a person reads it.
-    pub key: String,
-}
-
-/// How many rows the panel shows at once.
+/// The kinds of settings the editor has, in the order they are shown.
 ///
-/// The panel lists every command of the editor, and a list that is taller
-/// than the window is a list whose end nobody sees: the rows around the one
-/// that is picked are the ones that are shown.
-const VISIBLE_ROWS: usize = 14;
+/// A kind that has no settings is not shown: an empty branch of the tree is
+/// a branch the person clicks and finds nothing in.
+const CATEGORY_TITLES: &[(&str, &str)] = &[
+    ("general", "常规"),
+    ("text", "文本编辑器"),
+    ("search", "搜索"),
+    ("files", "文件"),
+    ("debug", "调试"),
+];
 
-/// The settings panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Settings {
-    /// The settings it lists.
-    pub items: Vec<Item>,
-    /// Which row the user is on: the settings first, then the keys.
-    pub selected: usize,
-    /// The commands whose keys can be seen and changed here.
-    keys: Vec<KeyRow>,
-    /// Whether the panel is waiting for the key that is to be given.
-    recording: bool,
+/// The name of the setting that says how big the text is.
+pub const FONT_SIZE: &str = "editor.fontSize";
+/// The name of the setting that says how the caret is drawn.
+pub const CURSOR_STYLE: &str = "editor.cursorStyle";
+/// The name of the setting that says how many lines of a file are highlighted.
+pub const MAX_LINES: &str = "editor.maxTokenizationLineLength";
+/// The name of the setting that says how big a file may be to be highlighted.
+pub const MAX_BYTES: &str = "editor.maxTokenizationFileSize";
+/// The name of the setting that says whether the spaces at the end of a line
+/// are taken away when the file is saved.
+pub const TRIM_TRAILING_WHITESPACE: &str = "files.trimTrailingWhitespace";
+
+/// Where the changes of the settings go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// The settings of the person, in the file of the person.
+    User,
+    /// The settings of the project, in the file of the workspace.
+    Workspace,
 }
 
-impl Settings {
-    /// The panel for a policy, with the values of that policy picked.
-    pub fn new(policy: HighlightPolicy, zoom: Zoom) -> Self {
-        let bytes = Item {
-            kind: Kind::Bytes,
-            title: "高亮大小上限".to_owned(),
-            choices: vec![
-                choice("100 KB", 100_000),
-                choice("250 KB", 250_000),
-                choice("500 KB", 500_000),
-                choice("1 MB", 1_000_000),
-                choice("2 MB", 2_000_000),
-                choice("5 MB", 5_000_000),
-                choice("10 MB", 10_000_000),
-                choice("20 MB", 20_000_000),
-            ],
-            picked: 0,
-        };
-        let lines = Item {
-            kind: Kind::Lines,
-            title: "高亮行数上限".to_owned(),
-            choices: vec![
-                choice("5,000 行", 5_000),
-                choice("10,000 行", 10_000),
-                choice("20,000 行", 20_000),
-                choice("50,000 行", 50_000),
-                choice("100,000 行", 100_000),
-                choice("200,000 行", 200_000),
-            ],
-            picked: 0,
-        };
-        let mut items = vec![bytes, lines];
-        for item in &mut items {
-            let wanted = match item.kind {
-                Kind::Bytes => policy.max_bytes as u64,
-                Kind::Lines => policy.max_lines as u64,
-                Kind::FontSize => continue,
-            };
-            item.picked = nearest(&item.choices, wanted);
+impl Scope {
+    /// The name of the scope, for the person.
+    pub fn title(self) -> &'static str {
+        match self {
+            Scope::User => "用户",
+            Scope::Workspace => "工作区",
         }
-        // The size of the text is a setting of its own: it is remembered
-        // between the runs, so it is written down in the file of the settings.
-        items.push(Item {
-            kind: Kind::FontSize,
-            title: "字号".to_owned(),
-            choices: zoom::STEPS
-                .iter()
-                .map(|step| Choice {
-                    label: format!("{step}%"),
-                    value: *step as u64,
-                })
-                .collect(),
-            picked: zoom.nearest_step(),
-        });
-        Settings {
-            items,
+    }
+}
+
+/// The value of a setting.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    /// A switch that is on or off.
+    Flag(bool),
+    /// A number.
+    Number(f64),
+    /// A text.
+    Text(String),
+}
+
+impl Value {
+    /// The number behind the value, when there is one.
+    pub fn number(&self) -> Option<f64> {
+        match self {
+            Value::Number(number) => Some(*number),
+            _ => None,
+        }
+    }
+
+    /// The switch behind the value, when there is one.
+    pub fn flag(&self) -> Option<bool> {
+        match self {
+            Value::Flag(flag) => Some(*flag),
+            _ => None,
+        }
+    }
+
+    /// How the value is written into the file of the settings.
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Value::Flag(flag) => serde_json::Value::from(*flag),
+            Value::Number(number) => serde_json::Number::from_f64(*number)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            Value::Text(text) => serde_json::Value::from(text.clone()),
+        }
+    }
+}
+
+/// One choice of a list of choices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    /// The value the file of the settings writes.
+    pub value: String,
+    /// The name of the choice, for the person.
+    pub title: String,
+}
+
+/// How a setting is changed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Control {
+    /// A switch that is on or off.
+    Toggle {
+        /// Whether it is on now.
+        value: bool,
+    },
+    /// A number that is written in a box.
+    Number {
+        /// The number now.
+        value: f64,
+        /// The smallest number that may be written.
+        min: f64,
+        /// The largest number that may be written.
+        max: f64,
+        /// How much one notch of the wheel changes the number.
+        step: f64,
+    },
+    /// One of a list of choices.
+    Choice {
+        /// The choices, in the order they are shown.
+        options: Vec<Choice>,
+        /// The value of the choice that is picked.
+        value: String,
+    },
+}
+
+impl Control {
+    /// The value the control has now.
+    pub fn value(&self) -> Value {
+        match self {
+            Control::Toggle { value } => Value::Flag(*value),
+            Control::Number { value, .. } => Value::Number(*value),
+            Control::Choice { value, .. } => Value::Text(value.clone()),
+        }
+    }
+
+    /// Puts a value into the control.
+    ///
+    /// Returns whether the value was taken: a number outside the range of a
+    /// box is not taken, because the box cannot show it.
+    pub fn set(&mut self, value: &Value) -> bool {
+        match (self, value) {
+            (Control::Toggle { value: on }, Value::Flag(flag)) => {
+                *on = *flag;
+                true
+            }
+            (
+                Control::Number {
+                    value: number,
+                    min,
+                    max,
+                    ..
+                },
+                Value::Number(wanted),
+            ) => {
+                if *wanted < *min || *wanted > *max {
+                    return false;
+                }
+                *number = *wanted;
+                true
+            }
+            (Control::Choice { value: picked, options }, Value::Text(text)) => {
+                if !options.iter().any(|option| option.value == *text) {
+                    return false;
+                }
+                *picked = text.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// One setting the person can change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    /// The name of the setting, the way VS Code names it.
+    ///
+    /// The name is what the file of the settings uses, so it is the one the
+    /// person sees when they open the file by hand.
+    pub id: &'static str,
+    /// The name of the setting, for the person.
+    pub title: &'static str,
+    /// What the setting does, in one sentence.
+    pub description: &'static str,
+    /// The kind of setting it is.
+    pub category: &'static str,
+    /// How the setting is changed.
+    pub control: Control,
+    /// The value the editor has when nothing says otherwise.
+    pub default: Value,
+}
+
+impl Setting {
+    /// Whether the setting has a value that is not the one it has by default.
+    pub fn is_changed(&self) -> bool {
+        self.control.value() != self.default
+    }
+
+    /// The kind of setting it is, by name.
+    pub fn category_title(&self) -> &'static str {
+        CATEGORY_TITLES
+            .iter()
+            .find(|(id, _)| *id == self.category)
+            .map(|(_, title)| *title)
+            .unwrap_or("其他")
+    }
+}
+
+/// The values the editor has now.
+///
+/// The catalog is built from these: a setting that is not in the list does
+/// not exist, and a setting that is in the list shows what it is now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Values {
+    /// How big the text is, in pixels.
+    pub font_size: f64,
+    /// How the caret is drawn.
+    pub cursor_style: &'static str,
+    /// How many lines of a file are still highlighted.
+    pub max_lines: usize,
+    /// How big a file may be to be highlighted, in bytes.
+    pub max_bytes: usize,
+    /// Whether the spaces at the end of a line are taken away when a file is
+    /// saved.
+    pub trim_trailing_whitespace: bool,
+}
+
+/// The styles the caret can be drawn in.
+///
+/// The names are the names VS Code uses, so that the file of the settings
+/// means the same thing in both editors.
+pub const CURSOR_STYLES: [&str; 3] = ["line", "block", "underline"];
+
+/// The names the styles are shown with.
+pub fn cursor_style_title(style: &str) -> &'static str {
+    match style {
+        "block" => "块",
+        "underline" => "下划线",
+        _ => "线",
+    }
+}
+
+/// The settings the editor has.
+///
+/// Only the settings that really do something are here: a setting that does
+/// nothing is a lie the editor tells the person.
+pub fn catalog(values: &Values) -> Vec<Setting> {
+    vec![
+        Setting {
+            id: TRIM_TRAILING_WHITESPACE,
+            title: "保存时删除行尾空格",
+            description: "保存文件时，每一行末尾的空格和制表符都被删去。",
+            category: "general",
+            control: Control::Toggle {
+                value: values.trim_trailing_whitespace,
+            },
+            default: Value::Flag(false),
+        },
+        Setting {
+            id: FONT_SIZE,
+            title: "字号",
+            description: "编辑器字体的大小，以像素为单位。",
+            category: "text",
+            control: Control::Number {
+                value: values.font_size,
+                min: 8.0,
+                max: 40.0,
+                step: 1.0,
+            },
+            default: Value::Number(14.0),
+        },
+        Setting {
+            id: CURSOR_STYLE,
+            title: "光标样式",
+            description: "光标的样子：一条线、一个块，或者一条下划线。",
+            category: "text",
+            control: Control::Choice {
+                options: CURSOR_STYLES
+                    .iter()
+                    .map(|style| Choice {
+                        value: (*style).to_owned(),
+                        title: cursor_style_title(style).to_owned(),
+                    })
+                    .collect(),
+                value: values.cursor_style.to_owned(),
+            },
+            default: Value::Text("line".to_owned()),
+        },
+        Setting {
+            id: MAX_LINES,
+            title: "语法高亮的行数上限",
+            description: "超过这个行数的文件不再做语法高亮。",
+            category: "text",
+            control: Control::Number {
+                value: values.max_lines as f64,
+                min: 1_000.0,
+                max: 200_000.0,
+                step: 1_000.0,
+            },
+            default: Value::Number(50_000.0),
+        },
+        Setting {
+            id: MAX_BYTES,
+            title: "语法高亮的大小上限",
+            description: "超过这个大小的文件不再做语法高亮。",
+            category: "text",
+            control: Control::Number {
+                value: values.max_bytes as f64,
+                min: 100_000.0,
+                max: 20_000_000.0,
+                step: 100_000.0,
+            },
+            default: Value::Number(1_000_000.0),
+        },
+    ]
+}
+
+/// The list of choices that is open, and the one that is picked in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Open {
+    /// Which of the settings that are shown has its list open.
+    pub setting: usize,
+    /// Which of the choices is picked.
+    pub choice: usize,
+}
+
+/// The page of the settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    /// The settings the editor has.
+    settings: Vec<Setting>,
+    /// The text that is written in the search box.
+    search: RenameBox,
+    /// The kind of settings that are shown. `None` means all of them.
+    category: Option<usize>,
+    /// Which of the settings that are shown is picked.
+    selected: usize,
+    /// The list of choices that is open, when one is open.
+    open: Option<Open>,
+    /// Where the changes go.
+    scope: Scope,
+}
+
+impl Page {
+    /// The page, with the settings the editor has.
+    pub fn new(settings: Vec<Setting>) -> Self {
+        Page {
+            settings,
+            search: RenameBox::message("搜索设置"),
+            category: None,
             selected: 0,
-            keys: Vec::new(),
-            recording: false,
+            open: None,
+            scope: Scope::User,
         }
     }
 
-    /// The panel with the values of a policy and the keys of the commands.
-    pub fn with_keys(policy: HighlightPolicy, zoom: Zoom, keys: Vec<KeyRow>) -> Self {
-        let mut settings = Self::new(policy, zoom);
-        settings.keys = keys;
-        settings
+    /// The settings the editor has.
+    pub fn settings(&self) -> &[Setting] {
+        &self.settings
     }
 
-    /// What the setting the user is on is about.
-    pub fn kind_of_the_picked(&self) -> Option<Kind> {
-        if self.on_a_key() {
-            return None;
-        }
-        self.items.get(self.selected).map(|item| item.kind)
+    /// The setting with this name.
+    pub fn setting(&self, id: &str) -> Option<&Setting> {
+        self.settings.iter().find(|setting| setting.id == id)
     }
 
-    /// How many rows the panel has.
-    pub fn len(&self) -> usize {
-        self.items.len() + self.keys.len()
-    }
-
-    /// Whether the row the user is on is one of the keys.
-    pub fn on_a_key(&self) -> bool {
-        self.selected >= self.items.len()
-    }
-
-    /// Whether the panel is waiting for the key that is to be given.
-    pub fn recording(&self) -> bool {
-        self.recording
-    }
-
-    /// Moves to the row above or below.
-    pub fn move_selection(&mut self, delta: isize) {
-        if self.len() == 0 {
-            return;
-        }
-        let count = self.len() as isize;
-        let next = self.selected as isize + delta;
-        // The list does not wrap around: the row below the last one is
-        // nowhere, and a panel that jumps back to the top is a panel the user
-        // loses track of.
-        self.selected = next.clamp(0, count - 1) as usize;
-    }
-
-    /// Changes the value of the setting the user is on.
+    /// The kinds of settings that are shown, and the titles of them.
     ///
-    /// Returns whether the value changed: a setting that is already at the
-    /// end of its steps does not move, and a row of a key is not a value.
-    pub fn change_value(&mut self, delta: isize) -> bool {
-        if self.on_a_key() {
-            return false;
-        }
-        let Some(item) = self.items.get_mut(self.selected) else {
-            return false;
-        };
-        if item.choices.is_empty() {
-            return false;
-        }
-        let count = item.choices.len() as isize;
-        let next = item.picked as isize + delta;
-        if next < 0 || next >= count {
-            return false;
-        }
-        item.picked = next as usize;
-        true
-    }
-
-    /// Starts waiting for the key that goes to the command that is picked.
-    ///
-    /// Returns whether the panel is waiting now: Enter on a setting that is
-    /// not a key does nothing.
-    pub fn begin_recording(&mut self) -> bool {
-        if !self.on_a_key() {
-            return false;
-        }
-        self.recording = true;
-        true
-    }
-
-    /// Stops waiting for a key, and keeps the key the command had.
-    pub fn cancel_recording(&mut self) {
-        self.recording = false;
-    }
-
-    /// The command whose key is picked, when a key is picked.
-    pub fn selected_key(&self) -> Option<&KeyRow> {
-        if !self.on_a_key() {
-            return None;
-        }
-        self.keys.get(self.selected - self.items.len())
-    }
-
-    /// Gives the picked command the key that was pressed.
-    ///
-    /// The key is written the way a person reads it: `Ctrl+Shift+P`. A key of
-    /// a command that is not in the list is ignored.
-    pub fn set_key(&mut self, command: &str, key: &str) {
-        for row in &mut self.keys {
-            if row.command == command {
-                row.key = key.to_owned();
+    /// A kind that has no settings is not in the list.
+    pub fn categories(&self) -> Vec<(&'static str, &'static str)> {
+        let mut titles = Vec::new();
+        for setting in &self.settings {
+            let title = setting.category_title();
+            if !titles.iter().any(|(_, name)| *name == title) {
+                titles.push((setting.category, title));
             }
         }
-        self.recording = false;
+        titles
     }
 
-    /// The policy the panel describes.
-    pub fn policy(&self) -> HighlightPolicy {
-        let mut policy = HighlightPolicy::default();
-        for item in &self.items {
-            let Some(choice) = item.choices.get(item.picked) else {
-                continue;
-            };
-            match item.kind {
-                Kind::Bytes => policy.max_bytes = choice.value as usize,
-                Kind::Lines => policy.max_lines = choice.value as usize,
-                Kind::FontSize => {}
-            }
-        }
-        policy
+    /// The kind of settings that is shown.
+    pub fn category(&self) -> Option<usize> {
+        self.category
     }
 
-    /// The size of the text the panel describes.
-    pub fn zoom(&self) -> Zoom {
-        for item in &self.items {
-            if item.kind != Kind::FontSize {
-                continue;
-            }
-            let Some(choice) = item.choices.get(item.picked) else {
-                break;
-            };
-            return Zoom::of(choice.value as f32);
-        }
-        Zoom::default()
+    /// Shows one kind of settings, or all of them.
+    pub fn pick_category(&mut self, index: Option<usize>) {
+        self.category = index;
+        self.selected = 0;
+        self.open = None;
     }
 
-    /// The lines of the settings, the way the panel draws them.
-    pub fn rows(&self) -> Vec<Row> {
-        self.items
+    /// Where the changes go.
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    /// Says where the changes go.
+    pub fn set_scope(&mut self, scope: Scope) {
+        self.scope = scope;
+    }
+
+    /// The text that is written in the search box.
+    pub fn search(&self) -> &str {
+        self.search.text()
+    }
+
+    /// Writes a letter in the search box.
+    ///
+    /// The list follows the text: the settings that are shown are the ones
+    /// whose name, description or setting name holds the text.
+    pub fn type_text(&mut self, text: &str) {
+        self.search.type_text(text);
+        self.selected = 0;
+        self.open = None;
+    }
+
+    /// Takes a letter back out of the search box.
+    pub fn backspace(&mut self) {
+        self.search.backspace();
+        self.selected = 0;
+        self.open = None;
+    }
+
+    /// Empties the search box.
+    pub fn clear_search(&mut self) {
+        self.search.set_text("");
+        self.selected = 0;
+        self.open = None;
+    }
+
+    /// The settings that are shown, as places in the list of the settings.
+    pub fn visible(&self) -> Vec<usize> {
+        let needle = self.search.text().trim().to_lowercase();
+        self.settings
             .iter()
             .enumerate()
-            .map(|(index, item)| Row {
-                selected: index == self.selected,
-                title: item.title.clone(),
-                value: item
-                    .choices
-                    .get(item.picked)
-                    .map(|choice| choice.label.clone())
-                    .unwrap_or_default(),
-            })
+            .filter(|(_, setting)| self.belongs(setting, &needle))
+            .map(|(index, _)| index)
             .collect()
     }
 
-    /// Every row of the panel: the settings, then the keys.
-    pub fn all_rows(&self) -> Vec<Row> {
-        let mut rows = self.rows();
-        for (index, key) in self.keys.iter().enumerate() {
-            let selected = self.items.len() + index == self.selected;
-            let value = if selected && self.recording {
-                "按新的键…".to_owned()
-            } else if key.key.is_empty() {
-                "（没有键）".to_owned()
-            } else {
-                key.key.clone()
-            };
-            rows.push(Row {
-                selected,
-                title: key.title.clone(),
-                value,
-            });
+    /// Whether a setting is one of the ones that are shown.
+    fn belongs(&self, setting: &Setting, needle: &str) -> bool {
+        if let Some(category) = self.category
+            && setting.category != CATEGORY_TITLES
+                .get(category)
+                .map(|(id, _)| *id)
+                .unwrap_or("")
+        {
+            return false;
         }
-        rows
-    }
-
-    /// The rows the panel shows now: the picked one and the ones around it.
-    pub fn visible_rows(&self) -> Vec<Row> {
-        let rows = self.all_rows();
-        if rows.len() <= VISIBLE_ROWS {
-            return rows;
+        if needle.is_empty() {
+            return true;
         }
-        // The picked row is kept in the middle of the window when it can be,
-        // so that the list does not jump one row at a time.
-        let half = VISIBLE_ROWS / 2;
-        let start = self
-            .selected
-            .saturating_sub(half)
-            .min(rows.len() - VISIBLE_ROWS);
-        rows[start..start + VISIBLE_ROWS].to_vec()
+        setting.title.to_lowercase().contains(needle)
+            || setting.id.to_lowercase().contains(needle)
+            || setting.description.to_lowercase().contains(needle)
     }
 
-    /// The line under the panel, telling the user what the keys do.
-    pub fn hint(&self) -> &'static str {
-        "↑↓ 选 · ←→ 改值 · Enter 改键位（再按新键，Esc 取消）· Esc 关闭"
+    /// The setting that is picked.
+    pub fn selected_setting(&self) -> Option<&Setting> {
+        let visible = self.visible();
+        let index = visible.get(self.selected)?;
+        self.settings.get(*index)
     }
 
-    /// The name of the panel.
-    pub fn title(&self) -> &'static str {
-        "设置"
+    /// The place of the setting that is picked, in the list of the settings.
+    pub fn selected_index(&self) -> Option<usize> {
+        let visible = self.visible();
+        visible.get(self.selected).copied()
+    }
+
+    /// The row a setting is in, in the list that is shown.
+    pub fn row_of(&self, setting: usize) -> Option<usize> {
+        self.visible().iter().position(|index| *index == setting)
+    }
+
+    /// Moves the pick up or down.
+    pub fn move_selection(&mut self, delta: isize) {
+        let count = self.visible().len() as isize;
+        if count == 0 {
+            self.selected = 0;
+            return;
+        }
+        let next = self.selected as isize + delta;
+        self.selected = next.clamp(0, count - 1) as usize;
+    }
+
+    /// The list of choices that is open, when one is open.
+    pub fn open(&self) -> Option<Open> {
+        self.open
+    }
+
+    /// Opens the list of choices of the setting that is picked.
+    ///
+    /// Returns whether a list is open now: a setting that is not a list of
+    /// choices has no list to open.
+    pub fn open_choices(&mut self) -> bool {
+        let Some(index) = self.selected_index() else {
+            return false;
+        };
+        let Some(setting) = self.settings.get(index) else {
+            return false;
+        };
+        if !matches!(setting.control, Control::Choice { .. }) {
+            return false;
+        }
+        self.open = Some(Open { setting: index, choice: 0 });
+        true
+    }
+
+    /// Closes the list of choices.
+    pub fn close_choices(&mut self) {
+        self.open = None;
+    }
+
+    /// Moves the pick in the list of choices.
+    pub fn move_in_choices(&mut self, delta: isize) {
+        let Some(open) = self.open else {
+            return;
+        };
+        let Some(setting) = self.settings.get(open.setting) else {
+            return;
+        };
+        let Control::Choice { options, .. } = &setting.control else {
+            return;
+        };
+        if options.is_empty() {
+            return;
+        }
+        let count = options.len() as isize;
+        let next = open.choice as isize + delta;
+        self.open = Some(Open {
+            setting: open.setting,
+            choice: next.clamp(0, count - 1) as usize,
+        });
+    }
+
+    /// Takes the choice that is picked.
+    ///
+    /// Returns the setting that changed and the value it has now.
+    pub fn pick_choice(&mut self) -> Option<(&'static str, Value)> {
+        let open = self.open?;
+        let setting = self.settings.get(open.setting)?;
+        let Control::Choice { options, .. } = &setting.control else {
+            return None;
+        };
+        let value = options.get(open.choice)?.value.clone();
+        let id = setting.id;
+        self.open = None;
+        if !setting.control.set(&Value::Text(value.clone())) {
+            return None;
+        }
+        Some((id, Value::Text(value)))
+    }
+
+    /// Flips the switch of the setting that is picked.
+    pub fn toggle_selected(&mut self) -> Option<(&'static str, Value)> {
+        let index = self.selected_index()?;
+        let setting = self.settings.get_mut(index)?;
+        let Control::Toggle { value } = &mut setting.control else {
+            return None;
+        };
+        *value = !*value;
+        Some((setting.id, Value::Flag(*value)))
+    }
+
+    /// Makes the number of the setting that is picked bigger or smaller.
+    pub fn change_number(&mut self, delta: isize) -> Option<(&'static str, Value)> {
+        let index = self.selected_index()?;
+        let setting = self.settings.get_mut(index)?;
+        let Control::Number {
+            value,
+            min,
+            max,
+            step,
+        } = &mut setting.control
+        else {
+            return None;
+        };
+        let next = *value + *step * delta as f64;
+        if next < *min || next > *max {
+            return None;
+        }
+        *value = next;
+        Some((setting.id, Value::Number(*value)))
+    }
+
+    /// Puts a value into a setting.
+    ///
+    /// This is how the values that are in the files reach the page.
+    pub fn set_value(&mut self, id: &str, value: &Value) -> bool {
+        let Some(setting) = self.settings.iter_mut().find(|setting| setting.id == id) else {
+            return false;
+        };
+        setting.control.set(value)
+    }
+
+    /// The value of a setting.
+    pub fn value_of(&self, id: &str) -> Option<Value> {
+        self.setting(id).map(|setting| setting.control.value())
     }
 }
 
-/// One choice of a setting.
-fn choice(label: &str, value: u64) -> Choice {
-    Choice {
-        label: label.to_owned(),
-        value,
+/// Where the parts of the page are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layout {
+    /// The row at the top, with the search box and the scopes.
+    pub header: Rect,
+    /// The box the letters are written in.
+    pub search: Rect,
+    /// The strip with the kinds of settings.
+    pub tree: Rect,
+    /// The list of the settings.
+    pub list: Rect,
+    /// The scope of the user.
+    pub scope_user: Rect,
+    /// The scope of the workspace.
+    pub scope_workspace: Rect,
+}
+
+/// The height of the row at the top of the page.
+pub const HEADER_HEIGHT: f32 = 44.0;
+/// The width of the strip with the kinds of settings.
+pub const TREE_WIDTH: f32 = 240.0;
+/// The height of one setting in the list.
+pub const ROW_HEIGHT: f32 = 68.0;
+/// The width of the control of a setting.
+pub const CONTROL_WIDTH: f32 = 260.0;
+/// The height of the control of a setting.
+pub const CONTROL_HEIGHT: f32 = 26.0;
+
+/// Where the parts of the page are, for a page that is drawn in `body`.
+pub fn layout(body: Rect) -> Layout {
+    let header = Rect::new(body.origin.x, body.origin.y, body.size.width, HEADER_HEIGHT);
+    let search = Rect::new(
+        body.origin.x + 24.0,
+        body.origin.y + 9.0,
+        (body.size.width * 0.5).clamp(240.0, 460.0),
+        CONTROL_HEIGHT,
+    );
+    let scope_width = 72.0;
+    let scope_workspace = Rect::new(
+        body.max_x() - 24.0 - scope_width,
+        body.origin.y + 9.0,
+        scope_width,
+        CONTROL_HEIGHT,
+    );
+    let scope_user = Rect::new(
+        scope_workspace.origin.x - scope_width,
+        scope_workspace.origin.y,
+        scope_width,
+        CONTROL_HEIGHT,
+    );
+    let tree = Rect::new(
+        body.origin.x,
+        header.max_y(),
+        TREE_WIDTH.min(body.size.width * 0.4),
+        (body.max_y() - header.max_y()).max(1.0),
+    );
+    let list = Rect::new(
+        tree.max_x(),
+        header.max_y(),
+        (body.max_x() - tree.max_x()).max(1.0),
+        (body.max_y() - header.max_y()).max(1.0),
+    );
+    Layout {
+        header,
+        search,
+        tree,
+        list,
+        scope_user,
+        scope_workspace,
     }
 }
 
-/// The choice whose value is the nearest to the one asked for.
-fn nearest(choices: &[Choice], wanted: u64) -> usize {
-    choices
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, choice)| choice.value.abs_diff(wanted))
-        .map(|(index, _)| index)
-        .unwrap_or(0)
+/// The row of one setting in the list.
+pub fn row_rect(list: Rect, index: usize) -> Rect {
+    Rect::new(
+        list.origin.x,
+        list.origin.y + index as f32 * ROW_HEIGHT,
+        list.size.width,
+        ROW_HEIGHT,
+    )
+}
+
+/// The control of one setting in the list.
+pub fn control_rect(list: Rect, index: usize) -> Rect {
+    let row = row_rect(list, index);
+    Rect::new(
+        row.max_x() - 24.0 - CONTROL_WIDTH,
+        row.origin.y + 12.0,
+        CONTROL_WIDTH,
+        CONTROL_HEIGHT,
+    )
+}
+
+/// What is under the cursor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    /// The box the letters are written in.
+    Search,
+    /// The scope of the user.
+    ScopeUser,
+    /// The scope of the workspace.
+    ScopeWorkspace,
+    /// A kind of settings in the tree.
+    Category(usize),
+    /// A setting in the list.
+    Setting(usize),
+    /// The control of a setting.
+    Control(usize),
+    /// A choice of the list that is open.
+    Choice(usize),
+    /// Nothing.
+    Nothing,
+}
+
+/// What is under the cursor.
+pub fn hit(page: &Page, layout: &Layout, point: Point) -> Hit {
+    if layout.search.contains(point) {
+        return Hit::Search;
+    }
+    if layout.scope_user.contains(point) {
+        return Hit::ScopeUser;
+    }
+    if layout.scope_workspace.contains(point) {
+        return Hit::ScopeWorkspace;
+    }
+    // The list of choices that is open lies over everything else.
+    if let Some(open) = page.open()
+        && let Some(rect) = choice_rect(page, layout, open)
+        && rect.contains(point)
+    {
+        return Hit::Choice(open.choice);
+    }
+    if layout.tree.contains(point) {
+        let index = ((point.y - layout.tree.origin.y) / 24.0) as usize;
+        let categories = page.categories();
+        if index < categories.len() {
+            return Hit::Category(index);
+        }
+        return Hit::Nothing;
+    }
+    if layout.list.contains(point) {
+        let index = ((point.y - layout.list.origin.y) / ROW_HEIGHT) as usize;
+        let visible = page.visible();
+        if index >= visible.len() {
+            return Hit::Nothing;
+        }
+        if control_rect(layout.list, index).contains(point) {
+            return Hit::Control(index);
+        }
+        return Hit::Setting(index);
+    }
+    Hit::Nothing
+}
+
+/// The height of one choice of the list that is open.
+const CHOICE_HEIGHT: f32 = 22.0;
+
+/// Where the list of choices is drawn.
+fn choice_rect(page: &Page, layout: &Layout, open: Open) -> Option<Rect> {
+    let row = page.row_of(open.setting)?;
+    let control = control_rect(layout.list, row);
+    let setting = page.settings().get(open.setting)?;
+    let Control::Choice { options, .. } = &setting.control else {
+        return None;
+    };
+    let height = options.len() as f32 * CHOICE_HEIGHT;
+    // The list of choices opens under the control, and it never hangs over
+    // the bottom of the page.
+    let top = (control.max_y() + 2.0).min(layout.list.max_y() - height);
+    Some(Rect::new(
+        control.origin.x,
+        top,
+        control.size.width,
+        height,
+    ))
+}
+
+/// The colors the page is drawn with.
+struct Colors {
+    background: Color,
+    tree: Color,
+    foreground: Color,
+    description: Color,
+    name: Color,
+    input: Color,
+    border: Color,
+    placeholder: Color,
+    picked: Color,
+    accent: Color,
+    dim: Color,
+}
+
+fn colors() -> Colors {
+    Colors {
+        background: Color::rgb(0.012, 0.013, 0.016),
+        tree: Color::rgb(0.055, 0.063, 0.082),
+        foreground: Color::rgb(0.86, 0.89, 0.94),
+        description: Color::rgb(0.55, 0.60, 0.68),
+        name: Color::rgb(0.40, 0.44, 0.52),
+        input: Color::rgb(0.10, 0.11, 0.15),
+        border: Color::rgb(0.24, 0.26, 0.31),
+        placeholder: Color::rgb(0.38, 0.42, 0.50),
+        picked: Color::rgb(0.13, 0.22, 0.38),
+        accent: Color::rgb(0.30, 0.58, 0.96),
+        dim: Color::rgb(0.30, 0.33, 0.39),
+    }
+}
+
+/// Draws the page of the settings.
+pub fn draw(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    body: Rect,
+    page: &Page,
+    measurer: &mut dyn TextMeasurer,
+) {
+    let layout = layout(body);
+    let colors = colors();
+    scene.push_quad(body, colors.background, viewport);
+
+    draw_header(scene, viewport, &layout, page, &colors, measurer);
+    draw_tree(scene, viewport, &layout, page, &colors, measurer);
+    draw_list(scene, viewport, &layout, page, &colors, measurer);
+    draw_choices(scene, viewport, &layout, page, &colors, measurer);
+}
+
+/// Draws the list of choices that is open.
+///
+/// The list lies over the settings: it is open on top of them, the way a menu
+/// is.
+fn draw_choices(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    layout: &Layout,
+    page: &Page,
+    colors: &Colors,
+    measurer: &mut dyn TextMeasurer,
+) {
+    let Some(open) = page.open() else {
+        return;
+    };
+    let Some(rect) = choice_rect(page, layout, open) else {
+        return;
+    };
+    let Some(setting) = page.settings().get(open.setting) else {
+        return;
+    };
+    let Control::Choice { options, .. } = &setting.control else {
+        return;
+    };
+    scene.push_quad(rect, Color::rgb(0.10, 0.11, 0.15), viewport);
+    stroke(scene, viewport, rect, colors.border);
+    for (index, option) in options.iter().enumerate() {
+        let y = rect.origin.y + index as f32 * CHOICE_HEIGHT;
+        if index == open.choice {
+            scene.push_quad(
+                Rect::new(rect.origin.x, y, rect.size.width, CHOICE_HEIGHT),
+                colors.picked,
+                viewport,
+            );
+        }
+        let width = measurer.measure(&option.title, 13.0).width;
+        scene.push_text(
+            option.title.clone(),
+            Rect::new(rect.origin.x + 10.0, y + 2.0, width + 2.0, CHOICE_HEIGHT),
+            TextStyle {
+                clip: rect,
+                color: colors.foreground,
+                font_size: 13.0,
+                line_height: 18.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+    }
+}
+
+/// Draws the row at the top: the search box and the scopes.
+fn draw_header(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    layout: &Layout,
+    page: &Page,
+    colors: &Colors,
+    measurer: &mut dyn TextMeasurer,
+) {
+    // The box the letters are written in.
+    scene.push_quad(layout.search, colors.input, viewport);
+    stroke(scene, viewport, layout.search, colors.border);
+    let icon = Rect::new(
+        layout.search.origin.x + 8.0,
+        layout.search.origin.y + 6.0,
+        14.0,
+        14.0,
+    );
+    icons::draw(scene, viewport, icon, Icon::Search, colors.placeholder);
+    let text = page.search();
+    let shown = if text.is_empty() { "搜索设置" } else { text };
+    let color = if text.is_empty() {
+        colors.placeholder
+    } else {
+        colors.foreground
+    };
+    scene.push_text(
+        shown.to_owned(),
+        Rect::new(
+            layout.search.origin.x + 30.0,
+            layout.search.origin.y + 4.0,
+            (layout.search.size.width - 36.0).max(1.0),
+            CONTROL_HEIGHT,
+        ),
+        TextStyle {
+            clip: layout.search,
+            color,
+            font_size: 13.0,
+            line_height: 18.0,
+            family: TextFamily::SansSerif,
+        },
+    );
+
+    // The scopes: the settings of the person, or the ones of the project.
+    for (scope, rect) in [
+        (Scope::User, layout.scope_user),
+        (Scope::Workspace, layout.scope_workspace),
+    ] {
+        let picked = page.scope() == scope;
+        let title = scope.title();
+        let width = measurer.measure(title, 13.0).width;
+        scene.push_text(
+            title.to_owned(),
+            Rect::new(
+                rect.origin.x + (rect.size.width - width) / 2.0,
+                rect.origin.y + 4.0,
+                width + 2.0,
+                CONTROL_HEIGHT,
+            ),
+            TextStyle {
+                clip: viewport,
+                color: if picked {
+                    colors.foreground
+                } else {
+                    colors.description
+                },
+                font_size: 13.0,
+                line_height: 18.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+        if picked {
+            scene.push_quad(
+                Rect::new(
+                    rect.origin.x,
+                    rect.max_y() - 2.0,
+                    rect.size.width,
+                    2.0,
+                ),
+                colors.accent,
+                viewport,
+            );
+        }
+    }
+}
+
+/// Draws the strip with the kinds of settings.
+fn draw_tree(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    layout: &Layout,
+    page: &Page,
+    colors: &Colors,
+    measurer: &mut dyn TextMeasurer,
+) {
+    scene.push_quad(layout.tree, colors.tree, viewport);
+    let categories = page.categories();
+    for (index, (_, title)) in categories.iter().enumerate() {
+        let y = layout.tree.origin.y + index as f32 * 24.0;
+        let rect = Rect::new(layout.tree.origin.x, y, layout.tree.size.width, 24.0);
+        let picked = page.category() == Some(index);
+        if picked {
+            scene.push_quad(rect, colors.picked, viewport);
+            scene.push_quad(
+                Rect::new(rect.origin.x, rect.origin.y, 2.0, rect.size.height),
+                colors.accent,
+                viewport,
+            );
+        }
+        let width = measurer.measure(title, 13.0).width;
+        scene.push_text(
+            (*title).to_owned(),
+            Rect::new(
+                rect.origin.x + 16.0,
+                rect.origin.y + 3.0,
+                width + 2.0,
+                20.0,
+            ),
+            TextStyle {
+                clip: viewport,
+                color: if picked {
+                    colors.foreground
+                } else {
+                    colors.description
+                },
+                font_size: 13.0,
+                line_height: 18.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+    }
+}
+
+/// Draws the list of the settings.
+fn draw_list(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    layout: &Layout,
+    page: &Page,
+    colors: &Colors,
+    measurer: &mut dyn TextMeasurer,
+) {
+    let visible = page.visible();
+    for (row, index) in visible.iter().enumerate() {
+        let Some(setting) = page.settings().get(*index) else {
+            continue;
+        };
+        let rect = row_rect(layout.list, row);
+        if rect.origin.y > layout.list.max_y() {
+            break;
+        }
+        let picked = page.selected_index() == Some(*index);
+        if picked {
+            scene.push_quad(
+                Rect::new(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height),
+                Color::rgb(0.05, 0.055, 0.07),
+                viewport,
+            );
+        }
+        // A setting that is not the one it has by default says so with a
+        // blue bar on its left, the way VS Code says it.
+        if setting.is_changed() {
+            scene.push_quad(
+                Rect::new(rect.origin.x, rect.origin.y + 6.0, 2.0, rect.size.height - 12.0),
+                colors.accent,
+                viewport,
+            );
+        }
+        scene.push_text(
+            setting.title.to_owned(),
+            Rect::new(
+                rect.origin.x + 24.0,
+                rect.origin.y + 8.0,
+                (rect.size.width * 0.55).max(20.0),
+                20.0,
+            ),
+            TextStyle {
+                clip: viewport,
+                color: colors.foreground,
+                font_size: 13.0,
+                line_height: 18.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+        scene.push_text(
+            setting.description.to_owned(),
+            Rect::new(
+                rect.origin.x + 24.0,
+                rect.origin.y + 28.0,
+                (rect.size.width * 0.55).max(20.0),
+                18.0,
+            ),
+            TextStyle {
+                clip: viewport,
+                color: colors.description,
+                font_size: 12.0,
+                line_height: 16.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+        scene.push_text(
+            setting.id.to_owned(),
+            Rect::new(
+                rect.origin.x + 24.0,
+                rect.origin.y + 46.0,
+                (rect.size.width * 0.55).max(20.0),
+                16.0,
+            ),
+            TextStyle {
+                clip: viewport,
+                color: colors.name,
+                font_size: 11.0,
+                line_height: 14.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+        draw_control(
+            scene,
+            viewport,
+            control_rect(layout.list, row),
+            &setting.control,
+            colors,
+            measurer,
+        );
+    }
+}
+
+/// Draws the control of a setting.
+fn draw_control(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    rect: Rect,
+    control: &Control,
+    colors: &Colors,
+    measurer: &mut dyn TextMeasurer,
+) {
+    match control {
+        Control::Toggle { value } => {
+            let box_rect = Rect::new(
+                rect.max_x() - 16.0,
+                rect.origin.y + 5.0,
+                16.0,
+                16.0,
+            );
+            scene.push_quad(box_rect, colors.input, viewport);
+            stroke(scene, viewport, box_rect, colors.border);
+            if *value {
+                scene.push_quad(box_rect, colors.accent, viewport);
+                scene.push_text(
+                    "✓".to_owned(),
+                    Rect::new(
+                        box_rect.origin.x,
+                        box_rect.origin.y - 1.0,
+                        box_rect.size.width,
+                        box_rect.size.height,
+                    ),
+                    TextStyle {
+                        clip: viewport,
+                        color: Color::rgb(1.0, 1.0, 1.0),
+                        font_size: 13.0,
+                        line_height: 16.0,
+                        family: TextFamily::SansSerif,
+                    },
+                );
+            }
+        }
+        Control::Number { value, .. } => {
+            let text = format!("{}", value.round() as i64);
+            let width = measurer.measure(&text, 13.0).width;
+            scene.push_quad(rect, colors.input, viewport);
+            stroke(scene, viewport, rect, colors.border);
+            scene.push_text(
+                text,
+                Rect::new(
+                    rect.max_x() - width - 10.0,
+                    rect.origin.y + 4.0,
+                    width + 2.0,
+                    CONTROL_HEIGHT,
+                ),
+                TextStyle {
+                    clip: rect,
+                    color: colors.foreground,
+                    font_size: 13.0,
+                    line_height: 18.0,
+                    family: TextFamily::SansSerif,
+                },
+            );
+        }
+        Control::Choice { options, value } => {
+            let title = options
+                .iter()
+                .find(|option| option.value == *value)
+                .map(|option| option.title.clone())
+                .unwrap_or_else(|| value.clone());
+            scene.push_quad(rect, colors.input, viewport);
+            stroke(scene, viewport, rect, colors.border);
+            let width = measurer.measure(&title, 13.0).width;
+            scene.push_text(
+                title,
+                Rect::new(
+                    rect.origin.x + 10.0,
+                    rect.origin.y + 4.0,
+                    (rect.size.width - 40.0).max(20.0),
+                    CONTROL_HEIGHT,
+                ),
+                TextStyle {
+                    clip: rect,
+                    color: colors.foreground,
+                    font_size: 13.0,
+                    line_height: 18.0,
+                    family: TextFamily::SansSerif,
+                },
+            );
+            let chevron = Rect::new(
+                rect.max_x() - 22.0,
+                rect.origin.y + 6.0,
+                14.0,
+                14.0,
+            );
+            icons::draw(scene, viewport, chevron, Icon::ChevronDown, colors.description);
+        }
+    }
+}
+
+/// Draws the border of a box.
+fn stroke(scene: &mut FrameScene, viewport: Rect, rect: Rect, color: Color) {
+    let width = 1.0;
+    scene.push_quad(
+        Rect::new(rect.origin.x, rect.origin.y, rect.size.width, width),
+        color,
+        viewport,
+    );
+    scene.push_quad(
+        Rect::new(rect.origin.x, rect.max_y() - width, rect.size.width, width),
+        color,
+        viewport,
+    );
+    scene.push_quad(
+        Rect::new(rect.origin.x, rect.origin.y, width, rect.size.height),
+        color,
+        viewport,
+    );
+    scene.push_quad(
+        Rect::new(rect.max_x() - width, rect.origin.y, width, rect.size.height),
+        color,
+        viewport,
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_panel_starts_on_the_values_the_editor_has() {
-        let panel = Settings::new(
-            HighlightPolicy {
-                max_bytes: 2_000_000,
-                max_lines: 20_000,
-            },
-            Zoom::default(),
-        );
-        assert_eq!(panel.items.len(), 3);
-        assert_eq!(panel.items[0].picked, 4);
-        assert_eq!(panel.items[1].picked, 2);
-        assert_eq!(panel.policy().max_bytes, 2_000_000);
-        assert_eq!(panel.policy().max_lines, 20_000);
-    }
-
-    #[test]
-    fn the_panel_starts_on_the_default_values() {
-        let panel = Settings::new(HighlightPolicy::default(), Zoom::default());
-        assert_eq!(panel.policy(), HighlightPolicy::default());
-    }
-
-    #[test]
-    fn a_value_that_is_not_one_of_the_choices_picks_the_nearest() {
-        let panel = Settings::new(
-            HighlightPolicy {
-                max_bytes: 700_000,
-                max_lines: 50_000,
-            },
-            Zoom::default(),
-        );
-        // 700 KB is nearer to 500 KB than to 1 MB.
-        assert_eq!(panel.policy().max_bytes, 500_000);
-    }
-
-    #[test]
-    fn changing_the_value_moves_to_the_next_choice() {
-        let mut panel = Settings::new(HighlightPolicy::default(), Zoom::default());
-        assert!(panel.change_value(1));
-        assert_eq!(panel.policy().max_bytes, 2_000_000);
-        assert!(panel.change_value(-1));
-        assert_eq!(panel.policy().max_bytes, 1_000_000);
-    }
-
-    #[test]
-    fn a_value_at_the_end_of_its_steps_does_not_move() {
-        let mut panel = Settings::new(HighlightPolicy::default(), Zoom::default());
-        for _ in 0..10 {
-            panel.change_value(1);
+    fn values() -> Values {
+        Values {
+            font_size: 14.0,
+            cursor_style: "line",
+            max_lines: 50_000,
+            max_bytes: 1_000_000,
+            trim_trailing_whitespace: false,
         }
-        let last = panel.policy().max_bytes;
-        assert!(!panel.change_value(1), "the value is already at the last step");
-        assert_eq!(panel.policy().max_bytes, last);
-        assert!(panel.change_value(-1), "the value moves back down");
     }
 
     #[test]
-    fn the_selection_stays_inside_the_list() {
-        let mut panel = Settings::new(HighlightPolicy::default(), Zoom::default());
-        panel.move_selection(-1);
-        assert_eq!(panel.selected, 0);
-        panel.move_selection(5);
-        assert_eq!(panel.selected, panel.items.len() - 1);
-        panel.move_selection(-5);
-        assert_eq!(panel.selected, 0);
-    }
-
-    #[test]
-    fn the_rows_show_the_setting_and_its_value() {
-        let panel = Settings::new(HighlightPolicy::default(), Zoom::default());
-        let rows = panel.rows();
-        assert_eq!(rows.len(), 3);
-        assert!(rows[0].selected);
-        assert!(!rows[1].selected);
-        assert_eq!(rows[0].title, "高亮大小上限");
-        assert_eq!(rows[0].value, "1 MB");
-        assert_eq!(rows[1].value, "50,000 行");
-        assert_eq!(rows[2].title, "字号");
-        assert_eq!(rows[2].value, "100%");
-    }
-
-    fn keys() -> Vec<KeyRow> {
-        vec![
-            KeyRow {
-                command: "editor.format".to_owned(),
-                title: "编辑 · 格式化文档".to_owned(),
-                key: "Alt+Shift+F".to_owned(),
-            },
-            KeyRow {
-                command: "editor.rename".to_owned(),
-                title: "编辑 · 重命名".to_owned(),
-                key: "F2".to_owned(),
-            },
-        ]
-    }
-
-    #[test]
-    fn the_keys_of_the_commands_come_after_the_settings() {
-        let panel = Settings::with_keys(HighlightPolicy::default(), Zoom::default(), keys());
-        let rows = panel.all_rows();
-        assert_eq!(rows.len(), 5);
-        assert_eq!(rows[3].title, "编辑 · 格式化文档");
-        assert_eq!(rows[3].value, "Alt+Shift+F");
-        assert!(!rows[3].selected, "the first setting is picked");
-        assert_eq!(panel.len(), 5);
-    }
-
-    #[test]
-    fn the_selection_walks_from_a_setting_to_a_key() {
-        let mut panel = Settings::with_keys(HighlightPolicy::default(), Zoom::default(), keys());
-        panel.move_selection(3);
-        assert!(panel.on_a_key(), "the fourth row is a key");
-        assert_eq!(
-            panel.selected_key().map(|row| row.command.as_str()),
-            Some("editor.format")
-        );
-        panel.move_selection(1);
-        assert_eq!(
-            panel.selected_key().map(|row| row.command.as_str()),
-            Some("editor.rename")
-        );
-        panel.move_selection(9);
-        assert_eq!(panel.selected, 4, "the selection stops at the last row");
-    }
-
-    #[test]
-    fn the_arrows_do_not_change_the_value_of_a_key() {
-        let mut panel = Settings::with_keys(HighlightPolicy::default(), Zoom::default(), keys());
-        panel.move_selection(3);
-        assert!(!panel.change_value(1), "a key is not a value");
-        assert_eq!(panel.policy(), HighlightPolicy::default());
-    }
-
-    #[test]
-    fn enter_on_a_key_waits_for_a_key_of_its_own() {
-        let mut panel = Settings::with_keys(HighlightPolicy::default(), Zoom::default(), keys());
-        assert!(!panel.begin_recording(), "the first row is a setting");
-        panel.move_selection(4);
-        assert!(panel.begin_recording());
-        assert!(panel.recording());
-        let rows = panel.all_rows();
-        assert_eq!(rows[4].value, "按新的键…", "the row says what it waits for");
-        panel.cancel_recording();
-        assert!(!panel.recording());
-        assert_eq!(panel.all_rows()[4].value, "F2", "the old key is still there");
-    }
-
-    #[test]
-    fn the_key_that_is_given_is_the_key_of_the_command_from_then_on() {
-        let mut panel = Settings::with_keys(HighlightPolicy::default(), Zoom::default(), keys());
-        panel.move_selection(3);
-        panel.begin_recording();
-        panel.set_key("editor.format", "Ctrl+Alt+K");
-        assert_eq!(panel.all_rows()[3].value, "Ctrl+Alt+K");
-        assert!(!panel.recording(), "the panel has its answer");
-    }
-
-    #[test]
-    fn the_panel_shows_the_rows_around_the_one_that_is_picked() {
-        let many: Vec<KeyRow> = (0..40)
-            .map(|index| KeyRow {
-                command: format!("editor.command{index}"),
-                title: format!("命令 {index}"),
-                key: "Ctrl+K".to_owned(),
-            })
-            .collect();
-        let mut panel = Settings::with_keys(HighlightPolicy::default(), Zoom::default(), many);
-        let rows = panel.visible_rows();
-        assert_eq!(rows.len(), VISIBLE_ROWS, "the panel is not taller than that");
-        assert!(rows[0].selected, "the first row is in the window");
-
-        panel.move_selection(30);
-        let rows = panel.visible_rows();
-        assert_eq!(rows.len(), VISIBLE_ROWS);
+    fn the_catalog_holds_the_settings_the_editor_has() {
+        let settings = catalog(&values());
+        assert!(settings.iter().any(|setting| setting.id == FONT_SIZE));
+        assert!(settings.iter().any(|setting| setting.id == CURSOR_STYLE));
+        assert!(settings.iter().any(|setting| setting.id == MAX_LINES));
+        assert!(settings.iter().any(|setting| setting.id == MAX_BYTES));
         assert!(
-            rows.iter().any(|row| row.selected),
-            "the picked row is always shown"
+            settings
+                .iter()
+                .any(|setting| setting.id == TRIM_TRAILING_WHITESPACE)
         );
+    }
+
+    #[test]
+    fn a_setting_shows_the_value_it_has_now() {
+        let settings = catalog(&Values {
+            font_size: 18.0,
+            ..values()
+        });
+        let font = settings
+            .iter()
+            .find(|setting| setting.id == FONT_SIZE)
+            .expect("the size is in the list");
+        assert_eq!(font.control.value(), Value::Number(18.0));
+        assert!(font.is_changed(), "18 is not the usual size");
+    }
+
+    #[test]
+    fn a_list_of_choices_shows_the_name_and_keeps_the_value() {
+        let settings = catalog(&Values {
+            cursor_style: "block",
+            ..values()
+        });
+        let caret = settings
+            .iter()
+            .find(|setting| setting.id == CURSOR_STYLE)
+            .expect("the style is in the list");
+        assert_eq!(caret.control.value(), Value::Text("block".to_owned()));
+        let Control::Choice { options, .. } = &caret.control else {
+            panic!("the style is a list of choices");
+        };
+        assert_eq!(options[0].value, "line");
+        assert_eq!(options[0].title, "线");
+    }
+
+    #[test]
+    fn the_kinds_of_settings_are_the_ones_that_have_settings() {
+        let page = Page::new(catalog(&values()));
+        let categories = page.categories();
+        assert_eq!(categories.len(), 2);
+        assert_eq!(categories[0], ("general", "常规"));
+        assert_eq!(categories[1], ("text", "文本编辑器"));
+    }
+
+    #[test]
+    fn writing_in_the_search_box_narrows_the_list_down() {
+        let mut page = Page::new(catalog(&values()));
+        assert_eq!(page.visible().len(), 5);
+        page.type_text("字号");
+        let visible = page.visible();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(page.setting(FONT_SIZE).unwrap().title, "字号");
+    }
+
+    #[test]
+    fn the_search_looks_at_the_name_of_the_setting_too() {
+        let mut page = Page::new(catalog(&values()));
+        page.type_text("cursorStyle");
+        assert_eq!(page.visible().len(), 1);
+        assert_eq!(page.setting(CURSOR_STYLE).unwrap().title, "光标样式");
+    }
+
+    #[test]
+    fn a_kind_of_settings_shows_only_the_settings_of_that_kind() {
+        let mut page = Page::new(catalog(&values()));
+        page.pick_category(Some(0));
+        let visible = page.visible();
+        assert_eq!(visible.len(), 1);
         assert_eq!(
-            rows.iter().filter(|row| row.selected).count(),
-            1,
-            "one row is picked"
+            page.setting(TRIM_TRAILING_WHITESPACE).unwrap().title,
+            "保存时删除行尾空格"
         );
+    }
+
+    #[test]
+    fn the_pick_stays_inside_the_list() {
+        let mut page = Page::new(catalog(&values()));
+        page.move_selection(-1);
+        assert_eq!(page.selected_index(), Some(0));
+        page.move_selection(9);
+        assert_eq!(page.selected_index(), Some(4));
+    }
+
+    #[test]
+    fn a_switch_is_flipped_and_says_what_it_is_now() {
+        let mut page = Page::new(catalog(&values()));
+        let (id, value) = page.toggle_selected().expect("the switch is flipped");
+        assert_eq!(id, TRIM_TRAILING_WHITESPACE);
+        assert_eq!(value, Value::Flag(true));
+        assert_eq!(
+            page.value_of(TRIM_TRAILING_WHITESPACE),
+            Some(Value::Flag(true))
+        );
+    }
+
+    #[test]
+    fn a_number_stays_inside_its_range() {
+        let mut page = Page::new(catalog(&values()));
+        page.move_selection(1);
+        assert!(page.change_number(-1).is_some());
+        assert_eq!(page.value_of(FONT_SIZE), Some(Value::Number(13.0)));
+        for _ in 0..50 {
+            page.change_number(-1);
+        }
+        assert_eq!(page.value_of(FONT_SIZE), Some(Value::Number(8.0)));
+        assert!(page.change_number(-1).is_none(), "8 is the smallest");
+    }
+
+    #[test]
+    fn a_value_that_is_outside_the_range_is_not_taken() {
+        let mut page = Page::new(catalog(&values()));
+        assert!(!page.set_value(FONT_SIZE, &Value::Number(400.0)));
+        assert_eq!(page.value_of(FONT_SIZE), Some(Value::Number(14.0)));
+    }
+
+    #[test]
+    fn the_list_of_choices_opens_and_the_choice_is_taken() {
+        let mut page = Page::new(catalog(&values()));
+        page.move_selection(2);
+        assert!(page.open_choices(), "the style is a list of choices");
+        page.move_in_choices(1);
+        let (id, value) = page.pick_choice().expect("the choice is taken");
+        assert_eq!(id, CURSOR_STYLE);
+        assert_eq!(value, Value::Text("block".to_owned()));
+        assert_eq!(page.value_of(CURSOR_STYLE), Some(Value::Text("block".to_owned())));
+    }
+
+    #[test]
+    fn a_setting_that_is_not_a_list_has_no_list_to_open() {
+        let mut page = Page::new(catalog(&values()));
+        assert!(!page.open_choices());
+    }
+
+    #[test]
+    fn the_search_box_can_be_emptied() {
+        let mut page = Page::new(catalog(&values()));
+        page.type_text("字号");
+        page.clear_search();
+        assert_eq!(page.visible().len(), 5);
+    }
+
+    #[test]
+    fn the_page_is_drawn_with_a_search_box_and_a_tree() {
+        let page = Page::new(catalog(&values()));
+        let body = Rect::new(0.0, 0.0, 1000.0, 700.0);
+        let layout = layout(body);
+        assert!(layout.search.contains(Point { x: 40.0, y: 20.0 }));
+        assert!(layout.tree.contains(Point { x: 40.0, y: 100.0 }));
+        assert!(layout.list.contains(Point { x: 600.0, y: 100.0 }));
+        // The search box is above the tree, not inside it.
+        assert!(layout.search.max_y() <= layout.tree.origin.y);
+    }
+
+    #[test]
+    fn clicking_the_tree_picks_a_kind_of_settings() {
+        let page = Page::new(catalog(&values()));
+        let body = Rect::new(0.0, 0.0, 1000.0, 700.0);
+        let layout = layout(body);
+        let hit = hit(
+            &page,
+            &layout,
+            Point {
+                x: 40.0,
+                y: layout.tree.origin.y + 4.0,
+            },
+        );
+        assert_eq!(hit, Hit::Category(0));
     }
 }

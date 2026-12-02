@@ -67,6 +67,14 @@ pub enum TabKind {
     /// A scratch tab has no path behind it, so it is never merged with
     /// another tab: two unnamed scratch buffers are two different things.
     Scratch,
+    /// A page of the editor that is not a file: the settings.
+    ///
+    /// A page is a tab like any other: it has a place in the strip, it can
+    /// be closed, and the file that was open before it is still open behind
+    /// it. This is how VS Code shows its settings.
+    Settings,
+    /// A page of the editor that is not a file: the keys of the commands.
+    Shortcuts,
 }
 
 /// One entry in the tab strip.
@@ -162,6 +170,33 @@ impl TabBar {
             title: title.into(),
             path: None,
             kind: TabKind::Scratch,
+            dirty: false,
+        });
+        self.active = Some(id);
+        id
+    }
+
+    /// Opens a page of the editor and focuses it.
+    ///
+    /// A page is opened once: asking for the settings again brings the page
+    /// that is already open to the front, the way VS Code does. Two pages of
+    /// the settings would be two places to change the same setting.
+    pub fn open_page(&mut self, title: impl Into<String>, kind: TabKind) -> TabId {
+        if let Some(id) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.kind == kind)
+            .map(|tab| tab.id)
+        {
+            self.activate(id);
+            return id;
+        }
+        let id = self.allocate_id();
+        self.tabs.push(Tab {
+            id,
+            title: title.into(),
+            path: None,
+            kind,
             dirty: false,
         });
         self.active = Some(id);
