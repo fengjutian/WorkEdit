@@ -21,6 +21,7 @@ pub mod index;
 pub mod search;
 pub mod tree;
 pub mod watch;
+pub mod worktree;
 
 #[cfg(test)]
 mod testing;

@@ -82,6 +82,10 @@ mod tests {
             highlight.range == (start..start + 2) && highlight.kind == HighlightKind::Keyword
         }));
         let unknown = text.find("fn ignored").unwrap();
-        assert!(highlights.iter().all(|highlight| highlight.range.end <= unknown));
+        assert!(
+            highlights
+                .iter()
+                .all(|highlight| highlight.range.end <= unknown)
+        );
     }
 }

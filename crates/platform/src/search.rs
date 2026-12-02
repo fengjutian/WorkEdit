@@ -16,7 +16,8 @@ use std::{
 
 use codeweaver_render::{Color, FrameScene, Rect, Size, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
-use codeweaver_workspace::search::{search_in, SearchHit, SearchOptions, SearchResults};
+use codeweaver_workspace::search::{search_worktree, SearchHit, SearchOptions, SearchResults};
+use codeweaver_workspace::worktree::Worktree;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::rename::RenameBox;
@@ -111,6 +112,7 @@ pub struct SearchPanel {
     /// A workspace can name more than one folder, and the search looks in all
     /// of them.
     roots: Vec<PathBuf>,
+    pub(crate) worktree: Worktree,
     /// The places the text was found.
     hits: Vec<SearchHit>,
     collapsed: std::collections::HashSet<PathBuf>,
@@ -162,6 +164,7 @@ impl SearchPanel {
             show_path: false,
             path: RenameBox::message("路径包含"),
             roots,
+            worktree: Worktree::default(),
             hits: Vec::new(),
             collapsed: Default::default(),
             selected: 0,
@@ -387,6 +390,7 @@ impl SearchPanel {
             return false;
         }
         let roots = self.roots.clone();
+        let worktree = self.worktree.clone();
         let (sender, answers) = channel();
         self.status = format!("正在找 {needle}…");
         // The thread is left to finish on its own: the panel may be gone by
@@ -399,7 +403,7 @@ impl SearchPanel {
             ..SearchOptions::default()
         };
         std::thread::spawn(move || {
-            let results = search_in(&roots, &needle, options);
+            let results = search_worktree(&worktree, &roots, &needle, options);
             let _ = sender.send(results);
         });
         self.answers = Some(answers);

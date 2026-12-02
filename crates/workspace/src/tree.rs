@@ -25,7 +25,7 @@
 
 use std::{
     cmp::Ordering,
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -72,6 +72,7 @@ pub struct TreeNode {
 /// when a directory is expanded.
 #[derive(Clone, Debug)]
 pub struct FileTree {
+    worktree: crate::worktree::Worktree,
     /// The root node. It is always expanded and is never a row of the tree.
     root: TreeNode,
     /// The names that never enter the tree.
@@ -83,12 +84,16 @@ pub struct FileTree {
 impl FileTree {
     /// A tree rooted at `root`, with the default ignore rules.
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self::with_worktree(root.into(), Default::default())
+    }
+
+    fn with_worktree(root: PathBuf, worktree: crate::worktree::Worktree) -> Self {
         let mut ignored: Vec<String> = DEFAULT_IGNORED_NAMES
             .iter()
             .map(|name| (*name).to_owned())
             .collect();
         ignored.push(HIDDEN_MARKER.to_owned());
-        Self::build(root.into(), ignored)
+        Self::build(root, ignored, worktree)
     }
 
     /// A tree rooted at `root`, with `ignored` as its ignore rules.
@@ -99,11 +104,11 @@ impl FileTree {
     /// seven directory names plus `.*`, so a list without `.*` shows hidden
     /// entries.
     pub fn with_ignored(root: impl Into<PathBuf>, ignored: Vec<String>) -> Self {
-        Self::build(root.into(), ignored)
+        Self::build(root.into(), ignored, Default::default())
     }
 
     /// Builds a tree whose root is expanded and already read.
-    fn build(root: PathBuf, ignored: Vec<String>) -> Self {
+    fn build(root: PathBuf, ignored: Vec<String>, worktree: crate::worktree::Worktree) -> Self {
         let name = root
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -118,9 +123,10 @@ impl FileTree {
         };
         // A root that cannot be read is not an error here: the tree starts
         // empty and fills in once the directory shows up.
-        node.children = read_children(&root, 1, &ignored).unwrap_or_default();
+        node.children = read_children(&worktree, &root, 1, &ignored).unwrap_or_default();
 
         let mut tree = FileTree {
+            worktree,
             root: node,
             ignored,
             visible: Vec::new(),
@@ -165,7 +171,7 @@ impl FileTree {
                     node.expanded = false;
                     true
                 } else {
-                    match read_children(&node.path, node.depth + 1, ignored) {
+                    match read_children(&self.worktree, &node.path, node.depth + 1, ignored) {
                         Ok(children) => {
                             node.children = children;
                             node.expanded = true;
@@ -201,7 +207,7 @@ impl FileTree {
     pub fn refresh(&mut self) -> io::Result<()> {
         let ignored = &self.ignored;
         let mut first_error = None;
-        refresh_node(&mut self.root, ignored, &mut first_error);
+        refresh_node(&self.worktree, &mut self.root, ignored, &mut first_error);
         self.rebuild();
 
         match first_error {
@@ -280,9 +286,10 @@ impl FileForest {
     /// The name of a folder is the one the workspace file gives it; the path is
     /// where the folder is on disk.
     pub fn many(folders: Vec<(String, PathBuf)>) -> Self {
+        let worktree = crate::worktree::Worktree::default();
         let trees: Vec<FileTree> = folders
             .iter()
-            .map(|(_, path)| FileTree::new(path.clone()))
+            .map(|(_, path)| FileTree::with_worktree(path.clone(), worktree.clone()))
             .collect();
         let rows = folders
             .iter()
@@ -306,6 +313,10 @@ impl FileForest {
     }
 
     /// The folders of the forest, in the order they are named.
+    pub fn worktree(&self) -> crate::worktree::Worktree {
+        self.trees.first().map(|tree| tree.worktree.clone()).unwrap_or_default()
+    }
+
     pub fn roots(&self) -> Vec<&Path> {
         self.trees.iter().map(|tree| tree.root()).collect()
     }
@@ -409,13 +420,12 @@ impl FileForest {
 }
 
 /// Reads the children of a directory, sorted and filtered.
-fn read_children(directory: &Path, depth: usize, ignored: &[String]) -> io::Result<Vec<TreeNode>> {
+fn read_children(worktree: &crate::worktree::Worktree, directory: &Path, depth: usize, ignored: &[String]) -> io::Result<Vec<TreeNode>> {
     let mut children = Vec::new();
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = entry.path();
-        let is_directory = path.is_dir();
+    for entry in worktree.entries(directory)?.iter() {
+        let path = entry.path.clone();
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let is_directory = entry.kind.is_dir() || (entry.kind.is_symlink() && path.is_dir());
         if is_ignored(&name, is_directory, ignored) {
             continue;
         }
@@ -545,8 +555,8 @@ fn find_visible<'a>(
 }
 
 /// Re-reads a node and the expanded directories below it.
-fn refresh_node(node: &mut TreeNode, ignored: &[String], first_error: &mut Option<io::Error>) {
-    match read_children(&node.path, node.depth + 1, ignored) {
+fn refresh_node(worktree: &crate::worktree::Worktree, node: &mut TreeNode, ignored: &[String], first_error: &mut Option<io::Error>) {
+    match read_children(worktree, &node.path, node.depth + 1, ignored) {
         Ok(mut children) => {
             // A child that is still there keeps the state it had, so that the
             // directories the user opened stay open.
@@ -575,7 +585,7 @@ fn refresh_node(node: &mut TreeNode, ignored: &[String], first_error: &mut Optio
 
     for child in &mut node.children {
         if child.kind == NodeKind::Directory && child.expanded {
-            refresh_node(child, ignored, first_error);
+            refresh_node(worktree, child, ignored, first_error);
         }
     }
 }
@@ -618,6 +628,7 @@ fn is_inside(folder: &Path, path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use super::*;
 
     /// A scratch directory inside the build output, empty and unique per test.

@@ -10159,11 +10159,13 @@ impl NativeApplication {
         };
         self.take_the_keyboard_from_the_terminal();
         self.sidebar.show(Section::Builtin(Activity::Search));
-        self.search = Some(if replacing {
+        let mut panel = if replacing {
             SearchPanel::with_replace(roots, &needle)
         } else {
             SearchPanel::new(roots, &needle)
-        });
+        };
+        panel.worktree = self.tree.as_ref().map(FileForest::worktree).unwrap_or_default();
+        self.search = Some(panel);
         self.status = Some(if replacing {
             format!("{where_}写要找的文字，回车开始找；Tab 换到替换那一栏")
         } else {
@@ -10245,7 +10247,8 @@ impl NativeApplication {
             return;
         }
         self.take_the_keyboard_from_the_terminal();
-        self.quick_open = Some(QuickOpen::new(roots));
+        let worktree = self.tree.as_ref().map(FileForest::worktree).unwrap_or_default();
+        self.quick_open = Some(QuickOpen::with_worktree(roots, &worktree));
         self.status = Some("输入文件名过滤，↑↓ 选择，Enter 打开，Esc 关闭".to_owned());
     }
 
@@ -11672,6 +11675,7 @@ fn language_label(language: Option<Language>) -> &'static str {
         Some(Language::C) => "C",
         Some(Language::Cpp) => "C++",
         Some(Language::Go) => "Go",
+        Some(Language::Markdown) => "Markdown",
         None => "纯文本",
     }
 }

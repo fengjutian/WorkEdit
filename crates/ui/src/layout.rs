@@ -261,6 +261,17 @@ mod tests {
     }
 
     #[test]
+    fn clicking_and_moving_use_the_same_wrapped_rows_after_a_fold() {
+        let buffer = Buffer::new("abcd\nhidden\nef\n");
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        let layout = TextLayout::build(&buffer, 0, 10, 20.0, 16.0, 20.0, &[1], &mut measurer);
+        assert_eq!(layout.hit_test(10.0, 0.0), Some(1));
+        assert_eq!(layout.offset_on_adjacent_row(1, 1), Some(3));
+        assert_eq!(layout.offset_on_adjacent_row(3, 1), layout.hit_test(10.0, 40.0));
+        assert_eq!(layout.hit_test(10.0, 40.0), Some(13));
+    }
+
+    #[test]
     fn a_short_document_is_one_line_per_logical_line() {
         let layout = layout_of("first\nsecond\n", 1000.0, 10);
         assert_eq!(layout.lines.len(), 3);

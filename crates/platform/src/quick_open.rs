@@ -1,6 +1,7 @@
 //! The file picker opened by Ctrl+P.
 
-use std::{fs, path::{Path, PathBuf}};
+use std::path::{Path, PathBuf};
+use codeweaver_workspace::worktree::Worktree;
 use codeweaver_render::{Color, FrameScene, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 use winit::keyboard::{Key, NamedKey};
@@ -19,9 +20,14 @@ pub struct QuickOpen {
 }
 
 impl QuickOpen {
+    #[cfg(test)]
     pub fn new(roots: Vec<PathBuf>) -> Self {
+        Self::with_worktree(roots, &Worktree::default())
+    }
+
+    pub fn with_worktree(roots: Vec<PathBuf>, worktree: &Worktree) -> Self {
         let mut files = Vec::new();
-        for root in &roots { collect(root, &mut files); }
+        for root in &roots { collect(worktree, root, &mut files); }
         files.sort_by_key(|path| path.to_string_lossy().to_lowercase());
         let shown = (0..files.len()).collect();
         Self { input: RenameBox::message("快速打开"), roots, files, shown, selected: 0 }
@@ -57,15 +63,15 @@ impl QuickOpen {
     }
 }
 
-fn collect(folder: &Path, out: &mut Vec<PathBuf>) {
+fn collect(worktree: &Worktree, folder: &Path, out: &mut Vec<PathBuf>) {
     if out.len() >= 5000 { return; }
-    let Ok(entries) = fs::read_dir(folder) else { return; };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
+    let Ok(entries) = worktree.entries(folder) else { return; };
+    for entry in entries.iter() {
+        let path = &entry.path;
+        if entry.kind.is_dir() {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if ![".git", "target", "node_modules", "dist", ".venv"].contains(&name) { collect(&path, out); }
-        } else { out.push(path); }
+            if ![".git", "target", "node_modules", "dist", ".venv"].contains(&name) { collect(worktree, path, out); }
+        } else if entry.kind.is_file() { out.push(path.clone()); }
         if out.len() >= 5000 { break; }
     }
 }
@@ -89,6 +95,7 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, body: Rect, panel: &QuickOpe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn typing_filters_files_and_enter_opens_the_pick() {

@@ -106,6 +106,15 @@ pub fn search(root: &Path, needle: &str, options: SearchOptions) -> SearchResult
 /// in all of them. The places of every root are put together, a file that is
 /// in two roots is counted once, and the most places are collected in all.
 pub fn search_in(roots: &[PathBuf], needle: &str, options: SearchOptions) -> SearchResults {
+    search_worktree(&Default::default(), roots, needle, options)
+}
+
+pub fn search_worktree(
+    worktree: &crate::worktree::Worktree,
+    roots: &[PathBuf],
+    needle: &str,
+    options: SearchOptions,
+) -> SearchResults {
     let mut results = SearchResults::default();
     if needle.is_empty() {
         return results;
@@ -120,6 +129,7 @@ pub fn search_in(roots: &[PathBuf], needle: &str, options: SearchOptions) -> Sea
             break;
         }
         let one = walk(
+            worktree,
             root,
             needle,
             SearchOptions {
@@ -154,7 +164,7 @@ pub fn search_in(roots: &[PathBuf], needle: &str, options: SearchOptions) -> Sea
 }
 
 /// Walks the project and collects the places the text is in.
-fn walk(root: &Path, needle: &str, options: SearchOptions) -> SearchResults {
+fn walk(worktree: &crate::worktree::Worktree, root: &Path, needle: &str, options: SearchOptions) -> SearchResults {
     let mut results = SearchResults::default();
     if needle.is_empty() {
         return results;
@@ -191,16 +201,16 @@ fn walk(root: &Path, needle: &str, options: SearchOptions) -> SearchResults {
         if git_ignored.is_none() {
             read_ignore_rules(&directory, &mut rules);
         }
-        let Ok(entries) = fs::read_dir(&directory) else {
+        let Ok(entries) = worktree.entries(&directory) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(metadata) = entry.metadata() else {
+        for entry in entries.iter() {
+            let path = entry.path.clone();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
                 continue;
             };
             if metadata.is_symlink() { continue; }
-            let path = entry.path();
             if git_ignored.is_none() && locally_ignored(&path, metadata.is_dir(), &rules) {
                 continue;
             }
@@ -241,7 +251,7 @@ fn walk(root: &Path, needle: &str, options: SearchOptions) -> SearchResults {
                     continue;
                 }
                 results.hits.push(SearchHit {
-                    path: entry.path(),
+                    path: path.clone(),
                     line: index + 1,
                     text: line.to_owned(),
                 });
