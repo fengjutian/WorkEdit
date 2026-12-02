@@ -1354,10 +1354,17 @@ mod tests {
         let mut page = Page::new(catalog(&values()));
         page.pick_category(Some(0));
         let visible = page.visible();
-        assert_eq!(visible.len(), 1);
+        assert_eq!(visible.len(), 2, "the general settings are the two of them");
+        assert_eq!(page.setting(COLOR_THEME).unwrap().title, "颜色主题");
         assert_eq!(
             page.setting(TRIM_TRAILING_WHITESPACE).unwrap().title,
             "保存时删除行尾空格"
+        );
+        assert!(
+            visible.iter().all(|index| {
+                page.settings()[*index].category == "general"
+            }),
+            "no setting of another kind is shown"
         );
     }
 

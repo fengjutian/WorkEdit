@@ -368,6 +368,7 @@ pub fn default_registry() -> CommandRegistry {
         command("view.splitRight", "向右分屏", "视图", "ctrl+\\", When::Always),
     command("view.splitDown", "向下分屏", "视图", "ctrl+shift+\\", When::Always),
         command("workbench.settings", "打开设置", "文件", "ctrl+,", When::Always),
+        command("workbench.keybindings", "键盘快捷方式", "文件", "ctrl+k", When::Always),
         command("workbench.save", "保存文件", "文件", "ctrl+s", When::HasFile),
         command("workbench.closeTab", "关闭标签页", "文件", "ctrl+w", When::Always),
         command("workspace.save", "保存工作区", "文件", "ctrl+shift+s", When::Always),

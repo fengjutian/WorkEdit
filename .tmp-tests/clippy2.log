@@ -1,0 +1,79 @@
+﻿cargo : crates\http-client\src\http_client.rs:390:5: warning: you should consider adding a `Default` implementation for
+ `BlockedHttpClient`
+所在位置 行:1 字符: 105
++ ... =$env:TEMP; cargo clippy --manifest-path D:\github\DocuFlowAI\editor\ ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (crates\http-cli...ckedHttpClient`:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Checking http_client_tls v0.1.0 (D:\github\DocuFlowAI\editor\crates\http-client-tls)
+warning: `http_client` (lib) generated 1 warning (run `cargo clippy --fix --lib -p http_client -- ` to apply 1 suggesti
+on)
+crates\zed-path\src\abs_path.rs:83:32: warning: redundant closure: help: replace the closure with the associated functi
+on itself: `AbsPath::new_unchecked`
+crates\zed-path\src\abs_path.rs:135:9: warning: this block may be rewritten with the `?` operator: help: replace it wit
+h: `AbsPath::new(&path)?;`
+crates\zed-path\src\path_component.rs:270:9: warning: this `if` statement can be collapsed
+crates\zed-path\src\rel_path.rs:91:30: warning: comparison to empty slice: help: using `is_empty` is clearer and more e
+xplicit: `component.is_empty()`
+crates\zed-path\src\rel_path.rs:191:38: warning: this `if` has identical blocks
+crates\zed-path\src\rel_path.rs:371:5: warning: you should consider adding a `Default` implementation for `RelPathBuf`
+    Checking codeweaver-syntax v0.12.0 (D:\github\DocuFlowAI\editor\crates\syntax)
+warning: `zed-path` (lib) generated 6 warnings (run `cargo clippy --fix --lib -p zed-path -- ` to apply 5 suggestions)
+    Checking codeweaver-render v0.12.0 (D:\github\DocuFlowAI\editor\crates\render)
+    Checking reqwest_client v0.1.0 (D:\github\DocuFlowAI\editor\crates\reqwest-client)
+warning: you should consider adding a `Default` implementation for `ReqwestClient`
+  --> crates\reqwest-client\src\reqwest_client.rs:52:5
+   |
+52 | /     pub fn new() -> Self {
+53 | |         Self::builder(None)
+54 | |             .build()
+55 | |             .expect("Failed to initialize HTTP client")
+56 | |             .into()
+57 | |     }
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#new_without_def
+ault
+   = note: `#[warn(clippy::new_without_default)]` on by default
+help: try adding this
+   |
+28 + impl Default for ReqwestClient {
+29 +     fn default() -> Self {
+30 +         Self::new()
+31 +     }
+32 + }
+   |
+
+    Checking codeweaver-workspace v0.12.0 (D:\github\DocuFlowAI\editor\crates\workspace)
+warning: `reqwest_client` (lib) generated 1 warning (run `cargo clippy --fix --lib -p reqwest_client -- ` to apply 1 su
+ggestion)
+    Checking codeweaver-extensions v0.12.0 (D:\github\DocuFlowAI\editor\crates\extensions)
+warning: this function has too many arguments (8/7)
+   --> crates\render\src\lib.rs:407:1
+    |
+407 | / fn shape_text(
+408 | |     font_system: &mut FontSystem,
+409 | |     text: &str,
+410 | |     font_size: f32,
+...   |
+415 | |     height: Option<f32>,
+416 | | ) -> ShapedText {
+    | |_______________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#too_many_argum
+ents
+    = note: `#[warn(clippy::too_many_arguments)]` on by default
+
+warning: `codeweaver-render` (lib) generated 1 warning
+warning: very complex type used. Consider factoring parts into `type` definitions
+  --> crates\workspace\src\worktree.rs:10:21
+   |
+10 | pub struct Worktree(Arc<Mutex<HashMap<PathBuf, (SystemTime, Arc<[Entry]>)>>>);
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#type_complexity
+   = note: `#[warn(clippy::type_complexity)]` on by default
+
+warning: `codeweaver-workspace` (lib) generated 1 warning
+    Checking codeweaver-platform v0.12.0 (D:\github\DocuFlowAI\editor\crates\platform)

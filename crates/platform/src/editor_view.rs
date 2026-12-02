@@ -482,6 +482,7 @@ impl EditorView {
     ///
     /// The matches that the find bar found are drawn under the selection, so
     /// the selection of the user still shows on top of them.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         scene: &mut FrameScene,

@@ -111,8 +111,13 @@ impl Zoom {
     }
 
     /// The size in pixels, the way the file of the settings writes it.
+    ///
+    /// The size is a fraction of the usual size: `110%` of 14 pixels is 15.4
+    /// pixels. The number is **rounded to two places**, so the file says
+    /// `15.4` and not `15.399999618530273`: a file that nobody can read is a
+    /// file that nobody edits.
     pub fn pixels(self) -> f64 {
-        self.font_size() as f64
+        ((self.font_size() * 100.0).round() / 100.0) as f64
     }
 }
 

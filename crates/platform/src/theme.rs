@@ -435,15 +435,6 @@ impl Registry {
     }
 }
 
-/// The color a theme gives to a name.
-///
-/// The names are the ids VS Code gives the colors of the window. A theme that
-/// does not say anything about a name has no color for it, and the editor
-/// falls back to the color of the ground it has.
-pub fn color_of(colors: &BTreeMap<String, Color>, id: &str) -> Option<Color> {
-    colors.get(id).copied()
-}
-
 /// The color of a part of the window, as a number of the red, green and blue.
 ///
 /// The numbers are the way the editor writes a color of its own: a number

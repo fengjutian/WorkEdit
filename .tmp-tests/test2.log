@@ -1,0 +1,1454 @@
+﻿cargo :    Compiling codeweaver-platform v0.12.0 (D:\github\DocuFlowAI\editor\crates\platform)
+所在位置 行:1 字符: 105
++ ... =$env:TEMP; cargo test --manifest-path D:\github\DocuFlowAI\editor\Ca ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling co...rates\platform):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+warning: method `status_line` is never used
+    --> crates\platform\src\lib.rs:7076:8
+     |
+ 826 | impl NativeApplication {
+     | ---------------------- method in this implementation
+...
+7076 |     fn status_line(&self) -> String {
+     |        ^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `is_empty` and `len` are never used
+   --> crates\platform\src\folding.rs:141:12
+    |
+ 54 | impl Folds {
+    | ---------- methods in this implementation
+...
+141 |     pub fn is_empty(&self) -> bool {
+    |            ^^^^^^^^
+...
+146 |     pub fn len(&self) -> usize {
+    |            ^^^
+
+warning: associated functions `of`, `with_agent`, and `with_panel_widths` are never used
+   --> crates\platform\src\layout.rs:174:12
+    |
+162 | impl WindowLayout {
+    | ----------------- associated functions in this implementation
+...
+174 |     pub fn of(size: Size, bottom: f32, sidebar_open: bool, shape: &Shape) -> Self {
+    |            ^^
+...
+184 |     pub fn with_agent(
+    |            ^^^^^^^^^^
+...
+202 |     pub fn with_panel_widths(
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: method `label` is never used
+  --> crates\platform\src\theme.rs:71:12
+   |
+53 | impl Kind {
+   | --------- method in this implementation
+...
+71 |     pub fn label(self) -> &'static str {
+   |            ^^^^^
+
+warning: associated function `new` is never used
+   --> crates\platform\src\theme.rs:392:12
+    |
+390 | impl Theme {
+    | ---------- associated function in this implementation
+391 |     /// A theme of a name, with colors of its own.
+392 |     pub fn new(id: impl Into<String>, label: impl Into<String>, kind: Kind, palette: Palette) -> Theme {
+    |            ^^^
+
+warning: function `color_of` is never used
+   --> crates\platform\src\theme.rs:443:8
+    |
+443 | pub fn color_of(colors: &BTreeMap<String, Color>, id: &str) -> Option<Color> {
+    |        ^^^^^^^^
+
+warning: method `label` is never used
+  --> crates\platform\src\theme.rs:71:12
+   |
+53 | impl Kind {
+   | --------- method in this implementation
+...
+71 |     pub fn label(self) -> &'static str {
+   |            ^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `a_folder_to_write_in` is never used
+   --> crates\platform\src\zoom.rs:222:8
+    |
+222 |     fn a_folder_to_write_in() -> PathBuf {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: `codeweaver-platform` (lib) generated 6 warnings
+   Compiling codeweaver-editor v0.12.0 (D:\github\DocuFlowAI\editor\crates\app)
+warning: `codeweaver-platform` (lib test) generated 4 warnings (2 duplicates)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.90s
+     Running unittests src\lib.rs (target\debug\deps\codeweaver_agent_acp-b46533fb2237dbe9.exe)
+
+running 10 tests
+test client::tests::a_finished_turn_reports_its_stop_reason ... ok
+test framing::tests::counts_content_length_in_bytes_not_characters ... ok
+test framing::tests::drops_a_malformed_header_block_instead_of_stalling ... ok
+test framing::tests::reads_content_length_frames ... ok
+test client::tests::a_refused_turn_carries_the_endpoints_reason ... ok
+test framing::tests::reads_newline_delimited_frames ... ok
+test framing::tests::waits_for_a_complete_line ... ok
+test framing::tests::waits_for_the_full_content_length_payload ... ok
+test protocol::tests::decodes_a_tool_update_with_an_added_file ... ok
+test framing::tests::serializes_in_both_framings ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\acp_contract.rs (target\debug\deps\acp_contract-f8ab9a88ef848517.exe)
+
+running 7 tests
+test a_proposed_change_reaches_the_editor_as_tool_content ... ok
+test answers_a_permission_request ... ok
+test cancels_a_running_turn ... ok
+test initializes_against_the_real_endpoint ... ok
+test maps_tool_calls_onto_editor_events ... ok
+test opens_a_session_and_streams_a_reply ... ok
+test the_context_the_user_chosen_travels_with_the_prompt ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\lib.rs (target\debug\deps\codeweaver_agent_ui-f6ccfe0673756406.exe)
+
+running 15 tests
+test panel::tests::a_disconnect_is_reported_and_stops_the_turn ... ok
+test panel::tests::a_new_turn_keeps_the_previous_exchange_in_history ... ok
+test panel::tests::a_finished_turn_clears_the_pending_permission ... ok
+test panel::tests::two_files_keep_their_own_changes ... ok
+test panel::tests::a_proposed_change_is_split_into_blocks ... ok
+test panel::tests::a_whole_file_can_be_rejected_at_once ... ok
+test panel::tests::a_whole_file_can_be_approved_at_once ... ok
+test panel::tests::an_unchosen_context_item_is_not_sent ... ok
+test panel::tests::blocks_are_approved_one_at_a_time ... ok
+test panel::tests::a_new_turn_does_not_erase_the_trace ... ok
+test panel::tests::collects_the_transcript_and_the_tools ... ok
+test panel::tests::the_context_keeps_what_the_user_chose ... ok
+test panel::tests::the_trace_records_what_happened ... ok
+test panel::tests::tool_snapshots_refresh_the_read_only_preview ... ok
+test panel::tests::a_file_the_agent_did_not_touch_has_no_change_waiting ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\codeweaver_dap-5fcd90b8abf877c7.exe)
+
+running 51 tests
+test framing::tests::counts_the_length_in_bytes_not_characters ... ok
+test framing::tests::reads_a_frame ... ok
+test framing::tests::drops_a_header_block_without_a_length ... ok
+test framing::tests::reads_two_frames_in_one_chunk ... ok
+test handshake::tests::the_breakpoints_are_not_sent_twice ... ok
+test framing::tests::waits_for_the_whole_payload ... ok
+test handshake::tests::a_file_without_breakpoints_is_not_mentioned ... ok
+test handshake::tests::an_adapter_that_is_ready_before_it_answers_gets_the_breakpoints_at_once ... ok
+test framing::tests::serializes_with_the_header ... ok
+test handshake::tests::the_breakpoints_go_when_the_adapter_is_ready ... ok
+test handshake::tests::the_setup_is_done_when_the_breakpoints_went ... ok
+test handshake::tests::the_hello_is_not_answered_twice ... ok
+test handshake::tests::the_launch_that_goes_out_is_the_one_that_was_asked_for ... ok
+test handshake::tests::the_breakpoints_that_go_out_carry_their_conditions ... ok
+test handshake::tests::the_program_starts_after_the_hello ... ok
+test handshake::tests::the_hello_goes_first ... ok
+test handshake::tests::the_whole_order_is_the_one_of_vscode ... ok
+test protocol::tests::a_breakpoint_that_was_hit_says_how_many_times ... ok
+test protocol::tests::a_breakpoint_that_was_not_hit_does_not_say_a_count ... ok
+test protocol::tests::a_breakpoint_that_was_verified_is_read ... ok
+test protocol::tests::a_breakpoint_with_a_hit_condition_says_it ... ok
+test protocol::tests::a_breakpoint_with_a_condition_says_it ... ok
+test protocol::tests::a_completion_is_read_with_its_kind_and_its_place ... ok
+test protocol::tests::a_completion_that_says_nothing_about_the_word_leaves_it_to_the_editor ... ok
+test protocol::tests::a_launch_says_the_arguments_of_the_program ... ok
+test protocol::tests::a_completion_with_a_text_of_its_own_says_what_goes_in ... ok
+test protocol::tests::a_frame_is_read_with_its_file ... ok
+test protocol::tests::a_launch_says_what_to_start ... ok
+test protocol::tests::a_frame_of_windows_keeps_the_name_of_its_file ... ok
+test protocol::tests::a_breakpoint_without_a_condition_does_not_mention_one ... ok
+test protocol::tests::a_frame_without_a_file_still_says_something ... ok
+test protocol::tests::a_launch_carries_the_fields_of_the_adapter ... ok
+test protocol::tests::a_frame_is_one_line_with_its_file ... ok
+test protocol::tests::a_launch_says_the_folder_it_starts_in ... ok
+test protocol::tests::the_answer_to_an_expression_is_read ... ok
+test protocol::tests::a_scope_is_read_with_its_number ... ok
+test tests::a_message_that_is_not_json_is_not_a_problem ... ok
+test protocol::tests::a_variable_is_read_with_its_type ... ok
+test protocol::tests::a_variable_without_a_type_still_says_something ... ok
+test protocol::tests::an_answer_without_a_type_still_says_something ... ok
+test tests::a_body_without_the_field_is_an_error_and_not_an_empty_list ... ok
+test tests::a_list_is_read_out_of_the_field_it_is_in ... ok
+test tests::a_request_of_the_adapter_is_read ... ok
+test tests::a_response_is_read_with_the_request_it_answers ... ok
+test tests::a_response_that_failed_says_why ... ok
+test tests::the_breakpoints_the_program_stopped_at_are_read ... ok
+test tests::an_event_the_editor_does_not_know_is_not_a_problem ... ok
+test tests::an_empty_list_is_an_empty_list ... ok
+test tests::an_event_of_the_adapter_is_read ... ok
+test tests::the_event_of_a_breakpoint_is_read ... ok
+test tests::the_output_of_the_adapter_is_read ... ok
+
+test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\fake-dap-adapter.rs (target\debug\deps\fake_dap_adapter-c2d68e0a6e7d17c0.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\client.rs (target\debug\deps\client-41fb174426bf9532.exe)
+
+running 17 tests
+test a_breakpoint_is_placed_where_it_was_asked_for ... ok
+test the_client_says_hello_and_the_adapter_answers ... ok
+test an_expression_the_adapter_refuses_is_an_error ... ok
+test only_the_names_that_fit_the_word_are_offered ... ok
+test an_expression_is_worth_what_the_adapter_says ... ok
+test the_condition_of_a_breakpoint_reaches_the_adapter ... ok
+test the_hit_condition_of_a_breakpoint_reaches_the_adapter ... ok
+test the_names_replace_the_word_they_are_asked_about ... ok
+test the_names_the_adapter_offers_arrive ... ok
+test the_output_of_the_program_arrives ... ok
+test the_program_stops_at_the_breakpoint ... ok
+test the_session_ends_when_the_program_is_terminated ... ok
+test the_session_runs_in_the_order_of_the_handshake ... ok
+test the_stack_of_the_stopped_program_is_known ... ok
+test the_stack_of_the_program_that_stopped_in_the_order_of_the_handshake_is_known ... ok
+test the_variables_of_another_frame_are_known ... ok
+test the_variables_of_the_frame_are_known ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running unittests src\lib.rs (target\debug\deps\codeweaver_diff-5590a8d3c6541f66.exe)
+
+running 24 tests
+test myers::tests::a_replacement_keeps_the_surrounding_lines_paired ... ok
+test myers::tests::a_deletion_keeps_the_other_lines_paired ... ok
+test myers::tests::identical_texts_match_every_line ... ok
+test myers::tests::an_insertion_keeps_the_other_lines_paired ... ok
+test myers::tests::an_empty_side_matches_nothing ... ok
+test tests::a_conflict_is_settled_by_the_choice ... ok
+test tests::a_conflict_without_a_choice_keeps_the_buffer ... ok
+test tests::a_deletion_on_both_sides_is_taken_once ... ok
+test tests::a_hunk_applied_to_the_wrong_place_is_refused ... ok
+test tests::a_hunk_that_does_not_fit_is_refused ... ok
+test tests::deleting_on_one_side_is_taken_when_the_other_side_left_it_alone ... ok
+test tests::a_patch_is_split_into_hunks ... ok
+test tests::the_same_change_on_both_sides_is_taken_once ... ok
+test tests::adjacent_changes_conflict_too ... ok
+test tests::an_unchanged_line_between_the_changes_lets_them_merge ... ok
+test tests::changes_in_different_places_merge_cleanly ... ok
+test tests::the_same_file_can_be_named_in_several_ways ... ok
+test myers::tests::nothing_in_common_gives_no_matches ... ok
+test tests::only_the_approved_hunk_is_applied ... ok
+test tests::the_path_of_a_patch_drops_the_prefix ... ok
+test tests::two_different_files_are_not_the_same_file ... ok
+test tests::changes_to_the_same_line_conflict ... ok
+test tests::a_patch_with_two_hunks_keeps_both ... ok
+test myers::tests::the_search_gives_up_on_texts_that_are_far_apart ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running unittests src\main.rs (target\debug\deps\codeweaver_editor-62c6970b7df124d3.exe)
+
+running 10 tests
+test tests::the_language_server_is_named_on_the_command_line ... ok
+test tests::a_file_is_opened_without_any_option ... ok
+test tests::an_option_without_its_value_leaves_it_empty ... ok
+test tests::the_debug_adapter_and_its_arguments_are_named ... ok
+test tests::the_development_mode_is_asked_for_with_dev ... ok
+test tests::the_host_of_the_extensions_and_its_arguments_are_named ... ok
+test tests::the_sizes_of_the_highlighter_are_named ... ok
+test tests::the_find_bar_starts_with_the_text_that_was_asked_for ... ok
+test tests::the_development_mode_reaches_the_editor ... ok
+test tests::an_editor_without_the_mode_is_not_in_development_mode ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\lib.rs (target\debug\deps\codeweaver_editor_core-bd1d5ba1c8c1ed60.exe)
+
+running 27 tests
+test tests::extending_to_the_left_shrinks_the_selection ... ok
+test tests::loading_text_keeps_the_buffer_editable ... ok
+test tests::backspace_at_the_start_of_the_text_does_nothing ... ok
+test tests::moving_crosses_whole_unicode_scalars ... ok
+test tests::several_edits_are_one_change_of_the_document ... ok
+test tests::backspace_at_two_carets_deletes_at_both_of_them ... ok
+test tests::a_caret_inside_another_selection_is_merged_into_it ... ok
+test tests::deleting_at_the_end_of_the_text_does_nothing ... ok
+test tests::dropping_the_extra_carets_keeps_the_primary_one ... ok
+test snippet::tests::scans_upstream_token_classes_and_utf8_ranges ... ok
+test tests::a_new_edit_drops_the_redo_branch ... ok
+test tests::a_multi_caret_edit_is_one_step_of_the_history ... ok
+test tests::extending_moves_every_head ... ok
+test tests::holding_shift_extends_the_selection ... ok
+test tests::inserts_and_deletes_unicode_at_utf8_boundaries ... ok
+test snippet::tests::expands_mirrors_escapes_and_final_tabstop ... ok
+test tests::loading_text_replaces_the_buffer_and_clears_the_history ... ok
+test tests::a_caret_in_the_same_place_as_another_is_not_added_twice ... ok
+test tests::moving_left_moves_every_caret ... ok
+test tests::the_carets_are_kept_in_the_order_of_the_text ... ok
+test tests::backspace_deletes_the_selected_range ... ok
+test tests::delete_removes_the_character_after_the_caret ... ok
+test tests::typing_at_two_carets_writes_at_both_of_them ... ok
+test tests::typing_over_a_selection_replaces_it_and_collapses_the_caret ... ok
+test tests::undo_and_redo_restore_text_and_selection ... ok
+test tests::undo_restores_the_text_and_the_caret ... ok
+test tests::undo_puts_every_caret_back ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\codeweaver_extension_host-de700d7205898dcd.exe)
+
+running 15 tests
+test protocol::tests::a_line_that_is_not_json_says_so ... ok
+test protocol::tests::a_notification_of_the_host_is_read ... ok
+test protocol::tests::a_request_is_one_line_of_json_and_can_be_read_again ... ok
+test protocol::tests::a_notification_that_is_not_a_message_has_no_text ... ok
+test protocol::tests::a_refusal_of_the_editor_says_why ... ok
+test protocol::tests::an_error_of_the_host_is_read ... ok
+test protocol::tests::the_initialization_names_the_extensions_and_their_programs ... ok
+test protocol::tests::a_request_of_the_host_is_a_question_the_editor_has_to_answer ... ok
+test protocol::tests::the_answer_of_the_editor_is_written_as_one_line ... ok
+test protocol::tests::a_line_that_is_not_jsonrpc_says_so ... ok
+test protocol::tests::an_answer_of_the_host_is_read ... ok
+test protocol::tests::an_answer_of_the_editor_is_not_mistaken_for_a_question ... ok
+test protocol::tests::the_initialization_names_when_each_extension_wants_to_awake ... ok
+test protocol::tests::the_loading_of_an_extension_names_its_folder_and_program ... ok
+test client::tests::a_program_that_is_not_there_cannot_be_started ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\fake_extension_host.rs (target\debug\deps\fake_extension_host-431f82397760eea4.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\client.rs (target\debug\deps\client-ffa63d717d961ae2.exe)
+
+running 7 tests
+test a_line_that_is_not_a_message_is_reported ... ok
+test a_log_line_of_the_host_is_a_notification ... ok
+test a_method_the_host_does_not_know_is_an_error ... ok
+test a_host_that_dies_at_once_is_seen ... ok
+test a_command_of_an_extension_is_run_by_the_host ... ok
+test the_host_is_asked_to_initialize_and_answers ... ok
+test an_extension_is_loaded_by_the_host ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests\session.rs (target\debug\deps\session-16247020f4eb7bb8.exe)
+
+running 10 tests
+test a_host_that_is_gone_is_seen ... ok
+test the_host_says_hello_and_the_session_is_ready ... ok
+test a_command_loads_its_extension_first_and_is_run_afterwards ... ok
+test a_host_that_says_something_that_is_not_a_message_is_reported ... ok
+test an_extension_that_cannot_be_loaded_says_why_the_command_did_not_run ... ok
+test the_host_says_which_extensions_it_was_told_about ... ok
+test the_message_of_the_host_is_a_message_for_the_person ... ok
+test the_log_of_the_host_is_a_line_of_log ... ok
+test a_command_of_an_extension_that_is_already_loaded_is_run_right_away ... ok
+test a_question_of_the_host_is_handed_over_and_answered ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running unittests src\lib.rs (target\debug\deps\codeweaver_extensions-bf2dd5c1a7a4ff7a.exe)
+
+running 55 tests
+test discovery::tests::the_project_folder_is_inside_the_project ... ok
+test manifest::tests::a_file_that_is_not_json_says_so ... ok
+test manifest::tests::a_command_without_a_title_is_named_and_the_manifest_is_not_whole ... ok
+test manifest::tests::a_condition_that_is_not_understood_is_quoted_back ... ok
+test manifest::tests::a_main_that_is_not_inside_the_folder_is_refused ... ok
+test manifest::tests::a_manifest_without_a_name_says_so ... ok
+test manifest::tests::a_manifest_is_read_into_what_the_extension_says ... ok
+test manifest::tests::a_manifest_without_a_publisher_is_known_by_its_name ... ok
+test manifest::tests::a_manifest_without_an_engine_is_refused ... ok
+test manifest::tests::a_menu_entry_is_read_out_of_the_manifest ... ok
+test manifest::tests::a_menu_that_is_not_there_is_named ... ok
+test manifest::tests::a_menu_entry_without_a_command_is_named ... ok
+test manifest::tests::a_menu_entry_without_a_condition_is_named ... ok
+test manifest::tests::a_name_that_is_not_shaped_like_one_is_refused ... ok
+test manifest::tests::a_version_that_is_not_three_numbers_is_refused ... ok
+test manifest::tests::a_view_in_a_container_that_is_not_there_is_named ... ok
+test manifest::tests::a_view_is_read_out_of_the_manifest ... ok
+test manifest::tests::a_view_without_a_name_is_named ... ok
+test manifest::tests::an_extension_without_a_program_is_read ... ok
+test manifest::tests::the_same_command_twice_is_named ... ok
+test manifest::tests::the_same_view_twice_is_named ... ok
+test discovery::tests::a_folder_that_is_not_there_is_skipped ... ok
+test discovery::tests::a_folder_without_a_manifest_is_not_an_extension ... ok
+test install::tests::a_folder_written_in_another_way_is_the_same_folder ... ok
+test install::tests::a_folder_that_is_not_an_extension_is_not_installed ... ok
+test install::tests::a_folder_is_in_its_parent_when_the_file_system_says_so ... ok
+test download::tests::downloads_and_installs_a_zip ... ok
+test discovery::tests::a_manifest_that_cannot_be_read_is_named ... ok
+test install::tests::a_manifest_that_cannot_be_read_says_which_field_is_wrong ... ok
+test install::tests::an_extension_with_the_id_of_one_that_is_installed_is_not_installed_again ... ok
+test package::tests::a_file_that_is_not_a_package_is_not_installed ... ok
+test package::tests::a_package_whose_entries_run_outside_is_refused ... ok
+test install::tests::an_extension_with_a_name_of_windows_is_not_installed ... ok
+test install::tests::an_extension_of_the_project_is_not_taken_away ... ok
+test discovery::tests::an_extension_that_is_switched_off_is_known_to_be_off ... ok
+test package::tests::a_package_that_breaks_half_way_leaves_no_half_extension ... ok
+test package::tests::a_package_whose_manifest_is_too_deep_says_where_it_is ... ok
+test package::tests::a_package_with_a_broken_manifest_says_which_field_is_wrong ... ok
+test discovery::tests::the_same_extension_in_two_folders_is_read_once ... ok
+test install::tests::an_extension_whose_id_is_not_a_folder_name_is_not_installed ... ok
+test discovery::tests::the_extensions_of_a_folder_are_found ... ok
+test install::tests::an_extension_that_is_already_there_is_not_installed_again ... ok
+test install::tests::an_extension_is_taken_away_again ... ok
+test store::tests::switching_off_and_on_says_whether_it_changed ... ok
+test install::tests::an_extension_is_copied_into_the_extensions_folder ... ok
+test package::tests::a_package_with_the_manifest_at_its_root_is_installed ... ok
+test store::tests::a_file_that_is_not_json_says_so ... ok
+test package::tests::a_package_with_the_manifest_in_a_folder_is_installed ... ok
+test store::tests::a_file_that_is_not_there_means_everything_is_on ... ok
+test store::tests::an_entry_that_is_not_a_name_is_named ... ok
+test package::tests::a_package_with_two_manifests_is_not_installed ... ok
+test package::tests::a_package_without_a_manifest_is_not_installed ... ok
+test store::tests::the_switch_that_is_written_is_read_again ... ok
+test package::tests::an_extension_that_is_already_installed_is_not_installed_again ... ok
+test package::tests::an_id_that_is_not_a_folder_name_is_refused ... ok
+
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running unittests src\lib.rs (target\debug\deps\codeweaver_lsp-7f9ff51e2885785d.exe)
+
+running 24 tests
+test framing::tests::serializes_with_the_header ... ok
+test framing::tests::counts_the_length_in_bytes_not_characters ... ok
+test protocol::tests::a_uri_with_spaces_becomes_a_path_with_spaces ... ok
+test framing::tests::waits_for_the_whole_payload ... ok
+test framing::tests::drops_a_header_block_without_a_length ... ok
+test positions::tests::a_column_past_the_end_of_the_line_lands_at_the_end ... ok
+test positions::tests::a_byte_offset_becomes_a_place ... ok
+test positions::tests::a_character_outside_the_basic_plane_counts_as_two ... ok
+test positions::tests::a_place_advances_over_the_text ... ok
+test protocol::tests::a_path_with_spaces_becomes_a_uri_with_escapes ... ok
+test protocol::tests::a_range_is_the_answer_of_a_prepared_rename ... ok
+test protocol::tests::a_range_with_a_name_is_the_answer_of_a_prepared_rename ... ok
+test positions::tests::a_place_becomes_a_byte_offset ... ok
+test protocol::tests::a_server_that_can_prepare_a_rename_says_so ... ok
+test protocol::tests::a_server_that_does_not_say_about_characters_has_no_triggers ... ok
+test protocol::tests::a_server_that_only_renames_cannot_prepare ... ok
+test protocol::tests::nothing_means_the_place_cannot_be_renamed ... ok
+test protocol::tests::a_uri_becomes_a_path ... ok
+test protocol::tests::a_uri_that_is_not_a_file_is_refused ... ok
+test framing::tests::reads_two_frames_in_one_chunk ... ok
+test protocol::tests::a_path_becomes_a_uri ... ok
+test framing::tests::reads_a_frame ... ok
+test protocol::tests::the_characters_the_server_wants_to_hear_about_are_read ... ok
+test protocol::tests::the_sync_kind_is_read_from_the_answer_of_the_server ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\fake-lsp-server.rs (target\debug\deps\fake_lsp_server-b09acabd9edaf353.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\client.rs (target\debug\deps\client-7e5aee8043e83021.exe)
+
+running 9 tests
+test the_client_says_hello_and_the_server_answers ... ok
+test inlay_hint_response_has_its_own_request_channel ... ok
+test range_formatting_sends_the_selection ... ok
+test the_edits_of_a_formatting_request_arrive ... ok
+test a_change_of_one_place_reaches_the_server ... ok
+test the_code_actions_of_the_server_arrive ... ok
+test the_completions_of_the_server_arrive ... ok
+test an_opened_document_produces_diagnostics ... ok
+test the_edits_of_a_rename_request_arrive ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running unittests src\lib.rs (target\debug\deps\codeweaver_platform-58d15010c063e46f.exe)
+
+running 945 tests
+test activity_bar::tests::a_hidden_side_bar_has_no_activity_on_screen ... ok
+test activity_bar::tests::picking_an_activity_shows_its_section ... ok
+test activity_bar::tests::the_activity_that_is_on_screen_is_marked ... ok
+test activity_bar::tests::picking_the_same_activity_again_hides_the_side_bar ... ok
+test activity_bar::tests::a_section_that_is_gone_falls_back_to_the_first_one ... ok
+test activity_bar::tests::the_keyboard_walks_into_the_view_of_an_extension ... ok
+test activity_bar::tests::the_activity_that_was_clicked_is_the_one_under_the_point ... ok
+test activity_bar::tests::the_badge_tells_how_much_there_is ... ok
+test activity_bar::tests::the_bar_has_seven_activities_in_the_order_they_are_drawn ... ok
+test activity_bar::tests::two_views_with_one_id_are_one_section ... ok
+test activity_bar::tests::the_keyboard_can_walk_through_the_activities ... ok
+test breadcrumbs::tests::a_file_that_is_not_in_the_project_shows_the_whole_way_down ... ok
+test activity_bar::tests::the_activities_are_stacked_one_under_the_other ... ok
+test activity_bar::tests::the_section_is_a_state_and_stays_what_it_was ... ok
+test activity_bar::tests::the_settings_button_is_at_the_bottom_of_the_bar ... ok
+test activity_bar::tests::the_side_bar_can_be_hidden_and_shown_again ... ok
+test activity_bar::tests::the_side_bar_starts_with_the_files_of_the_project ... ok
+test activity_bar::tests::the_view_of_an_extension_can_be_clicked ... ok
+test bottom_panel::tests::narrow_headers_keep_every_tab_and_the_hide_button_clickable ... ok
+test breadcrumbs::tests::a_file_that_is_in_no_project_shows_the_whole_way_down ... ok
+test breadcrumbs::tests::every_folder_knows_the_place_it_stands_for ... ok
+test breadcrumbs::tests::the_file_itself_is_the_last_piece_and_the_others_are_folders ... ok
+test breadcrumbs::tests::the_piece_that_was_clicked_is_the_one_under_the_point ... ok
+test breadcrumbs::tests::the_path_of_a_file_in_a_project_starts_at_the_project ... ok
+test activity_bar::tests::the_view_of_an_extension_is_on_the_bar_after_the_own_ones ... ok
+test breadcrumbs::tests::the_pieces_are_laid_out_from_the_left ... ok
+test breadcrumbs::tests::the_row_is_drawn_with_a_piece_for_every_part_of_the_path ... ok
+test code_action::tests::a_list_of_nothing_is_no_list ... ok
+test code_action::tests::a_list_of_actions_can_be_made ... ok
+test breadcrumbs::tests::the_pieces_that_do_not_fit_are_dropped_and_the_dots_stand_for_them ... ok
+test code_action::tests::the_picked_action_goes_round_the_list ... ok
+test command::tests::there_is_no_history_to_walk ... ok
+test command_palette::tests::the_group_of_a_command_is_carried_by_its_row ... ok
+test command_palette::tests::the_escape_key_closes_the_panel ... ok
+test command_palette::tests::a_command_that_cannot_be_used_is_still_listed ... ok
+test command_palette::tests::the_letters_are_matched_without_the_case_counting ... ok
+test command_palette::tests::the_enter_key_runs_the_command_that_is_picked ... ok
+test command::tests::the_box_starts_empty_and_says_what_it_asks_for ... ok
+test command::tests::the_history_is_walked_back_and_forth ... ok
+test command_palette::tests::the_group_of_a_command_is_what_is_written_to_find_it ... ok
+test command_palette::tests::the_panel_lists_the_commands_of_the_editor ... ok
+test command_palette::tests::writing_in_the_box_narrows_the_list_down ... ok
+test commands::tests::a_binding_that_names_a_key_is_not_the_letter_of_that_key ... ok
+test commands::tests::a_command_that_needs_something_it_does_not_have_cannot_be_used ... ok
+test commands::tests::a_command_whose_id_is_already_there_is_refused ... ok
+test commands::tests::a_keybinding_is_not_the_key_that_was_pressed_when_the_modifiers_differ ... ok
+test commands::tests::a_keybinding_is_read_from_the_way_it_is_written ... ok
+test commands::tests::a_keybinding_is_the_key_that_was_pressed ... ok
+test commands::tests::a_keybinding_is_written_the_way_a_person_reads_it ... ok
+test completion::tests::accepting_a_snippet_expands_vscode_syntax_and_selects_the_first_placeholder ... ignored, requires Node.js and permission to spawn it from the native test executable
+test commands::tests::two_commands_that_want_one_key_are_said_out_loud ... ok
+test completion::tests::an_empty_prefix_keeps_everything ... ok
+test commands::tests::the_commands_are_kept_in_the_order_of_their_ids ... ok
+test commands::tests::every_command_of_the_editor_has_a_key ... ok
+test commands::tests::the_commands_of_the_editor_do_not_want_the_same_key ... ok
+test commands::tests::the_command_a_key_runs_is_found ... ok
+test completion::tests::only_the_items_that_match_are_kept ... ok
+test commands::tests::a_keybinding_that_cannot_be_read_says_which_part_is_wrong ... ok
+test console::tests::a_dot_is_asked_about_too ... ok
+test completion::tests::the_word_in_front_of_the_caret_starts_where_it_should ... ok
+test console::tests::a_letter_is_kept_for_the_line_that_is_being_typed ... ok
+test completion::tests::the_picked_item_goes_into_the_document ... ok
+test console::tests::an_empty_line_is_not_asked_about ... ok
+test console::tests::enter_asks_the_adapter_what_the_expression_is_worth ... ok
+test console::tests::the_names_are_gone_when_the_word_is_over ... ok
+test console::tests::the_pick_moves_with_the_up_and_down_keys ... ok
+test console::tests::the_escape_key_closes_the_console ... ok
+test console::tests::the_escape_key_closes_the_names_first ... ok
+test console::tests::the_history_is_not_walked_while_the_names_are_there ... ok
+test console::tests::the_name_replaces_the_word_when_the_adapter_says_nothing_about_it ... ok
+test console::tests::the_names_are_asked_for_again_when_the_text_changes ... ok
+test console::tests::nothing_is_asked_when_the_person_has_not_started_a_word ... ok
+test console::tests::the_names_of_the_adapter_are_shown ... ok
+test console::tests::the_picked_name_replaces_the_word_it_is_asked_about ... ok
+test console::tests::the_place_of_the_caret_is_the_place_in_the_text ... ok
+test console::tests::the_history_is_walked_with_the_up_and_down_keys ... ok
+test context::tests::the_other_tabs_are_offered ... ok
+test console::tests::the_same_expression_twice_is_one_entry_of_the_history ... ok
+test console::tests::the_tab_key_does_nothing_when_there_are_no_names ... ok
+test context::tests::a_file_that_only_looks_secret_is_offered ... ok
+test debug::tests::a_breakpoint_follows_the_text_that_is_above_it ... ok
+test context::tests::a_secret_file_is_never_offered ... ok
+test context::tests::the_current_file_is_offered_and_selected ... ok
+test console::tests::the_adapter_is_asked_when_a_word_is_being_typed ... ok
+test context::tests::the_selection_is_offered_but_not_selected ... ok
+test debug::tests::a_breakpoint_that_is_taken_away_takes_its_hit_condition_with_it ... ok
+test debug::tests::a_breakpoint_can_have_a_hit_condition ... ok
+test debug::tests::a_condition_can_be_taken_away ... ok
+test debug::tests::a_breakpoint_of_a_file_that_is_not_open_stays_where_it_is ... ok
+test debug::tests::a_breakpoint_stays_when_the_text_below_it_changes ... ok
+test debug::tests::a_breakpoint_that_is_taken_away_takes_its_condition_with_it ... ok
+test debug::tests::a_breakpoint_can_have_a_condition ... ok
+test debug::tests::a_breakpoint_without_a_hit_condition_does_not_mention_one ... ok
+test debug::tests::a_file_without_breakpoints_has_none ... ok
+test debug::tests::a_frame_is_picked_with_its_number_and_its_name ... ok
+test debug::tests::a_breakpoint_is_put_on_a_line_and_taken_away_again ... ok
+test debug::tests::an_empty_condition_is_no_condition ... ok
+test debug::tests::the_condition_and_the_hit_condition_do_not_take_each_other_away ... ok
+test debug::tests::a_frame_that_says_a_path_and_not_an_address_has_a_place_too ... ok
+test debug::tests::a_frame_without_a_file_or_a_line_has_no_place ... ok
+test debug::tests::a_pointer_that_is_not_on_a_frame_picks_nothing ... ok
+test debug::tests::an_empty_hit_condition_is_no_hit_condition ... ok
+test debug::tests::only_the_answer_of_the_frame_on_the_screen_is_used ... ok
+test debug::tests::the_hits_of_a_breakpoint_are_counted ... ok
+test debug::tests::a_frame_that_is_not_there_is_not_picked ... ok
+test debug::tests::the_breakpoints_of_two_files_are_kept_apart ... ok
+test debug::tests::the_state_says_what_it_is_in_words ... ok
+test debug::tests::the_condition_follows_the_breakpoint_that_moves ... ok
+test debug::tests::the_counts_are_forgotten_when_a_new_session_starts ... ok
+test debug::tests::the_count_is_forgotten_when_the_breakpoint_moves ... ok
+test debug::tests::the_hit_condition_follows_the_breakpoint_that_moves ... ok
+test debug::tests::the_breakpoints_that_go_to_the_adapter_carry_the_hit_condition ... ok
+test debug::tests::the_place_of_a_breakpoint_is_forgotten_when_it_is_taken_away ... ok
+test debug::tests::the_place_of_a_frame_is_its_file_and_its_line ... ok
+test debug::tests::the_pointer_on_a_frame_picks_that_frame ... ok
+test developer::tests::a_line_knows_how_it_is_drawn ... ok
+test developer::tests::a_list_that_fits_on_one_screen_does_not_scroll ... ok
+test developer::tests::the_arrow_keys_move_the_panel ... ok
+test developer::tests::the_escape_key_closes_the_panel ... ok
+test developer::tests::the_panel_does_not_scroll_past_the_end ... ok
+test developer::tests::the_panel_scrolls_down_and_up ... ok
+test developer::tests::the_panel_starts_at_the_top ... ok
+test developer::tests::the_panel_fits_in_the_window ... ok
+test diff_review::tests::only_the_approved_block_is_applied ... ok
+test diff_review::tests::a_change_that_does_not_fit_is_refused ... ok
+test diff_review::tests::a_change_that_fits_is_applied ... ok
+test diff_review::tests::a_change_against_a_moved_buffer_merges_when_they_do_not_overlap ... ok
+test diff_review::tests::a_change_that_touches_the_same_line_as_the_buffer_is_a_conflict ... ok
+test diff_review::tests::a_rejected_block_does_not_reach_the_buffer ... ok
+test editor_view::tests::a_click_places_the_caret_at_the_closest_character ... ok
+test diff_review::tests::snapshot_applies_only_approved_blocks_and_preserves_line_endings ... ok
+test editor_view::tests::a_caret_that_is_already_on_screen_does_not_scroll ... ok
+test diff_review::tests::a_conflict_is_settled_by_the_choice ... ok
+test diff_review::tests::a_change_against_a_moved_buffer_becomes_a_conflict ... ok
+test editor_view::tests::a_click_without_control_replaces_the_carets ... ok
+test devlog::tests::every_line_says_how_long_ago_it_happened ... ok
+test editor_view::tests::a_control_click_adds_a_caret ... ok
+test editor_view::tests::a_drag_selects_the_text_between_the_two_points ... ok
+test editor_view::tests::a_drag_without_a_press_changes_nothing ... ok
+test editor_view::tests::moving_past_the_edge_of_the_screen_is_refused ... ok
+test editor_view::tests::a_wrap_boundary_keeps_the_clicked_side_during_vertical_selection ... ok
+test devlog::tests::the_lines_are_kept_in_memory ... ok
+test devlog::tests::the_last_lines_are_the_ones_that_are_asked_for ... ok
+test devlog::tests::a_log_that_cannot_be_written_says_why ... ok
+test editor_view::tests::moving_down_keeps_the_column ... ok
+test editor_view::tests::the_line_edges_are_the_start_and_the_end_of_the_line ... ok
+test explorer_menu::tests::keyboard_selection_moves_through_the_menu ... ok
+test extension_box::tests::an_extension_of_the_project_is_marked_as_one_that_stays ... ok
+test editor_view::tests::vertical_motion_restores_the_column_after_a_short_line ... ok
+test explorer_menu::tests::a_file_has_only_file_actions ... ok
+test extension_box::tests::a_box_with_nothing_in_it_picks_nothing ... ok
+test extension_box::tests::a_new_box_picks_the_first_extension ... ok
+test extension_box::tests::a_box_with_one_extension_in_it_stays_where_it_is ... ok
+test extension_box::tests::the_end_of_the_list_is_the_end ... ok
+test extension_box::tests::the_extension_after_the_one_that_is_picked_is_picked ... ok
+test extension_host::tests::a_change_that_ends_before_it_starts_is_refused ... ok
+test extension_box::tests::what_was_said_is_remembered_until_another_one_is_picked ... ok
+test devlog::tests::the_log_is_written_to_its_file ... ok
+test extension_host::tests::a_column_that_is_not_there_is_named ... ok
+test devlog::tests::the_file_belongs_to_one_run ... ok
+test extension_host::tests::a_file_of_the_workspace_is_read_for_the_host ... ok
+test editor_view::tests::a_caret_outside_the_screen_scrolls_into_it ... ok
+test extension_host::tests::a_file_that_cannot_be_read_is_refused_and_not_made_empty ... ok
+test extension_host::tests::a_place_is_turned_into_a_range_of_the_text ... ok
+test extension_host::tests::a_line_or_a_column_of_zero_is_refused ... ok
+test extension_host::tests::a_column_counts_characters_and_not_bytes ... ok
+test extension_host::tests::a_line_that_is_not_there_is_named ... ok
+test extension_host::tests::a_place_of_zero_is_refused ... ok
+test extension_host::tests::a_menu_entry_that_runs_a_command_of_another_one_is_refused ... ok
+test extension_host::tests::a_line_and_a_column_are_a_place_in_the_text ... ok
+test extension_host::tests::a_method_the_editor_does_not_have_is_refused ... ok
+test extension_host::tests::a_place_that_is_outside_the_file_is_named ... ok
+test extension_host::tests::a_row_without_a_title_is_refused_with_the_reason ... ok
+test extension_host::tests::a_menu_entry_on_the_view_of_another_one_is_refused ... ok
+test extension_host::tests::a_view_without_an_id_is_refused_with_the_reason ... ok
+test extension_host::tests::an_extension_without_a_program_has_commands_that_cannot_run ... ok
+test extension_host::tests::an_extension_that_is_switched_off_has_no_commands ... ok
+test extension_host::tests::an_extension_that_is_switched_off_has_no_button ... ok
+test extension_host::tests::an_extension_that_is_not_there_has_nothing_to_load ... ok
+test extension_host::tests::an_extension_without_a_program_has_nothing_to_load ... ok
+test extension_host::tests::an_extension_without_a_program_has_no_view_and_says_so ... ok
+test editor_view::tests::the_text_that_is_folded_away_leaves_a_dot ... ok
+test extension_host::tests::something_that_is_not_a_change_is_refused_with_the_reason ... ok
+test extension_host::tests::no_file_is_open_and_the_host_is_told_so ... ok
+test extension_host::tests::the_caret_is_moved_to_the_line_and_the_column ... ok
+test extension_host::tests::the_caret_is_not_moved_when_the_place_is_not_there ... ok
+test extension_host::tests::rows_that_are_not_rows_are_refused_with_the_reason ... ok
+test extension_host::tests::the_commands_of_several_extensions_keep_their_own_group ... ok
+test extension_host::tests::the_button_of_a_menu_entry_runs_the_command_and_says_its_title ... ok
+test extension_host::tests::the_changes_are_read_out_of_what_the_host_asked ... ok
+test extension_host::tests::the_commands_of_an_extension_are_the_commands_of_the_editor ... ok
+test extension_host::tests::the_extension_a_command_belongs_to_is_named_with_its_folder ... ok
+test extension_host::tests::an_extension_without_a_program_is_not_given_to_the_host ... ok
+test extension_host::tests::the_file_that_is_open_now_is_named_to_the_host ... ok
+test extension_host::tests::the_column_of_a_place_counts_characters_and_not_bytes ... ok
+test extension_host::tests::an_extension_that_is_switched_off_is_not_given_to_the_host ... ok
+test extension_host::tests::the_first_view_with_an_id_wins_and_the_other_one_is_told ... ok
+test extension_host::tests::an_extension_that_is_switched_off_has_no_view ... ok
+test extension_host::tests::the_rows_of_a_view_are_read_out_of_what_the_host_asked ... ok
+test extension_host::tests::the_host_is_told_where_the_program_of_an_extension_is ... ok
+test extension_host::tests::the_selection_is_replaced_and_one_undo_takes_it_back ... ok
+test editor_view::tests::the_text_of_a_line_is_drawn_in_one_piece_when_there_is_no_highlight ... ok
+test extension_host::tests::the_last_column_of_a_line_is_after_its_last_character ... ok
+test extension_host::tests::the_text_goes_in_at_the_caret_when_there_is_no_selection ... ok
+test extension_host::tests::the_methods_that_change_something_are_told_apart_from_the_ones_that_ask ... ok
+test extension_host::tests::the_roots_of_the_workspace_are_named_to_the_host ... ok
+test extension_host::tests::the_view_of_an_extension_is_a_section_of_the_side_bar ... ok
+test file_icons::tests::a_file_without_a_name_is_a_file_the_editor_does_not_know ... ok
+test file_icons::tests::a_workspace_file_has_a_mark_of_its_own ... ok
+test file_icons::tests::every_kind_has_a_colour_of_its_own ... ok
+test file_icons::tests::every_kind_is_drawn ... ok
+test file_icons::tests::the_kinds_are_told_apart_by_their_glyph_too ... ok
+test extension_host::tests::the_group_of_the_command_is_the_name_of_the_extension ... ok
+test file_icons::tests::the_letters_of_the_name_do_not_have_to_be_small ... ok
+test file_icons::tests::the_name_of_the_file_says_what_kind_of_file_it_is ... ok
+test find::tests::a_search_finds_the_matches_in_the_text ... ok
+test find::tests::a_search_ignores_the_case_until_it_is_asked_not_to ... ok
+test find::tests::a_selection_that_reaches_over_a_line_break_is_not_a_query ... ok
+test find::tests::replacing_every_match_is_one_step ... ok
+test find::tests::selecting_every_match_makes_a_selection_at_each_of_them ... ok
+test find::tests::replacing_the_current_match_changes_the_text ... ok
+test find::tests::the_next_match_wraps_around ... ok
+test find::tests::the_current_match_starts_at_the_caret ... ok
+test find::tests::the_query_starts_from_the_selected_text ... ok
+test find::tests::the_status_says_how_many_matches_were_found ... ok
+test find::tests::the_status_says_when_the_case_counts ... ok
+test folding::tests::the_arrow_of_a_line_is_the_one_of_that_line ... ok
+test editor_view::tests::the_bracket_next_to_the_caret_is_drawn_on_the_body ... ok
+test editor_view::tests::no_bracket_is_drawn_when_there_is_none ... ok
+test editor_view::tests::the_line_of_the_caret_is_lighter_than_the_others ... ok
+test editor_view::tests::the_indentation_of_a_line_shows_its_steps ... ok
+test editor_view::tests::every_caret_is_drawn ... ok
+test folding::tests::a_folded_region_can_be_opened_again ... ok
+test git::tests::a_remote_that_has_no_address_of_its_own_is_written_to_the_one_it_is_read_from ... ok
+test editor_view::tests::the_highlights_are_drawn_in_their_own_color ... ok
+test folding::tests::the_hidden_part_begins_at_the_end_of_the_first_line ... ok
+test folding::tests::the_lines_of_a_folded_region_are_hidden ... ok
+test folding::tests::a_region_that_is_folded_is_folded ... ok
+test folding::tests::the_folds_can_be_forgotten ... ok
+test editor_view::tests::every_selection_is_drawn ... ok
+test git::tests::nothing_that_git_said_is_no_branch ... ok
+test git::tests::the_branches_are_read_out_of_what_git_said ... ok
+test git::tests::the_panel_picks_the_commits_when_it_is_showing_them ... ok
+test git::tests::the_remotes_are_read_out_of_what_git_said ... ok
+test folding::tests::a_region_that_is_folded_twice_is_folded_once ... ok
+test folding::tests::the_caret_opens_the_region_it_is_in ... ok
+test folding::tests::a_fold_whose_region_is_gone_is_forgotten ... ok
+test folding::tests::the_arrows_say_which_regions_are_folded ... ok
+test groups::tests::a_column_can_be_split_three_times_over ... ok
+test groups::tests::a_column_that_goes_away_leaves_its_place_to_its_brother ... ok
+test groups::tests::a_column_that_shows_nothing_is_not_put_back ... ok
+test groups::tests::a_file_that_is_in_another_column_moves_to_the_active_one ... ok
+test folding::tests::a_fold_that_is_not_on_the_screen_is_left_alone ... ok
+test folding::tests::a_region_that_is_not_folded_cannot_be_opened ... ok
+test groups::tests::a_shape_that_does_not_fit_the_columns_is_not_used ... ok
+test groups::tests::a_front_that_is_past_its_column_is_brought_back ... ok
+test groups::tests::a_split_downwards_puts_the_new_column_under_the_old_one ... ok
+test groups::tests::a_split_makes_a_column_of_its_own ... ok
+test groups::tests::a_split_to_the_right_keeps_the_columns_in_a_row ... ok
+test groups::tests::a_tab_that_is_named_twice_stays_in_the_first_column ... ok
+test groups::tests::a_tab_that_is_nowhere_is_not_brought_to_the_front ... ok
+test groups::tests::a_tab_that_is_opened_again_comes_to_the_front ... ok
+test groups::tests::a_tab_that_is_shown_somewhere_is_brought_to_the_front_there ... ok
+test groups::tests::a_window_that_is_put_back_keeps_its_columns_and_its_fronts ... ok
+test groups::tests::a_window_that_is_put_back_keeps_the_shape_it_had ... ok
+test groups::tests::a_window_with_one_column_keeps_it_when_its_tab_goes ... ok
+test groups::tests::dragging_reorders_tabs_and_collapses_an_empty_source_column ... ok
+test groups::tests::each_column_knows_its_own_tabs ... ok
+test groups::tests::the_active_column_stays_the_active_one_when_another_column_goes ... ok
+test groups::tests::a_window_with_one_column_shows_one_tab ... ok
+test groups::tests::the_last_tab_of_a_column_takes_the_column_with_it ... ok
+test groups::tests::the_new_column_stays_next_to_the_one_that_was_split ... ok
+test gutter::tests::the_arrow_of_a_region_is_on_the_line_it_starts_on ... ok
+test gutter::tests::every_line_of_the_document_has_a_number ... ok
+test gutter::tests::the_arrow_of_a_folded_region_is_drawn ... ok
+test groups::tests::the_tabs_behind_a_closed_one_move_one_place_forward ... ok
+test gutter::tests::the_number_is_the_number_of_the_line_of_the_document ... ok
+test gutter::tests::the_numbers_are_right_aligned ... ok
+test gutter::tests::the_line_of_the_caret_is_the_one_that_is_marked ... ok
+test icons::tests::an_icon_is_centered_in_a_room_that_is_not_square ... ok
+test icons::tests::an_icon_is_drawn_as_one_run_of_the_icon_family ... ok
+test gutter::tests::the_numbers_are_on_the_rows_of_the_text ... ok
+test icons::tests::every_icon_has_a_glyph_of_its_own ... ok
+test input::tests::commit_clears_transient_composition ... ok
+test icons::tests::the_glyphs_are_the_ones_the_font_of_codicons_names ... ok
+test input::tests::disabling_ime_cancels_preedit ... ok
+test keybindings::tests::a_change_of_a_command_that_is_not_there_is_refused ... ok
+test keybindings::tests::a_file_that_is_not_a_list_says_what_it_should_be ... ok
+test keybindings::tests::a_file_is_read_into_the_changes_it_asks_for ... ok
+test keybindings::tests::a_file_that_is_not_there_asks_for_nothing ... ok
+test keybindings::tests::a_file_that_is_not_json_says_so_and_nothing_more ... ok
+test keybindings::tests::a_line_without_a_key_or_a_command_is_named_by_its_number ... ok
+test keybindings::tests::a_key_that_cannot_be_read_is_refused_and_the_others_are_made ... ok
+test keybindings::tests::the_key_a_command_has_after_a_change_is_the_new_one ... ok
+test launch::tests::a_configuration_without_a_name_or_a_program_is_named ... ok
+test launch::tests::a_file_that_is_not_json_says_so ... ok
+test launch::tests::a_picker_with_nothing_to_pick_does_not_start_anything ... ok
+test launch::tests::a_file_without_configurations_is_named ... ok
+test launch::tests::an_argument_that_is_not_a_string_is_named ... ok
+test launch::tests::enter_picks_the_configuration_that_is_on_screen ... ok
+test launch::tests::escape_closes_the_picker_without_a_choice ... ok
+test launch::tests::the_configurations_of_a_file_are_read_in_order ... ok
+test launch::tests::the_fields_of_the_adapter_are_kept_as_they_are ... ok
+test launch::tests::the_names_are_read_as_one_line ... ok
+test launch::tests::the_picker_starts_on_the_first_configuration_and_the_arrows_move ... ok
+test launch::tests::the_variables_of_a_configuration_are_replaced ... ok
+test launch::tests::the_request_of_a_configuration_has_its_program_arguments_and_folder ... ok
+test layout::tests::a_closed_side_bar_gives_its_room_to_the_text ... ok
+test layout::tests::a_column_under_another_one_has_its_own_strip_of_tabs ... ok
+test layout::tests::a_narrow_column_has_no_map_of_the_document ... ok
+test layout::tests::a_window_that_is_split_both_ways_has_a_column_under_the_right_one ... ok
+test layout::tests::a_window_that_is_too_small_does_not_blow_up ... ok
+test layout::tests::the_columns_of_a_window_of_three_fill_the_room_without_lying_on_each_other ... ok
+test layout::tests::custom_split_ratio_changes_the_two_column_widths ... ok
+test layout::tests::the_line_numbers_are_on_the_left_of_the_text ... ok
+test layout::tests::the_column_the_point_is_in_is_the_one_that_is_under_it ... ok
+test layout::tests::the_map_of_the_document_is_off_until_it_is_a_map_of_the_text ... ok
+test layout::tests::the_panel_at_the_bottom_takes_the_room_of_the_text ... ok
+test layout::tests::the_panel_of_the_agent_can_be_closed_and_gives_its_room_to_the_text ... ok
+test folding::tests::the_caret_outside_the_region_does_not_open_it ... ok
+test layout::tests::the_panel_of_the_agent_stops_above_the_status_bar ... ok
+test layout::tests::the_parts_of_the_window_do_not_lie_on_top_of_each_other ... ok
+test layout::tests::the_path_is_as_wide_as_the_strip_of_tabs ... ok
+test layout::tests::the_path_is_between_the_tabs_and_the_text ... ok
+test layout::tests::the_text_of_a_column_under_another_one_does_not_lie_on_top_of_it ... ok
+test layout::tests::the_status_bar_is_at_the_bottom_of_the_window ... ok
+test layout::tests::the_text_of_the_document_starts_under_the_path ... ok
+test layout::tests::the_text_of_the_two_columns_does_not_lie_on_top_of_each_other ... ok
+test layout::tests::three_columns_get_a_third_of_the_room_each ... ok
+test layout::tests::two_columns_share_the_room_between_them ... ok
+test lsp::tests::a_diagnostic_becomes_a_mark_on_the_text ... ok
+test lsp::tests::more_than_one_edit_sends_the_whole_document ... ok
+test lsp::parses_inlay_labels_and_utf16_offsets ... ok
+test lsp::tests::a_diagnostic_becomes_an_inline_annotation ... ok
+test lsp::tests::one_edit_is_told_as_a_range ... ok
+test lsp::tests::only_the_characters_the_server_wants_are_heard_about ... ok
+test lsp::tests::the_last_character_of_a_text_is_the_one_that_counts ... ok
+test menu_bar::tests::a_name_that_is_too_long_is_cut_and_marked ... ok
+test menu_bar::tests::a_point_on_a_thing_of_the_menu_finds_that_thing ... ok
+test lsp::tests::the_root_of_a_workspace_is_the_folder_with_the_manifest ... ok
+test menu_bar::tests::a_thing_that_cannot_be_used_now_is_not_written_bright ... ok
+test menu_bar::tests::every_thing_of_a_menu_is_a_command_the_editor_really_has ... ok
+test menu_bar::tests::every_title_opens_a_menu_with_things_in_it ... ok
+test menu_bar::tests::the_bar_shows_the_titles_of_the_menus ... ok
+test menu_bar::tests::the_menu_opens_under_its_own_title ... ok
+test menu_bar::tests::the_keys_written_next_to_a_thing_are_the_keys_of_its_command ... ok
+test menu_bar::tests::the_line_that_separates_two_things_is_not_a_thing ... ok
+test menu_bar::tests::the_pick_goes_around_the_end_of_the_menu ... ok
+test menu_bar::tests::the_pick_never_lands_on_the_line_that_separates_two_things ... ok
+test menu_bar::tests::the_titles_are_laid_out_left_to_right_and_can_be_hit ... ok
+test minimap::tests::a_chinese_character_is_one_character_and_not_three_bytes ... ok
+test minimap::tests::a_point_below_the_map_of_a_short_file_is_not_on_the_map ... ok
+test minimap::tests::a_short_file_is_not_stretched_over_the_whole_strip ... ok
+test minimap::tests::every_line_of_the_document_is_on_the_map ... ok
+test minimap::tests::the_map_draws_a_bar_for_every_row_of_the_strip ... ok
+test minimap::tests::the_width_of_a_line_is_the_number_of_its_characters ... ok
+test multicursor::tests::a_chinese_character_is_one_column ... ok
+test multicursor::tests::a_long_line_is_cut_at_the_column ... ok
+test multicursor::tests::a_place_that_is_already_taken_is_not_picked_again ... ok
+test multicursor::tests::the_box_can_go_up_as_well_as_down ... ok
+test multicursor::tests::a_short_line_is_cut_at_its_end ... ok
+test multicursor::tests::the_corner_moves_down_until_the_last_line ... ok
+test multicursor::tests::the_box_takes_the_same_columns_on_every_line ... ok
+test multicursor::tests::the_corner_moves_up_until_the_first_line ... ok
+test multicursor::tests::the_corner_moves_sideways_until_the_edge_of_the_line ... ok
+test multicursor::tests::the_corner_of_the_caret_is_the_line_and_the_column ... ok
+test multicursor::tests::the_line_after_the_last_break_is_a_line_of_its_own ... ok
+test multicursor::tests::the_next_occurrence_goes_round_the_document ... ok
+test multicursor::tests::the_next_occurrence_is_found_after_the_place_we_are_at ... ok
+test multicursor::tests::there_is_no_next_occurrence_when_the_word_is_not_there ... ok
+test panes::tests::a_column_can_be_divided_downwards ... ok
+test panes::tests::a_column_can_be_divided_to_the_right ... ok
+test panes::tests::a_column_that_goes_away_from_a_divided_one_leaves_the_other_half ... ok
+test panes::tests::a_column_that_goes_away_leaves_its_place_to_its_brother ... ok
+test panes::tests::a_column_that_is_left_out_leaves_its_place_to_its_brother ... ok
+test panes::tests::a_column_that_is_not_there_cannot_be_divided ... ok
+test panes::tests::a_row_of_columns_is_divided_to_the_right ... ok
+test panes::tests::a_shape_whose_columns_are_all_left_out_is_nothing ... ok
+test panes::tests::a_window_that_is_not_split_has_one_column ... ok
+test panes::tests::a_window_with_no_column_is_one_column ... ok
+test panes::tests::a_shape_can_be_put_back_the_same_way ... ok
+test panes::tests::dividing_a_column_in_the_middle_keeps_it_in_the_middle ... ok
+test panes::tests::the_column_under_another_one_takes_its_place_when_the_one_above_goes ... ok
+test panes::tests::the_only_column_cannot_go_away ... ok
+test panes::tests::the_order_of_the_columns_is_the_order_a_person_reads ... ok
+test paths::tests::a_name_that_is_not_open_finds_nothing ... ok
+test paths::tests::a_name_with_folders_finds_the_file_that_is_open ... ok
+test paths::tests::a_proposal_about_another_file_is_not_the_one_in_front ... ok
+test paths::tests::a_relative_name_finds_the_file_that_is_open ... ok
+test paths::tests::the_proposal_of_the_file_in_front_is_the_one_that_counts ... ok
+test paths::tests::two_files_with_the_same_name_are_ambiguous ... ok
+test minimap::tests::the_map_says_which_line_a_point_is_about ... ok
+test menu_bar::tests::the_open_menu_is_drawn_over_the_text_of_the_window ... ok
+test rename::tests::a_name_with_a_character_outside_the_basic_plane_survives_the_edits ... ok
+test rename::tests::a_name_with_underscores_and_digits_is_one_name ... ok
+test rename::tests::a_part_of_the_text_is_replaced ... ok
+test rename::tests::a_part_that_is_not_there_is_not_replaced ... ok
+test rename::tests::a_summary_of_nothing_says_that_there_is_nothing ... ok
+test rename::tests::a_summary_says_what_is_about_to_happen ... ok
+test rename::tests::a_summary_says_which_files_change_and_how_many_places ... ok
+test rename::tests::nothing_happens_at_the_ends_of_the_name ... ok
+test rename::tests::the_box_starts_with_the_name_as_it_is ... ok
+test rename::tests::the_caret_can_go_back_and_forth_in_the_name ... ok
+test rename::tests::the_name_can_be_edited_in_the_middle ... ok
+test rename::tests::the_name_is_found_when_the_caret_is_at_its_end ... ok
+test rename::tests::the_name_under_the_caret_is_found ... ok
+test rename::tests::the_space_bar_goes_into_the_box ... ok
+test rename::tests::there_is_no_name_where_there_is_none ... ok
+test rename::tests::typing_changes_the_name_and_where_the_caret_is ... ok
+test search::tests::an_empty_text_is_not_searched_for ... ok
+test quick_open::tests::typing_filters_files_and_enter_opens_the_pick ... ok
+test minimap::tests::a_long_file_is_squeezed_into_the_strip ... ok
+test search::tests::the_alt_c_key_turns_the_case_rule_on ... ok
+test search::tests::the_alt_w_key_turns_the_whole_word_rule_on ... ok
+test quick_open::tests::build_products_are_not_listed ... ok
+test search::tests::the_escape_key_closes_the_panel ... ok
+test search::tests::the_panel_starts_empty_when_there_was_no_text ... ok
+test search::tests::the_panel_starts_with_the_text_that_was_looked_for ... ok
+test search::tests::the_panel_that_replaces_has_a_box_for_the_replacement ... ok
+test search::tests::search_regex_and_path_can_be_set_from_the_keyboard ... ok
+test quick_open::tests::an_open_picker_refreshes_and_preserves_the_selected_path ... ok
+test folding::tests::a_fold_survives_a_change_to_the_text_above_it ... ok
+test search::tests::the_place_is_told_relative_to_the_root_it_is_in ... ok
+test search::tests::the_root_of_a_place_is_the_folder_it_is_in ... ok
+test search::tests::the_enter_key_opens_the_place_that_is_picked ... ok
+test search::tests::the_places_are_picked_one_after_the_other ... ok
+test search::tests::the_case_of_the_letters_can_be_asked_for ... ok
+test search::tests::the_tab_key_moves_between_the_text_and_the_places ... ok
+test search::tests::the_tab_key_moves_to_the_replacement_when_the_panel_replaces ... ok
+test search::tests::the_search_that_finds_nothing_says_so ... ok
+test search::tests::there_is_nothing_to_replace_when_nothing_was_found ... ok
+test search::tests::the_rules_that_are_in_force_are_said_out_loud ... ok
+test search::tests::the_search_finds_the_text_and_says_so ... ok
+test search::tests::the_search_looks_in_every_root_of_the_panel ... ok
+test search::tests::typing_goes_into_the_text_that_is_looked_for ... ok
+test search::tests::what_is_typed_in_the_replacement_stays_in_the_replacement ... ok
+test session::tests::a_file_that_is_not_an_object_says_what_it_should_be ... ok
+test session::tests::a_file_that_is_not_json_says_so ... ok
+test session::tests::a_column_that_points_past_the_files_is_named ... ok
+test session::tests::a_column_that_shows_nothing_is_not_a_column ... ok
+test session::tests::a_file_may_be_written_as_a_bare_path ... ok
+test session::tests::a_file_that_is_not_there_reads_as_an_empty_session ... ok
+test session::tests::a_file_that_is_open_without_columns_is_one_column ... ok
+test session::tests::a_file_that_is_written_twice_is_named ... ok
+test session::tests::a_front_that_points_past_its_column_is_made_the_first ... ok
+test search::tests::the_text_can_be_asked_to_be_a_whole_word ... ok
+test session::tests::a_place_that_is_not_a_number_is_named_and_left_out ... ok
+test session::tests::a_session_that_says_nothing_about_the_shape_is_read_as_a_row ... ok
+test session::tests::a_shape_that_is_said_wrong_is_named ... ok
+test session::tests::an_empty_session_is_known_to_be_empty ... ok
+test session::tests::files_that_are_not_a_list_are_named ... ok
+test session::tests::a_shape_that_does_not_fit_the_columns_is_named ... ok
+test session::tests::the_active_column_stays_inside_the_columns_that_are_there ... ok
+test session::tests::the_place_inside_a_file_is_read_when_it_is_there ... ok
+test session::tests::the_shape_of_the_columns_is_read_from_the_file ... ok
+test session::tests::the_shape_of_the_window_is_read_from_the_file ... ok
+test session::tests::the_shape_of_the_columns_is_written_and_read_again ... ok
+test session::tests::a_session_that_was_written_can_be_read_again ... ok
+test settings::tests::a_setting_shows_the_value_it_has_now ... ok
+test settings::tests::a_setting_that_is_not_a_list_has_no_list_to_open ... ok
+test settings::tests::a_number_stays_inside_its_range ... ok
+test settings::tests::a_kind_of_settings_shows_only_the_settings_of_that_kind ... ok
+test settings::tests::a_switch_is_flipped_and_says_what_it_is_now ... ok
+test settings::tests::a_value_that_is_outside_the_range_is_not_taken ... ok
+test settings::tests::the_list_of_choices_opens_and_the_choice_is_taken ... ok
+test settings::tests::the_page_is_drawn_with_a_search_box_and_a_tree ... ok
+test settings::tests::clicking_the_tree_picks_a_kind_of_settings ... ok
+test settings::tests::the_catalog_holds_the_settings_the_editor_has ... ok
+test settings::tests::the_kinds_of_settings_are_the_ones_that_have_settings ... ok
+test shortcuts::tests::clicking_the_key_of_a_command_is_under_the_cursor ... ok
+test shortcuts::tests::the_id_of_a_command_is_what_is_searched_for_too ... ok
+test shortcuts::tests::the_key_of_the_picked_command_is_changed ... ok
+test settings::tests::the_pick_stays_inside_the_list ... ok
+test shortcuts::tests::the_page_lists_the_commands_of_the_editor ... ok
+test shortcuts::tests::the_pick_walks_through_the_list ... ok
+test shortcuts::tests::writing_in_the_search_box_narrows_the_list_down ... ok
+test sidebar::tests::a_button_that_does_not_fit_is_left_out ... ok
+test sidebar::tests::a_directory_is_told_from_a_file ... ok
+test sidebar::tests::a_narrow_title_bar_reserves_space_for_its_title ... ok
+test sidebar::tests::clicking_a_row_of_the_tree_opens_the_file ... ok
+test sidebar::tests::the_button_under_the_point_is_the_one_that_was_pressed ... ok
+test sidebar::tests::the_buttons_of_the_title_bar_come_from_the_right ... ok
+test sidebar::tests::the_file_has_a_mark_that_says_what_kind_of_file_it_is ... ok
+test sidebar::tests::the_name_of_the_file_starts_after_its_mark ... ok
+test settings::tests::the_search_box_can_be_emptied ... ok
+test settings::tests::the_theme_is_one_of_the_themes_the_editor_has ... ok
+test sidebar::tests::the_rows_of_the_tree_are_under_each_other ... ok
+test settings::tests::writing_in_the_search_box_narrows_the_list_down ... ok
+test sidebar::tests::the_row_that_was_clicked_is_the_one_under_the_point ... ok
+test sidebar::tests::the_rows_that_do_not_fit_are_left_out ... ok
+test smart_edit::tests::a_quote_inside_a_word_is_not_paired ... ok
+test smart_edit::tests::an_opening_delimiter_inserts_its_pair ... ok
+test smart_edit::tests::enter_between_braces_makes_an_indented_blank_line ... ok
+test smart_edit::tests::enter_keeps_the_current_indentation ... ok
+test status_bar::tests::an_empty_bar_says_nothing ... ok
+test status_bar::tests::the_bar_is_drawn_at_the_bottom_of_the_window ... ok
+test settings::tests::the_search_looks_at_the_name_of_the_setting_too ... ok
+test symbol_panel::tests::the_panel_starts_with_the_index_being_built ... ok
+test symbol_panel::tests::a_name_that_is_not_there_is_said_out_loud ... ok
+test symbol_panel::tests::the_symbols_are_picked_one_after_the_other ... ok
+test tab_menu::tests::keyboard_selection_stays_inside_the_menu ... ok
+test symbol_panel::tests::the_escape_key_closes_the_panel ... ok
+test symbol_panel::tests::the_enter_key_opens_the_symbol_that_is_picked ... ok
+test task::tests::a_command_line_is_split_into_the_program_and_its_arguments ... ok
+test task::tests::a_quote_that_is_not_closed_is_said_out_loud ... ok
+test symbol_panel::tests::the_panel_says_how_many_symbols_it_found ... ok
+test symbol_panel::tests::the_symbols_of_the_project_are_in_the_panel ... ok
+test task::tests::a_task_that_cannot_be_started_is_refused ... ok
+test task::tests::an_empty_command_has_no_program ... ok
+test symbol_panel::tests::the_text_filters_the_symbols ... ok
+test task::tests::the_build_command_is_the_one_the_manifest_says ... ok
+test task::tests::the_shell_of_the_machine_is_the_shell_of_the_machine ... ok
+test task::tests::what_is_in_quotes_is_one_argument ... ok
+test task::tests::a_task_that_does_not_take_input_says_so ... ok
+test tests::a_broken_size_in_the_workspace_is_named_and_the_size_of_the_user_is_used ... ok
+test task::tests::a_task_says_what_it_has_to_say ... ok
+test task::tests::what_the_editor_says_is_in_what_the_task_has_said ... ok
+test task::tests::a_task_that_takes_input_reads_what_is_written_to_it ... ok
+test tests::a_click_that_is_not_on_the_menu_closes_it ... ok
+test tests::a_breakpoint_follows_the_line_that_was_added_above_it ... ok
+test task::tests::a_task_that_fails_says_so ... ok
+test tests::a_code_action_that_only_runs_a_command_says_so ... ok
+test tests::a_command_of_a_row_that_is_not_there_is_said ... ok
+test tests::a_command_that_belongs_to_nobody_is_not_run_by_the_host ... ok
+test tests::a_change_that_is_outside_the_file_is_refused_and_the_reason_is_said ... ok
+test tests::a_caret_inside_a_character_is_moved_back_to_its_start ... ok
+test tests::a_command_that_is_not_written_is_not_run ... ok
+test tests::a_caret_that_is_not_next_to_a_bracket_finds_none ... ok
+test tests::a_command_that_needs_something_it_does_not_have_says_why ... ok
+test tests::a_command_that_is_picked_in_the_panel_runs ... ok
+test tests::a_double_click_does_not_immediately_close_an_explorer_directory ... ok
+test git::tests::the_root_of_a_repository_is_the_folder_with_the_git_directory ... ok
+test tests::a_condition_that_is_written_is_remembered ... ok
+test tests::a_column_that_shows_nothing_is_left_out_of_the_shape ... ok
+test tests::a_file_that_cannot_be_read_is_not_changed ... ok
+test git::tests::a_commit_with_nothing_staged_says_so ... ok
+test tests::a_definition_answer_opens_its_file_at_the_reported_line ... ok
+test tests::a_file_of_keys_that_names_a_command_that_is_not_there_is_said_out_loud ... ok
+test tests::a_file_that_is_not_open_is_changed_on_the_disk ... ok
+test tests::a_degraded_file_can_still_be_edited_and_saved ... ok
+test tests::a_file_that_is_not_open_is_written ... ok
+test tests::a_file_that_is_not_there_is_not_written ... ok
+test tests::a_file_of_the_session_that_is_gone_is_left_out_and_named ... ok
+test tests::a_file_that_changed_on_disk_is_asked_about ... ok
+test tests::a_file_that_is_open_is_not_written_from_the_outside ... ok
+test tests::a_file_that_does_not_hold_the_text_any_more_is_not_changed ... ok
+test tests::a_file_that_is_asked_about_is_not_asked_about_twice ... ok
+test tests::a_folder_of_the_workspace_that_is_not_there_is_said_to_be_missing ... ok
+test tests::a_folder_can_be_added_to_the_workspace ... ok
+test tests::a_file_that_is_already_open_comes_to_the_front_instead ... ok
+test tests::a_folder_can_be_taken_out_of_the_workspace ... ok
+test tests::a_folder_that_is_not_an_extension_is_not_installed_and_the_reason_is_said ... ok
+test tests::a_file_over_the_limit_is_not_parsed_at_all ... ok
+test tests::a_folder_that_is_not_there_is_not_added_to_the_workspace ... ok
+test tests::a_file_within_the_limit_is_highlighted ... ok
+test tests::a_host_that_cannot_be_started_says_why ... ok
+test tests::a_key_that_carries_a_character_is_read_from_it ... ok
+test tests::a_key_the_window_could_not_name_is_read_from_its_code ... ok
+test tests::a_key_is_given_to_a_command_on_the_page_of_the_keys ... FAILED
+test tests::a_file_that_is_opened_later_is_drawn_at_the_size_of_the_window ... ok
+test tests::a_file_without_a_server_is_not_asked_to_format_on_type ... ok
+test tests::a_menu_entry_that_is_not_the_extensions_own_is_refused ... ok
+test tests::a_name_that_is_not_changed_is_not_sent_to_the_server ... ok
+test tests::a_hit_condition_that_is_written_is_remembered ... ok
+test tests::a_panel_that_is_open_takes_every_key ... ok
+test tests::a_line_starts_at_one ... ok
+test tests::a_place_with_no_name_says_that_there_is_none ... ok
+test tests::a_launch_file_that_cannot_be_read_is_said_out_loud ... ok
+test git::tests::the_commits_of_the_repository_are_known ... ok
+test tests::a_line_without_a_breakpoint_has_no_condition_to_ask_for ... ok
+test tests::a_panel_does_not_open_over_another_one ... ok
+test git::tests::a_branch_can_be_made_and_gone_to ... ok
+test tests::a_formatting_answer_for_another_text_is_not_put_in ... ok
+test tests::a_place_past_the_end_of_the_file_is_brought_inside_it ... ok
+test git::tests::a_changed_file_is_in_the_status ... ok
+test tests::a_project_without_a_file_runs_the_one_that_is_open ... ok
+test git::tests::a_commit_takes_the_changes_out_of_the_status ... ok
+test git::tests::a_staged_file_is_staged_in_the_status ... ok
+test git::tests::the_branches_of_the_repository_are_known ... ok
+test git::tests::the_diff_of_a_file_says_what_changed ... ok
+test tests::a_project_without_a_workspace_gets_one_of_its_own ... ok
+test tests::a_row_without_a_command_says_so_when_it_is_pressed ... ok
+test tests::a_rename_that_waits_takes_every_key ... ok
+test tests::a_rename_that_waits_is_a_modal_box ... ok
+test tests::a_second_format_request_is_not_sent_while_one_is_on_its_way ... ok
+test tests::a_rename_that_is_cancelled_changes_nothing ... ok
+test tests::a_rename_that_does_not_fit_the_file_is_not_put_in ... ok
+test tests::a_rename_answer_for_another_text_is_not_put_in ... ok
+test tests::a_rename_of_a_file_that_is_not_open_goes_to_the_disk ... ok
+test tests::a_region_that_is_folded_hides_its_lines ... ok
+test tests::a_submitted_agent_question_is_cleared_even_when_the_endpoint_cannot_start ... ok
+test tests::a_setting_the_editor_does_not_know_is_named ... ok
+test tests::a_subdirectory_that_is_clicked_open_stays_open ... ok
+test tests::a_rename_waits_for_the_user_to_say_yes ... ok
+test tests::a_view_with_nothing_in_it_says_so ... ok
+test tests::a_view_that_is_not_there_is_refused ... ok
+test tests::a_workspace_that_cannot_be_read_says_why ... ok
+test tests::a_workspace_file_is_not_opened_as_a_text_file ... ok
+test git::tests::another_branch_can_be_went_to ... ok
+test tests::a_workspace_file_that_is_opened_names_the_folders_of_the_project ... ok
+test tests::adding_a_caret_at_the_edge_of_the_document_does_nothing ... ok
+test tests::a_workspace_without_a_size_leaves_the_size_of_the_user_alone ... ok
+test tests::an_application_without_a_file_starts_on_an_empty_document ... ok
+test tests::adding_a_caret_below_gives_every_caret_a_neighbour ... ok
+test tests::an_editor_that_is_not_in_development_mode_writes_no_log ... ok
+test tests::an_empty_agent_question_is_not_sent ... ok
+test tests::a_request_that_is_on_its_way_is_not_replaced_by_a_new_one ... ok
+test tests::a_search_in_a_workspace_looks_in_every_root ... ok
+test tests::a_search_without_a_workspace_looks_in_the_project_of_the_open_file ... ok
+test tests::acp_snapshot_updates_can_be_approved_in_the_editor ... ok
+test tests::a_preview_replaces_only_a_clean_unpinned_preview ... ok
+test tests::an_empty_extensions_section_says_where_to_put_one ... ok
+test tests::a_session_that_cannot_be_written_is_said_out_loud ... ok
+test tests::a_tab_without_changes_is_closed_without_a_question ... ok
+test git::tests::the_remotes_of_the_repository_are_known ... ok
+test tests::a_window_with_no_place_for_a_session_writes_nothing ... ok
+test git::tests::a_staged_file_can_be_taken_out_of_the_staging_area ... ok
+test tests::a_second_task_is_not_started_while_one_is_running ... ok
+test tests::an_extension_that_cannot_be_read_is_named_in_the_section ... ok
+test tests::a_workspace_that_is_opened_on_the_command_line_is_the_tree_of_the_window ... ok
+test tests::an_extension_does_not_put_its_button_on_a_section_of_the_editor ... ok
+test tests::an_extension_is_switched_off_and_the_switch_is_remembered ... ok
+test tests::an_extension_that_is_already_installed_is_not_installed_again ... ok
+test tests::an_extension_is_installed_and_its_command_comes_with_it ... ok
+test tests::an_extension_in_a_package_is_installed_and_its_command_comes_with_it ... ok
+test tests::an_empty_condition_takes_the_condition_away ... ok
+test tests::an_empty_expression_is_not_asked_about ... ok
+test tests::an_edit_marks_the_tab_as_changed ... ok
+test tests::a_server_that_cannot_format_on_type_is_not_asked_again ... ok
+test git::tests::what_a_commit_changed_is_known ... ok
+test tests::clicking_a_thing_of_the_menu_runs_the_command_of_that_thing ... ok
+test tests::an_extension_that_is_switched_off_takes_its_button_with_it ... ok
+test tests::an_extension_is_taken_away_and_its_command_goes_with_it ... ok
+test tests::clicking_an_activity_picks_the_section_of_the_side_bar ... ok
+test tests::clicking_the_ai_activity_opens_and_focuses_the_conversation ... ok
+test tests::an_extension_that_is_switched_off_takes_its_command_with_it ... ok
+test tests::another_panel_does_not_open_over_the_console ... ok
+test tests::a_task_and_the_terminal_keep_independent_output ... ok
+test tests::clicking_the_title_of_the_menu_that_is_open_closes_it ... ok
+test tests::escape_closes_the_find_bar ... ok
+test tests::empty_tool_sections_offer_real_commands_instead_of_dead_text ... ok
+test tests::clicking_the_view_of_an_extension_asks_the_host_to_load_it ... ok
+test tests::closing_the_last_tab_leaves_an_empty_editor ... ok
+test tests::an_on_type_answer_for_another_text_is_not_put_in ... ok
+test tests::clicking_in_a_column_gives_it_the_keyboard ... ok
+test tests::explorer_file_operations_create_rename_and_delete_inside_the_project ... ok
+test tests::hover_text_accepts_the_legacy_array_shape ... ok
+test tests::closing_all_never_discards_a_file_when_saving_fails ... ok
+test tests::hover_answers_accept_markup_content_and_escape_closes_them ... ok
+test tests::explorer_creates_a_folder_and_refuses_to_overwrite_it ... ok
+test tests::clicking_a_folder_of_the_path_makes_the_file_tree_look_at_it ... ok
+test tests::closing_a_tab_with_unsaved_changes_asks_first ... ok
+test tests::clicking_the_map_jumps_to_that_part_of_the_file ... ok
+test tests::clicking_the_close_button_of_a_tab_closes_it ... ok
+test tests::clicking_a_folder_of_the_path_keeps_the_folders_above_it ... ok
+test tests::clicking_the_file_of_the_path_says_that_it_is_open ... ok
+test tests::clicking_a_tab_brings_it_to_the_front ... ok
+test tests::holding_shift_extends_the_selection_to_the_line_below ... ok
+test tests::opening_the_agent_panel_gives_its_input_the_keyboard ... ok
+test tests::problems_are_grouped_by_file_and_open_the_reported_line ... ok
+test tests::picking_the_same_activity_again_hides_the_side_bar ... ok
+test tests::pressing_the_button_of_a_view_runs_its_command ... ok
+test tests::reference_answers_become_clickable_search_results ... ok
+test tests::closing_a_tab_brings_another_one_to_the_front ... ok
+test git::tests::what_is_here_can_be_pushed_to_the_remote ... ok
+test tests::recent_projects_are_restored_for_the_empty_explorer ... ok
+test tests::leaving_search_from_the_activity_bar_releases_the_keyboard ... ok
+test tests::explorer_copy_move_and_refresh_preserve_open_dirty_files ... ok
+test tests::opening_a_file_writes_the_session_when_there_is_a_place_for_it ... ok
+test tests::opens_a_file_into_the_buffer ... ok
+test tests::every_column_shows_the_breakpoints_of_its_own_file ... ok
+test tests::reloading_throws_the_changes_in_the_buffer_away ... ok
+test tests::opening_a_file_inside_the_tree_keeps_the_folders_above_it ... ok
+test tests::each_column_has_its_own_file ... ok
+test tests::resuming_puts_the_caret_and_the_scroll_back ... ok
+test tests::saving_over_a_change_writes_the_buffer_to_the_file ... ok
+test tests::search_results_are_grouped_by_file ... ok
+test tests::selecting_every_match_gives_every_match_a_caret ... ok
+test tests::only_the_edited_tab_is_marked_as_changed ... ok
+test tests::source_control_commit_input_does_not_need_the_old_git_panel ... ok
+test tests::saving_the_changes_closes_the_tab_and_writes_the_file ... ok
+test tests::opening_a_second_file_gives_a_second_tab ... ok
+test tests::saving_refuses_to_overwrite_a_file_that_changed_on_disk ... ok
+test tests::the_adapter_is_not_asked_without_a_session ... ok
+test tests::source_control_groups_staged_and_unstaged_changes ... ok
+test tests::panel_dimensions_centering_and_file_pins_are_restored ... ok
+test tests::saving_writes_the_buffer_back_to_the_file ... ok
+test tests::the_agent_input_edits_text_and_escape_returns_the_keyboard ... ok
+test tests::switching_bottom_tabs_preserves_the_console_draft_without_capturing_input ... ok
+test tests::raising_the_limit_brings_the_colours_back ... ok
+test tests::navigation_history_goes_back_and_forward_between_files ... ok
+test tests::the_agent_panel_is_opened_and_closed_with_its_key ... ok
+test tests::the_body_never_scrolls_past_the_end_of_the_document ... ok
+test tests::the_agent_panel_is_closed_until_it_is_opened ... ok
+test tests::the_box_goes_away_when_the_renaming_is_cancelled ... ok
+test tests::the_box_that_asks_for_the_name_takes_the_keys ... ok
+test tests::the_bottom_panel_restores_its_tab_size_and_visibility ... ok
+test tests::resuming_a_session_opens_its_files_in_its_columns ... ok
+test tests::reopening_a_closed_tab_returns_to_its_file ... ok
+test tests::the_caret_moves_a_visual_line_at_a_time ... ok
+test tests::the_button_of_an_extension_is_in_the_title_bar_of_its_view ... ok
+test tests::the_caret_stays_on_screen_when_it_leaves_the_view ... ok
+test tests::resuming_keeps_the_columns_of_the_window ... ok
+test tests::the_column_selection_grows_with_every_press ... ok
+test tests::the_column_selection_is_over_when_the_keys_are_let_go ... ok
+test tests::the_code_action_key_is_only_alt_and_enter ... ok
+test tests::the_code_action_key_says_when_there_is_no_server ... ok
+test tests::text_typed_for_search_is_shown_in_the_side_bar ... ok
+test tests::the_column_selection_takes_the_same_column_on_two_lines ... ok
+test tests::the_column_selection_needs_the_three_keys ... ok
+test tests::the_command_of_a_row_is_run ... ok
+test tests::the_command_box_takes_every_key_while_it_is_open ... ok
+test tests::the_command_box_asks_for_a_command_and_remembers_it ... ok
+test tests::the_command_of_an_extension_without_a_program_says_that_it_cannot_run ... ok
+test tests::the_command_of_an_extension_is_in_the_command_table ... ok
+test tests::the_command_of_an_extension_is_in_the_panel ... ok
+test tests::the_command_of_an_extension_without_a_host_says_that_there_is_none ... ok
+test tests::the_caret_is_moved_where_the_host_says ... ok
+test tests::the_console_says_why_it_cannot_open_without_a_session ... ok
+test tests::the_console_takes_the_keys_while_it_is_open ... ok
+test tests::the_change_of_another_file_is_one_undo ... ok
+test tests::the_developer_panel_says_what_the_editor_is_made_of ... ok
+test tests::the_developer_key_opens_the_panel_that_shows_the_inside ... ok
+test tests::the_developer_panel_says_that_the_editor_is_not_in_development_mode ... ok
+test tests::the_breakpoint_in_the_margin_says_how_many_times_it_was_hit ... ok
+test tests::the_build_key_says_when_there_is_nothing_to_build ... ok
+test tests::the_bracket_next_to_the_caret_is_found ... ok
+test tests::the_build_key_is_only_control_and_shift_with_b ... ok
+test tests::the_escape_key_cancels_the_column_selection ... ok
+test tests::the_column_of_a_change_counts_characters ... ok
+test tests::the_caret_opens_the_region_it_is_in ... ok
+test tests::the_development_mode_writes_what_the_editor_says ... ok
+test tests::the_configuration_of_the_project_says_how_the_program_starts ... ok
+test tests::the_condition_key_asks_for_the_condition_of_the_breakpoint ... ok
+test tests::the_empty_explorer_opens_a_folder_and_keeps_its_root ... ok
+test tests::the_breakpoints_of_a_file_that_is_opened_again_follow_the_text ... ok
+test tests::the_condition_and_the_hit_condition_do_not_take_each_other_away ... ok
+test tests::the_escape_key_closes_the_menu_of_the_bar ... ok
+test tests::the_escape_key_closes_the_developer_panel ... ok
+test tests::the_command_makes_the_text_bigger_and_the_size_is_remembered ... FAILED
+test tests::the_command_of_the_symbols_opens_the_panel ... ok
+test tests::the_column_goes_away_when_its_last_tab_is_closed ... ok
+test tests::the_extensions_are_read_again_when_they_are_reloaded ... ok
+test tests::the_escape_key_closes_the_output_of_the_task ... ok
+test tests::the_extensions_section_lists_what_is_installed ... ok
+test tests::the_escape_key_closes_the_panel_of_the_commands ... ok
+test tests::the_extension_of_the_project_is_not_taken_away ... ok
+test tests::the_format_key_is_only_the_key_with_alt_and_shift ... ok
+test tests::the_close_tab_key_closes_the_tab_that_is_in_front ... ok
+test tests::the_extensions_section_says_that_an_extension_brings_a_view ... ok
+test tests::the_find_bar_takes_the_keys_while_it_is_open ... ok
+test tests::the_find_key_opens_the_find_bar ... ok
+test tests::the_editor_says_what_a_rename_is_about_to_change ... ok
+test tests::the_edits_of_a_code_action_go_into_the_buffer ... ok
+test git::tests::a_branch_on_a_remote_is_gone_to_by_a_local_branch_that_follows_it ... ok
+test tests::the_host_is_started_again_when_the_extensions_are_reloaded ... ok
+test tests::the_escape_key_closes_the_panel_of_the_search ... ok
+test tests::the_expression_box_takes_the_keys_that_are_typed ... ok
+test tests::the_file_tree_lists_the_files_of_the_folder ... ok
+test tests::the_keys_walk_through_the_menu_of_the_bar ... ok
+test tests::the_keyboard_walks_through_the_activities ... ok
+test tests::the_escape_key_closes_the_panel_of_the_symbols ... ok
+test tests::the_file_tree_shows_the_folder_of_the_open_file ... ok
+test tests::the_edits_of_a_code_action_go_into_the_file_they_were_asked_about ... ok
+test tests::the_enter_key_sends_the_line_to_the_shell ... ok
+test tests::the_list_of_actions_goes_away_when_it_is_cancelled ... ok
+test tests::the_list_of_actions_is_picked_with_the_arrow_keys ... ok
+test tests::the_escape_key_gives_the_keyboard_back_to_the_document ... ok
+test tests::the_menu_of_the_bar_opens_and_holds_the_commands_of_the_editor ... ok
+test tests::the_name_under_the_caret_is_used_when_the_server_cannot_be_asked ... ok
+test tests::the_keys_of_the_file_are_in_force_when_the_editor_starts ... ok
+test tests::the_format_key_says_when_there_is_no_server ... ok
+test tests::the_names_of_the_adapter_go_into_the_console ... ok
+test tests::the_formatting_answer_goes_into_the_buffer ... ok
+test tests::the_next_match_walks_through_the_matches ... ok
+test tests::the_names_of_an_old_text_are_thrown_away ... ok
+test tests::the_host_that_is_running_knows_about_the_extension_that_was_just_installed ... ok
+test tests::the_output_panel_takes_the_room_at_the_bottom ... ok
+test tests::the_palette_key_opens_the_panel_of_the_commands ... ok
+test tests::the_page_of_the_keys_lists_the_commands_with_their_keys ... ok
+test tests::the_line_numbers_are_the_numbers_of_the_lines_of_the_document ... ok
+test tests::the_map_is_built_again_when_the_text_changed ... ok
+test tests::the_panel_of_the_symbols_does_not_open_without_a_file ... ok
+test tests::the_output_of_the_task_is_collected ... ok
+test tests::the_numbers_of_the_lines_stay_on_their_lines_when_the_text_is_bigger ... ok
+test tests::the_on_type_answer_goes_into_the_buffer ... ok
+test tests::the_panel_of_the_search_takes_the_keys_while_it_is_open ... ok
+test tests::the_picker_can_be_closed_without_starting_anything ... ok
+test tests::a_git_branch_can_be_made_from_the_panel ... ok
+test tests::the_picker_lists_the_configurations_and_starts_the_one_that_is_picked ... ok
+test tests::the_place_of_a_breakpoint_is_released_when_it_is_taken_away ... ok
+test tests::the_panel_of_the_symbols_takes_the_keys_while_it_is_open ... ok
+test tests::the_reason_the_adapter_gave_is_said_out_loud ... ok
+test tests::the_path_of_the_file_that_is_open_is_said_above_the_text ... ok
+test tests::the_path_of_the_file_in_front_is_the_one_that_is_shown ... ok
+test tests::the_rename_key_is_only_the_f2_key ... ok
+test tests::the_reason_the_server_could_not_be_asked_is_said ... ok
+test tests::the_rename_key_says_when_there_is_no_server ... ok
+test tests::the_roots_of_a_workspace_cannot_be_changed_without_a_workspace ... ok
+test tests::the_rows_of_a_view_are_shown_in_the_side_bar ... ok
+test tests::the_rows_of_a_view_are_replaced_and_not_added_to ... ok
+test tests::the_rows_of_a_view_are_thrown_away_when_the_host_is_started_again ... ok
+test tests::the_settings_of_a_workspace_are_in_force ... ok
+test tests::the_settings_page_changes_the_limit_at_once ... ok
+test tests::the_settings_page_starts_on_the_values_in_force ... ok
+test tests::the_settings_page_takes_every_key_while_it_is_in_front ... ok
+test tests::an_empty_message_is_not_committed ... ok
+test tests::the_side_bar_can_be_hidden_and_shown_again ... ok
+test tests::the_search_key_opens_the_panel ... ok
+test tests::the_search_opens_the_place_that_is_picked ... ok
+test tests::the_place_of_a_column_is_kept_when_another_column_is_used ... ok
+test tests::the_session_says_where_the_caret_and_the_scroll_are ... ok
+test tests::the_shift_of_the_key_asks_for_the_hit_condition ... ok
+test tests::the_side_bar_says_how_many_times_the_breakpoint_was_hit ... ok
+test tests::the_size_cannot_be_changed_while_the_workspace_has_one ... ok
+test tests::the_side_bar_says_the_name_of_the_workspace ... ok
+test tests::the_git_state_line_says_which_branch_the_program_is_on ... ok
+test tests::the_size_of_the_user_is_in_force_again_when_the_workspace_lets_go ... FAILED
+test tests::the_status_bar_says_how_many_folders_the_workspace_has ... ok
+test tests::the_size_of_the_user_is_left_alone_when_the_workspace_has_one ... ok
+test tests::the_status_bar_says_which_workspace_is_open ... ok
+test tests::the_session_of_the_window_says_what_is_open ... ok
+test tests::the_status_is_written_to_the_log_once_per_change ... ok
+test tests::the_status_line_names_the_open_file ... ok
+test tests::the_status_bar_says_where_the_caret_is ... ok
+test tests::the_size_of_the_text_is_changed_in_the_page_and_the_limits_are_left_alone ... ok
+test tests::a_git_branch_can_be_gone_to_from_the_panel ... ok
+test tests::the_space_bar_goes_into_the_terminal_and_not_into_the_document ... ok
+test tests::the_symbols_of_a_workspace_are_all_in_the_panel ... ok
+test tests::the_status_line_says_how_many_regions_are_folded ... ok
+test tests::the_terminal_gives_the_keyboard_up_when_a_shortcut_is_pressed ... ok
+test tests::the_symbol_key_opens_the_panel ... ok
+test tests::the_view_of_an_extension_is_on_the_activity_bar ... ok
+test tests::the_symbol_is_opened_where_it_is_defined ... ok
+test tests::the_wheel_turned_towards_the_user_scrolls_down ... ok
+test git::tests::what_the_remote_has_can_be_brought_in ... ok
+test tests::the_view_of_an_extension_that_has_no_program_is_not_there_and_it_is_said ... ok
+test tests::the_text_is_replaced_in_the_files_that_were_found ... ok
+test tests::the_terminal_key_opens_the_terminal ... ok
+test tests::the_word_cursor_says_when_there_is_no_next_one ... ok
+test tests::the_word_cursor_takes_the_next_place_of_the_same_word ... ok
+test tests::there_is_no_text_to_replace_when_no_file_is_open ... ok
+test tests::the_workspace_is_written_back_into_its_own_file ... ok
+test tests::tool_sections_put_their_primary_actions_in_the_title_bar ... ok
+test tests::typing_writes_at_every_caret ... ok
+test tests::what_is_typed_does_not_go_into_the_document_while_the_activity_bar_has_the_keyboard ... ok
+test tests::the_git_panel_opens_and_shows_what_changed ... ok
+test tests::the_terminal_key_takes_the_keyboard_back ... ok
+test tests::the_text_of_the_file_that_is_open_is_replaced_and_it_is_dirty_afterwards ... ok
+test theme::builtin::tests::a_light_theme_has_a_light_ground ... ok
+test theme::builtin::tests::a_theme_that_stands_on_another_one_keeps_the_colors_of_the_ground ... ok
+test theme::builtin::tests::a_theme_that_is_not_there_is_the_first_one ... ok
+test theme::builtin::tests::the_text_of_the_document_takes_the_colors_of_the_scopes ... ok
+test tests::the_tree_of_a_workspace_does_not_follow_the_file_that_is_opened ... ok
+test theme::builtin::tests::every_theme_of_the_registry_has_an_id_and_a_name ... ok
+test tests::the_git_branch_command_opens_the_branches ... ok
+test theme::parse::tests::a_color_of_six_digits_is_read ... ok
+test theme::parse::tests::a_color_of_three_digits_is_read ... ok
+test theme::parse::tests::a_color_with_transparency_keeps_it ... ok
+test theme::parse::tests::a_comment_inside_a_string_is_not_a_comment ... ok
+test theme::parse::tests::a_comment_is_taken_out_of_a_theme_file ... ok
+test theme::parse::tests::a_file_that_is_not_a_theme_is_read_as_a_theme_without_colors ... ok
+test tests::the_text_of_another_file_that_is_open_is_changed_in_that_tab ... ok
+test tests::throwing_the_changes_away_closes_the_tab_and_leaves_the_file_alone ... ok
+test theme::parse::tests::a_rule_of_one_language_does_not_color_the_whole_kind ... ok
+test theme::parse::tests::a_theme_file_gives_the_colors_of_the_window ... ok
+test theme::parse::tests::something_that_is_not_a_color_is_nothing ... ok
+test theme::builtin::tests::the_theme_of_vs_code_has_the_colors_of_vs_code ... ok
+test theme::parse::tests::the_comma_at_the_end_of_an_object_is_taken_away ... ok
+test theme::parse::tests::the_comma_in_the_middle_of_an_object_stays ... ok
+test tests::without_a_debug_session_there_is_nothing_to_evaluate ... ok
+test theme::parse::tests::the_file_that_is_included_is_the_ground_the_theme_stands_on ... ok
+test theme::parse::tests::the_more_specific_rule_has_the_last_word ... ok
+test theme::parse::tests::the_rules_of_a_theme_give_the_text_its_colors ... ok
+test theme::scopes::tests::a_scope_names_the_kind_of_the_text_it_stands_for ... ok
+test theme::tests::the_kind_of_a_theme_is_taken_from_its_name ... ok
+test theme::scopes::tests::a_scope_that_only_begins_with_the_same_letters_is_not_a_match ... ok
+test user_settings::tests::a_file_that_is_not_there_leaves_the_settings_alone ... ok
+test user_settings::tests::a_file_that_cannot_be_read_is_named ... ok
+test theme::builtin::tests::the_theme_of_the_editor_is_the_first_one ... ok
+test user_settings::tests::the_file_is_written_the_way_vs_code_writes_it ... ok
+test user_settings::tests::a_setting_that_is_written_can_be_read_again ... ok
+test user_settings::tests::a_setting_the_editor_does_not_know_is_kept ... ok
+test theme::scopes::tests::the_more_specific_scope_wins ... ok
+test theme::scopes::tests::a_scope_the_editor_has_no_kind_for_names_nothing ... ok
+test tests::the_window_can_be_split_downwards ... ok
+test theme::tests::the_colors_of_the_text_are_the_color_of_the_kind ... ok
+test tests::the_window_can_be_split_into_two_columns ... ok
+test workspace_box::tests::a_box_with_nothing_in_it_picks_nothing ... ok
+test workspace_box::tests::a_new_box_picks_the_first_folder ... ok
+test workspace_box::tests::the_end_of_the_list_is_the_end ... ok
+test workspace_box::tests::the_folder_after_the_one_that_is_picked_is_picked ... ok
+test workspace_box::tests::a_box_with_one_folder_in_it_stays_where_it_is ... ok
+test workspace_box::tests::the_folder_before_the_one_that_is_picked_is_picked ... ok
+test workspace_file::tests::a_file_that_is_not_json_says_so ... ok
+test workspace_file::tests::a_file_whose_folders_are_not_an_array_says_so ... ok
+test user_settings::tests::the_settings_of_the_user_are_read_from_the_file ... ok
+test workspace_file::tests::a_file_without_folders_is_an_empty_workspace_and_not_a_mistake ... ok
+test workspace_file::tests::a_relative_path_is_taken_from_the_folder_of_the_file ... ok
+test workspace_file::tests::a_workspace_file_is_recognised_by_its_suffix ... ok
+test workspace_file::tests::a_folder_without_a_path_says_which_one_it_is ... ok
+test tests::the_git_branch_view_goes_back_to_the_changed_files ... ok
+test workspace_file::tests::a_workspace_that_cannot_be_read_says_where_it_is ... ok
+test workspace_file::tests::a_folder_can_be_added_to_the_workspace ... ok
+test workspace_file::tests::an_absolute_path_stays_where_it_is ... ok
+test workspace_file::tests::the_folders_of_the_file_are_read ... ok
+test workspace_file::tests::a_folder_can_be_taken_out_of_the_workspace ... ok
+test workspace_file::tests::a_workspace_is_written_and_read_again_the_same_way ... ok
+test workspace_file::tests::the_name_of_a_workspace_is_the_name_of_its_file ... ok
+test workspace_file::tests::the_name_of_a_folder_is_the_name_the_file_gives_it ... ok
+test workspace_file::tests::the_settings_of_the_file_are_read ... ok
+test workspace_file::tests::the_file_that_is_written_can_be_opened_as_a_workspace ... ok
+test workspace_file::tests::a_workspace_that_is_written_again_keeps_its_folders ... ok
+test tests::what_is_typed_goes_into_the_terminal_and_not_into_the_document ... ok
+test theme::builtin::tests::the_theme_of_the_editor_keeps_the_colors_the_editor_has_always_had ... ok
+test tests::the_git_push_says_so_when_there_is_no_remote ... ok
+test workspace_settings::tests::a_broken_size_of_the_workspace_falls_back_to_the_size_of_the_user ... ok
+test workspace_settings::tests::a_layer_without_a_size_leaves_the_size_alone ... ok
+test workspace_settings::tests::a_workspace_that_says_nothing_about_the_size_leaves_the_users_size ... ok
+test workspace_settings::tests::a_size_that_is_not_a_number_is_named ... ok
+test workspace_settings::tests::the_settings_the_editor_does_not_know_are_named ... ok
+test workspace_settings::tests::the_size_of_the_workspace_is_read_in_pixels ... ok
+test workspace_settings::tests::the_workspace_wins_over_the_user ... ok
+test workspace_settings::tests::without_a_workspace_the_size_of_the_user_is_in_force ... ok
+test zoom::tests::a_bigger_size_makes_the_text_and_the_line_bigger ... ok
+test tests::the_window_can_be_split_into_three_columns ... ok
+test zoom::tests::one_notch_is_a_tenth_of_the_size ... ok
+test workspace_file::tests::a_folder_that_is_already_there_is_not_added_again ... ok
+test zoom::tests::the_line_numbers_are_smaller_than_the_text ... ok
+test workspace_file::tests::a_folder_that_is_not_there_is_said_to_be_missing ... ok
+test zoom::tests::the_panel_offers_the_step_that_is_the_nearest_to_the_size ... ok
+test zoom::tests::the_size_can_be_made_the_usual_size_again ... ok
+test zoom::tests::the_size_cannot_be_taken_outside_the_range ... ok
+test zoom::tests::the_size_stays_inside_the_range ... ok
+test zoom::tests::the_usual_size_is_the_size_the_editor_has_always_had ... ok
+test workspace_file::tests::a_folder_that_is_not_there_is_not_added ... ok
+test tests::the_shape_of_the_window_is_remembered ... ok
+test tests::the_letter_u_says_so_when_there_is_nothing_to_unstage ... ok
+test tests::the_git_branch_view_shows_the_branches_and_the_remotes ... ok
+test tests::the_letter_s_stages_the_file_that_is_picked ... ok
+test tests::the_letter_l_shows_the_commits_of_the_repository ... ok
+test tests::the_git_push_is_asked_for_first ... ok
+test tests::the_letter_u_takes_the_file_out_of_the_staging_area ... ok
+test tests::the_space_bar_goes_into_the_message_of_the_commit ... ok
+test tests::the_panel_commits_what_was_staged ... ok
+
+failures:
+
+---- tests::a_key_is_given_to_a_command_on_the_page_of_the_keys stdout ----
+
+thread 'tests::a_key_is_given_to_a_command_on_the_page_of_the_keys' (2512) panicked at crates\platform\src\lib.rs:18983:9:
+assertion `left == right` failed: the command has the new key
+  left: None
+ right: Some("editor.format")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::the_command_makes_the_text_bigger_and_the_size_is_remembered stdout ----
+
+thread 'tests::the_command_makes_the_text_bigger_and_the_size_is_remembered' (57056) panicked at crates\platform\src\lib.rs:15212:9:
+got {
+    "editor.fontSize": 15.399999618530273
+}
+
+
+---- tests::the_size_of_the_user_is_in_force_again_when_the_workspace_lets_go stdout ----
+
+thread 'tests::the_size_of_the_user_is_in_force_again_when_the_workspace_lets_go' (11180) panicked at crates\platform\src\lib.rs:17067:9:
+the workspace let go
+
+
+failures:
+    tests::a_key_is_given_to_a_command_on_the_page_of_the_keys
+    tests::the_command_makes_the_text_bigger_and_the_size_is_remembered
+    tests::the_size_of_the_user_is_in_force_again_when_the_workspace_lets_go
+
+test result: FAILED. 941 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 14.03s
+
+error: test failed, to rerun pass `-p codeweaver-platform --lib`

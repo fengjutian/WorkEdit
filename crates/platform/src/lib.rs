@@ -3354,6 +3354,16 @@ impl NativeApplication {
     /// takes every key while it is in front: what is typed is typed into the
     /// page, not into the document behind it.
     fn handle_page_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
+        // A page that waits for a key takes the key first: the chords of the
+        // editor must not swallow the key a person is giving to a command.
+        if self
+            .shortcuts_page
+            .as_ref()
+            .is_some_and(|page| page.recording())
+        {
+            self.handle_the_shortcuts_page(key);
+            return true;
+        }
         if self.modifiers.control_key() {
             if is_comma(key) {
                 self.open_settings();
@@ -12567,6 +12577,7 @@ fn wanted_caret(buffer: &codeweaver_text::Buffer, caret: usize) -> Option<usize>
 /// the text: they are drawn around it. The strip is laid out here so that the
 /// place of a tab is worked out the same way twice — once to draw it, once to
 /// click it.
+#[allow(clippy::too_many_arguments)]
 fn push_the_chrome_of_a_column(
     scene: &mut FrameScene,
     viewport: Rect,
@@ -13654,6 +13665,7 @@ fn push_find_bar(
 }
 
 /// Draws one field of the find bar.
+#[allow(clippy::too_many_arguments)]
 fn push_find_field(
     scene: &mut FrameScene,
     viewport: Rect,
@@ -14303,6 +14315,7 @@ fn pick_folder_on_windows() -> Result<Option<PathBuf>, String> {
 }
 
 /// Draws the agent panel on the right of the window.
+#[allow(clippy::too_many_arguments)]
 fn push_agent_panel(
     scene: &mut FrameScene,
     size: Size,
@@ -17049,12 +17062,14 @@ mod tests {
         app.open_file(&file);
         assert_eq!(app.zoom.percent, 20.0 / 14.0 * 100.0, "the workspace says what the size is");
 
-        // The folder of the path is clicked on: the workspace lets go of the
-        // tree, and of the settings with it.
-        let folder = directory.join("first");
+        // The folder of the path is clicked on, and the tree of the workspace
+        // does not hold it: the workspace lets go of the tree, and of the
+        // settings with it.
+        let folder = directory.join("outside");
+        fs::create_dir_all(&folder).expect("the folder is there");
         let strip = breadcrumbs::Strip {
             crumbs: vec![breadcrumbs::Crumb {
-                label: "first".to_owned(),
+                label: "outside".to_owned(),
                 path: folder,
                 file: false,
                 rect: Rect::new(0.0, 0.0, 60.0, 20.0),
@@ -17068,6 +17083,39 @@ mod tests {
         assert_eq!(
             app.zoom.percent, 120.0,
             "the size of the user is in force again"
+        );
+    }
+
+    #[test]
+    fn the_workspace_stays_when_the_tree_holds_the_folder_already() {
+        let (directory, file) =
+            a_workspace_file_with_settings("workspace-keeps-tree", "{ \"editor.fontSize\": 20 }");
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.settings_path = Some(directory.join("user-settings.json"));
+        app.user_zoom = Zoom::of(120.0);
+        app.zoom = Zoom::of(120.0);
+        app.open_file(&file);
+
+        // The folder of the path is clicked on, and the tree of the workspace
+        // holds it already: the tree stays where it is, and the workspace
+        // stays with it. The size of the workspace is still the one in force.
+        let folder = directory.join("first");
+        let strip = breadcrumbs::Strip {
+            crumbs: vec![breadcrumbs::Crumb {
+                label: "first".to_owned(),
+                path: folder,
+                file: false,
+                rect: Rect::new(0.0, 0.0, 60.0, 20.0),
+            }],
+            separators: Vec::new(),
+            dots: None,
+        };
+        app.go_to_the_place_of_the_path(&strip, Point { x: 10.0, y: 10.0 });
+
+        assert!(app.open_workspace.is_some(), "the workspace stays");
+        assert_eq!(
+            app.zoom.percent, 20.0 / 14.0 * 100.0,
+            "the size of the workspace is still the one in force"
         );
     }
 

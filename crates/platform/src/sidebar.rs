@@ -260,6 +260,7 @@ fn kind_of(action: &Action) -> Option<file_icons::Kind> {
 }
 
 /// Draws the section: its title, the buttons of its title, and its rows.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     scene: &mut FrameScene,
     viewport: Rect,

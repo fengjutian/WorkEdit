@@ -78,9 +78,23 @@ entity.name.namespace        → 模块
 对照表在 `theme/scopes.rs`，规则按**从具体到笼统**排列：`entity.name.type.class`
 说是构造函数，它比 `entity.name.type` 具体，所以它先说。
 
-一个种类只有一个颜色，所以规则里**最具体的那条说了算**：`variable.other.enummember`
-比 `variable` 具体，它给枚举成员的颜色就盖过普通变量的颜色。这跟 VS Code 的算法
-是一样的。
+一个种类只有一个颜色，而一个主题里有成百上千条规则，所以每种**种类**都要有
+一个**代表 scope**（`scopes::CANONICAL`）：关键字是 `keyword`，运算符是
+`keyword.operator`，数字是 `constant.numeric`，常量是 `variable.other.constant`……
+
+一条规则只有在它的 scope 是代表 scope 的**前缀**时才给这个种类上色；好几条都
+算数时，**最长**的那条说了算，一样长时**写在后面的**那条说了算。这正是 VS Code
+给一个 token 找颜色的办法：按 token 的 scope 找主题里最长的那条前缀规则。编辑器
+只是把「token 的 scope」换成了「种类的代表 scope」。
+
+代表 scope 取的是**一族 scope 的根**，不是某一种语言的：`keyword` 而不是
+`keyword.control.flow`，`variable` 而不是 `variable.language.wildcard.java`。
+一条只说一种语言的规则（Java 的通配符导入、CSS 的 class）并不在说整个种类，
+不这样的话，一份给很多语言写的主题会让其中一条规则把所有关键字都染成它自己的
+颜色——Dark Modern 里那条 Java 规则原本就把关键字染成了 `#d4d4d4`。
+
+代价是有的种类拿不到颜色：VS Code 的主题没有为标点写规则，标点就用正文颜色，
+这跟 VS Code 一样。
 
 ## 默认主题是哪个
 

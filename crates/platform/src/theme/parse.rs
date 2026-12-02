@@ -84,7 +84,7 @@ pub fn strip_comments(text: &str) -> String {
                 Some('*') => {
                     chars.next();
                     let mut previous = '\0';
-                    while let Some(next) = chars.next() {
+                    for next in chars.by_ref() {
                         if previous == '*' && next == '/' {
                             break;
                         }
@@ -131,7 +131,7 @@ pub fn strip_trailing_commas(text: &str) -> String {
             // that is not a space is the end of the object.
             let mut ahead = chars.clone();
             let mut next_is_end = false;
-            while let Some(next) = ahead.next() {
+            for next in ahead.by_ref() {
                 if next.is_whitespace() {
                     continue;
                 }
@@ -245,15 +245,15 @@ where
 
     let window = Window::from_colors(&colors);
     let text_colors = token_colors(&rules);
-    Theme {
-        id: id.to_owned(),
-        label: label.to_owned(),
+    Theme::new(
+        id,
+        label,
         kind,
-        palette: Palette {
+        Palette {
             window,
             text: crate::theme::Text::from_colors(&text_colors, &window),
         },
-    }
+    )
 }
 
 /// Gathers the colors and the rules of a theme file, and of the files it

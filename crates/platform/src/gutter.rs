@@ -81,6 +81,7 @@ pub fn lines(
 ///
 /// The numbers are right-aligned: the ones of a long line end where the ones
 /// of a short line end, so that the eye can follow the column.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     scene: &mut FrameScene,
     viewport: Rect,

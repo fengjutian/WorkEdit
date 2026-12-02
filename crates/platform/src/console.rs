@@ -330,6 +330,7 @@ fn first_shown(suggestions: &[CompletionItem], picked: usize) -> usize {
 ///
 /// `output` is what the adapter has said, the oldest first; the newest lines
 /// are the ones next to the line that is typed into.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     scene: &mut FrameScene,
     viewport: Rect,
