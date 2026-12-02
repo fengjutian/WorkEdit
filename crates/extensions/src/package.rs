@@ -89,6 +89,7 @@ pub fn install_from_zip(
 /// is, and a person has to look at it.
 fn where_the_manifest_is(archive: &mut ZipArchive<File>) -> Result<(usize, String), String> {
     let mut found: Vec<(usize, String)> = Vec::new();
+    let mut buried: Vec<String> = Vec::new();
     for index in 0..archive.len() {
         let (name, is_dir) = {
             let entry = archive
@@ -107,11 +108,21 @@ fn where_the_manifest_is(archive: &mut ZipArchive<File>) -> Result<(usize, Strin
         }
         let path = the_path_of(&name)?;
         let Some(prefix) = the_prefix_of_the_manifest(&path) else {
+            // The name of the manifest is right, but it sits deeper than the
+            // shapes this editor knows: that is worth saying, because the
+            // package does hold an extension.
+            if path.ends_with(FILE_NAME) {
+                buried.push(path);
+            }
             continue;
         };
         found.push((index, prefix));
     }
     match found.len() {
+        0 if !buried.is_empty() => Err(format!(
+            "包里的 {FILE_NAME} 藏得太深（{}）：清单要在包的根，或者根下的一个文件夹里",
+            buried.join("、")
+        )),
         0 => Err(format!("包里没有 {FILE_NAME}：这不是一个扩展的包")),
         1 => Ok(found.remove(0)),
         _ => {
@@ -366,6 +377,19 @@ mod tests {
 
         let said = install_from_zip(&package, &folder, &[]).expect_err("the manifest is not whole");
         assert!(said.contains("name"), "got {said}");
+        assert!(!folder.join("my-tool").exists(), "nothing was written");
+    }
+
+    #[test]
+    fn a_package_whose_manifest_is_too_deep_says_where_it_is() {
+        let package = a_package(
+            "extensions-package-deep-manifest",
+            &[("my-tool/lib/extension.json", a_manifest())],
+        );
+        let folder = scratch_dir("extensions-package-deep-manifest-target");
+
+        let said = install_from_zip(&package, &folder, &[]).expect_err("it is too deep");
+        assert!(said.contains("藏得太深"), "got {said}");
         assert!(!folder.join("my-tool").exists(), "nothing was written");
     }
 
