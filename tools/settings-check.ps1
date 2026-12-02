@@ -1,17 +1,21 @@
-# The window-level check of the settings panel: the sizes at which the
-# highlighter gives up, and the fact that changing them takes effect at once.
+# The window-level check of the settings page: the settings are a tab of the
+# editor, the way the settings of VS Code are, and what they say takes effect
+# at once.
 #
 # The check opens a file that is bigger than the default limit, so the editor
-# starts by refusing to colour it. The panel is then opened, the limit is
-# raised by one step, and the file is coloured again.
+# starts by refusing to colour it. The settings are then opened, the limit is
+# raised in the page, the tab of the settings is closed, and the file is
+# coloured again.
 #
 # What the check proves, in the window and not in a unit test:
 #
-# 1. Ctrl+, opens the panel: the window is dimmed under it, and the panel
-#    itself is drawn with its settings on it.
-# 2. Raising the limit by one step brings the colours back: the text of the
+# 1. Ctrl+, opens the settings as a tab: the strip of tabs gains a tab, and
+#    the page is drawn in the column under it.
+# 2. The window is not dimmed under the settings: the settings are a page of
+#    the editor, not a panel over it.
+# 3. Raising the limit in the page brings the colours back: the text of the
 #    document has coloured pixels in it that it did not have before.
-# 3. Enter closes the panel: the window is not dimmed any more.
+# 4. The tab of the settings is closed again, and the document is in front.
 #
 # The keys are injected into the system, the way a keyboard would, because the
 # window reads the state of the modifiers from the keyboard itself: a message
@@ -25,7 +29,7 @@ $logs = Join-Path $root '.dev-logs'
 $work = Join-Path $logs 'settings'
 $big = Join-Path $work 'big.rs'
 $shotBefore = Join-Path $logs 'settings-before.png'
-$shotPanel = Join-Path $logs 'settings-panel.png'
+$shotPanel = Join-Path $logs 'settings-page.png'
 $shotAfter = Join-Path $logs 'settings-after.png'
 $report = Join-Path $logs 'settings-check.json'
 
@@ -38,7 +42,7 @@ public class Win32 {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")] public static extern uint ThreadOfWindow(IntPtr h, IntPtr pid);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder text, int max);
+  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder text, int max);
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
@@ -48,7 +52,7 @@ public class Win32 {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int command);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -94,8 +98,20 @@ $SWP_SHOWWINDOW = 0x0040
 # The keys the check presses.
 $VK_CONTROL = 0x11
 $VK_COMMA = 0xBC
+$VK_DOWN = 0x28
 $VK_RIGHT = 0x27
+$VK_W = 0x57
 $VK_RETURN = 0x0D
+
+# The heights of the editor, in the scale of the screen.
+#
+# The menu bar is 30, the strip of tabs is 34, and the row that says where the
+# file is is 24. The column of the editor starts after the bar of activities
+# (48) and the side bar (220).
+$script:MenuBar = 30
+$script:TabStrip = 34
+$script:Breadcrumbs = 24
+$script:SideBar = 268
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -282,20 +298,6 @@ function Get-BodyRect($shot) {
     }
 }
 
-# The part of the document that is above the settings panel.
-#
-# The panel is a box in the middle of the window, so the text above it is
-# the text of the document alone.
-function Get-AboveRect($shot, $panel) {
-    $body = Get-BodyRect $shot
-    return @{
-        Left = $body.Left
-        Top = $body.Top
-        Width = [int](To-Physical 100)
-        Height = [Math]::Max($panel.Top - $body.Top - [int](To-Physical 10), 1)
-    }
-}
-
 # The part of the document that holds nothing but the text.
 #
 # The blue bar on the left of the body and the caret in the first line are
@@ -310,38 +312,53 @@ function Get-TextRect($shot) {
     }
 }
 
-# Finds the settings panel in the picture, by the colour of its background.
+# The strip of tabs, where the tabs of the editor are.
 #
-# The panel is a box in the middle of the window. Where exactly it is depends
-# on the size of the window, so it is looked for in the picture instead of
-# being worked out from it.
-function Find-SettingsBox($picture) {
-    $minX = 9999
-    $maxX = -1
-    $minY = 9999
-    $maxY = -1
-    $from = [int]($picture.Height * 0.15)
-    $to = [int]($picture.Height * 0.85)
-    for ($y = $from; $y -lt $to; $y++) {
-        for ($x = $from; $x -lt $to; $x++) {
-            $pixel = $picture.GetPixel($x, $y)
-            if ([Math]::Abs($pixel.R - 101) -le 4 -and
-                [Math]::Abs($pixel.G - 108) -le 4 -and
-                [Math]::Abs($pixel.B - 124) -le 4) {
-                if ($x -lt $minX) { $minX = $x }
-                if ($x -gt $maxX) { $maxX = $x }
-                if ($y -lt $minY) { $minY = $y }
-                if ($y -gt $maxY) { $maxY = $y }
-            }
-        }
-    }
-    if ($maxX -lt 0) { return $null }
+# The tabs of the editor are under the menu bar: the menu bar is 30 high and
+# the strip of tabs is 34.
+function Get-TabStripRect($shot) {
     return @{
-        Left = $minX
-        Top = $minY
-        Width = ($maxX - $minX + 1)
-        Height = ($maxY - $minY + 1)
+        Left = $shot.Left
+        Top = $shot.Top + [int](To-Physical $script:MenuBar)
+        Width = [int](To-Physical 600)
+        Height = [int](To-Physical $script:TabStrip)
     }
+}
+
+# The side bar of the window, with the tree of files in it.
+#
+# The tree is drawn at the left of the window, under the bar of activities.
+function Get-SideBarRect($shot) {
+    return @{
+        Left = $shot.Left + [int](To-Physical 60)
+        Top = $shot.Top + [int](To-Physical ($script:MenuBar + $script:TabStrip + $script:Breadcrumbs))
+        Width = [int](To-Physical 200)
+        Height = [int](To-Physical 300)
+    }
+}
+
+# Two points: one inside the search box of the page of the settings, and one
+# right below it.
+#
+# The page begins under the strip of tabs, the search box is 24 pixels from
+# the left of the column and 9 pixels below the top of the page, and it is 26
+# pixels high. The box is drawn with its own colour, and the page around it
+# with the colour of the page: where the two points are not the same colour,
+# the box is drawn.
+function Get-SearchBoxPoints($shot) {
+    $x = $shot.Left + [int](To-Physical ($script:SideBar + 24 + 300))
+    $top = $shot.Top + [int](To-Physical ($script:MenuBar + $script:TabStrip + 9))
+    return @{
+        Inside = @{ X = $x; Y = $top + [int](To-Physical 13) }
+        Below = @{ X = $x; Y = $top + [int](To-Physical 32) }
+    }
+}
+
+# Whether two colours are not the same.
+function Colors-Differ($one, $other) {
+    return ([Math]::Abs($one.R - $other.R) -ge 6) -or
+           ([Math]::Abs($one.G - $other.G) -ge 6) -or
+           ([Math]::Abs($one.B - $other.B) -ge 6)
 }
 
 function Start-Editor([string[]]$arguments) {
@@ -429,8 +446,8 @@ try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
         $previous = Focus-Editor $handle
 
-        # Before the panel is open, the file is too big to be coloured: the
-        # text of the document is there, but none of it has a colour.
+        # Before the settings are opened, the file is too big to be coloured:
+        # the text of the document is there, but none of it has a colour.
         $before = Save-Window $handle $shotBefore
         Write-Host "saved $shotBefore"
         $text = Get-TextRect $before
@@ -438,60 +455,69 @@ try {
         Write-Host "coloured pixels in the text: $coloredBefore"
         Check 'the file over the limit is not coloured' ($coloredBefore -le 20) "$coloredBefore coloured pixels before the limit is raised"
 
-        # Ctrl+, opens the settings panel: the window is dimmed under it and
-        # the panel is drawn with its settings on it.
+        $tabs = Get-TabStripRect $before
+        $tabsBefore = Count-Bright $before.Bitmap $tabs.Left $tabs.Top $tabs.Width $tabs.Height
+        $side = Get-SideBarRect $before
+        $sideBefore = Count-Bright $before.Bitmap $side.Left $side.Top $side.Width $side.Height
+
+        # Ctrl,+ opens the settings as a tab of the editor.
         Send-Chord @($VK_CONTROL) $VK_COMMA
         Start-Sleep -Seconds 2
-        $panelShot = Save-Window $handle $shotPanel
+        $pageShot = Save-Window $handle $shotPanel
         Write-Host "saved $shotPanel"
-        $panel = Find-SettingsBox $panelShot.Bitmap
-        $brightBefore = 0
-        $brightDimmed = 0
-        if (-not $panel) {
-            Check 'the settings panel is drawn' $false 'the panel is not in the picture'
-        }
-        else {
-            $brightPanel = Count-Bright $panelShot.Bitmap $panel.Left $panel.Top $panel.Width $panel.Height
-            Write-Host "the panel is at $($panel.Left),$($panel.Top), and holds $brightPanel bright pixels"
-            Check 'the settings panel is drawn' ($brightPanel -ge 20) "$brightPanel bright pixels in the panel"
 
-            $aboveBefore = Get-AboveRect $before $panel
-            $brightBefore = Count-Bright $before.Bitmap $aboveBefore.Left $aboveBefore.Top $aboveBefore.Width $aboveBefore.Height
-            $abovePanel = Get-AboveRect $panelShot $panel
-            $brightDimmed = Count-Bright $panelShot.Bitmap $abovePanel.Left $abovePanel.Top $abovePanel.Width $abovePanel.Height
-            Write-Host "bright pixels above the panel: $brightBefore before, $brightDimmed under the panel"
-            Check 'the panel is drawn over the window' ($brightDimmed -le 20) "the text above the panel went from $brightBefore bright pixels to $brightDimmed"
-        }
+        # The strip of tabs holds one more tab: the one of the settings.
+        $tabsAfter = Count-Bright $pageShot.Bitmap $tabs.Left $tabs.Top $tabs.Width $tabs.Height
+        Write-Host "bright pixels in the strip of tabs: $tabsBefore before, $tabsAfter with the settings"
+        Check 'the settings are a tab of the editor' ($tabsAfter -ge ($tabsBefore + 8)) "the strip of tabs went from $tabsBefore bright pixels to $tabsAfter"
 
-        # The limit is raised by one step: 1 MB becomes 2 MB, and the file of
-        # one and a half megabytes is small enough to be coloured again.
-        Send-Key $VK_RIGHT
-        Start-Sleep -Seconds 3
-        Send-Key $VK_RETURN
+        # The page is drawn in the column: the search box of the page has its
+        # own colour, and the page around it has the colour of the page.
+        $points = Get-SearchBoxPoints $pageShot
+        $inside = $pageShot.Bitmap.GetPixel($points.Inside.X, $points.Inside.Y)
+        $below = $pageShot.Bitmap.GetPixel($points.Below.X, $points.Below.Y)
+        Write-Host "the search box is ($($inside.R),$($inside.G),$($inside.B)) and the page under it is ($($below.R),$($below.G),$($below.B))"
+        Check 'the page of the settings is drawn' (Colors-Differ $inside $below) 'the search box of the page has a colour of its own'
+
+        # The window is not dimmed under the settings: they are a page of the
+        # editor, not a panel over it.
+        $sideAfter = Count-Bright $pageShot.Bitmap $side.Left $side.Top $side.Width $side.Height
+        Write-Host "bright pixels in the side bar: $sideBefore before, $sideAfter with the settings"
+        Check 'the window is not dimmed under the settings' ($sideAfter -ge ($sideBefore - 4)) "the tree of files went from $sideBefore bright pixels to $sideAfter"
+
+        # The limit of the size of a file is raised in the page: the fifth
+        # setting of the list is the limit of the size, and one step of it is
+        # a hundred kilobytes. Eight steps are enough for the file of one and
+        # a half megabytes to be coloured again.
+        for ($i = 0; $i -lt 4; $i++) { Send-Key $VK_DOWN }
+        for ($i = 0; $i -lt 8; $i++) { Send-Key $VK_RIGHT }
         Start-Sleep -Seconds 2
 
+        # Ctrl+W closes the tab of the settings: the document is in front
+        # again, and the text of it has the colours of the highlighter.
+        Send-Chord @($VK_CONTROL) $VK_W
+        Start-Sleep -Seconds 4
         $after = Save-Window $handle $shotAfter
         Write-Host "saved $shotAfter"
         $textAfter = Get-TextRect $after
         $coloredAfter = Count-Colored $after.Bitmap $textAfter.Left $textAfter.Top $textAfter.Width $textAfter.Height
         Write-Host "coloured pixels in the text: $coloredAfter"
-        Check 'raising the limit brings the colours back' ($coloredAfter -gt ($coloredBefore + 50)) "coloured pixels went from $coloredBefore to $coloredAfter"
-        if ($panel) {
-            $aboveAfter = Get-AboveRect $after $panel
-            $brightAfter = Count-Bright $after.Bitmap $aboveAfter.Left $aboveAfter.Top $aboveAfter.Width $aboveAfter.Height
-            Check 'the panel is closed again' ($brightAfter -gt 20) "the text above the panel came back, $brightAfter bright pixels"
-        }
+        Check 'raising the limit in the page brings the colours back' ($coloredAfter -gt ($coloredBefore + 50)) "coloured pixels went from $coloredBefore to $coloredAfter"
+
+        $brightAfter = Count-Bright $after.Bitmap $textAfter.Left $textAfter.Top $textAfter.Width $textAfter.Height
+        Check 'the document is in front again' ($brightAfter -ge 20) "the text of the document is there, $brightAfter bright pixels"
 
         $result = @{
             checks = $script:checks
             bigFile = @{ path = $big; bytes = $bytes; lines = $lines.Count }
             pixels = @{
-                brightBefore = $brightBefore
                 coloredBefore = $coloredBefore
-                brightDimmed = $brightDimmed
-                brightPanel = $brightPanel
-                brightAfter = $brightAfter
                 coloredAfter = $coloredAfter
+                tabsBefore = $tabsBefore
+                tabsAfter = $tabsAfter
+                sideBefore = $sideBefore
+                sideAfter = $sideAfter
+                brightAfter = $brightAfter
             }
             shots = @($shotBefore, $shotPanel, $shotAfter)
         }

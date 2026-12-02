@@ -25,8 +25,20 @@ const ICON_FONT: &[u8] = include_bytes!("../../../assets/codicons/codicon.ttf");
 /// The name the icon font calls itself by.
 const ICON_FAMILY: &str = "codicon";
 
+/// The time of the day, in milliseconds since the world began.
+///
+/// It is only used by the probes of the startup.
+fn probe_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
+}
+
 #[derive(Debug, Error)]
-pub enum RendererError {    #[error("failed to create the GPU surface: {0}")]    CreateSurface(#[from] wgpu::CreateSurfaceError),
+pub enum RendererError {
+    #[error("failed to create the GPU surface: {0}")]
+    CreateSurface(#[from] wgpu::CreateSurfaceError),
     #[error("no compatible GPU adapter was found")]
     AdapterNotFound,
     #[error("failed to create the GPU device: {0}")]
