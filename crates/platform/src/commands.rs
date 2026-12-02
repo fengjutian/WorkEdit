@@ -358,6 +358,7 @@ pub fn default_registry() -> CommandRegistry {
     let mut registry = CommandRegistry::new();
     let commands: Vec<Command> = vec![
         command("workbench.commandPalette", "命令面板", "视图", "ctrl+shift+p", When::Always),
+        command("workbench.quickOpen", "快速打开文件", "文件", "ctrl+p", When::Always),
         command("workbench.developerPanel", "开发者面板", "视图", "ctrl+shift+d", When::Always),
         command("view.activityBar", "活动栏", "视图", "ctrl+shift+e", When::Always),
         command("view.toggleSidebar", "收起或展开侧边栏", "视图", "ctrl+b", When::Always),

@@ -28,6 +28,7 @@ mod launch;
 mod layout;
 mod lsp;
 mod minimap;
+mod quick_open;
 mod multicursor;
 mod pane;
 mod panes;
@@ -94,6 +95,7 @@ use pane::EditorPane;
 use panes::Axis;
 use rename::RenameBox;
 use search::{SearchCommand, SearchPanel};
+use quick_open::{Command as QuickOpenCommand, QuickOpen};
 
 #[derive(Clone, Debug)]
 enum ExplorerEdit {
@@ -473,6 +475,8 @@ pub struct NativeApplication {
     search: Option<SearchPanel>,
     /// The panel that lists the symbols of the project, when it is open.
     symbol_panel: Option<SymbolPanel>,
+    /// The Ctrl+P file picker.
+    quick_open: Option<QuickOpen>,
     /// The text that was in the box the last time.
     ///
     /// It is kept so that the person who searches twice does not have to
@@ -960,6 +964,7 @@ impl NativeApplication {
             terminal_history: Vec::new(),
             search: None,
             symbol_panel: None,
+            quick_open: None,
             search_needle: String::new(),
             search_hits: Vec::new(),
             renaming: None,
@@ -3232,8 +3237,7 @@ impl NativeApplication {
                 self.open_file(path);
             }
             SideBarAction::OpenFileAt { path, line } => {
-                self.open_file(path);
-                self.go_to_line(*line);
+                self.jump_to_place(NavigationPlace { path: path.clone(), line: *line }, true);
             }
             SideBarAction::SelectDebugFrame(index) => {
                 let changed = self
@@ -3427,6 +3431,49 @@ impl NativeApplication {
         }
         let offset = buffer.line_range(line - 1).start.0;
         pane.editor.set_carets(&[TextOffset(offset)]);
+    }
+
+    fn current_navigation_place(&self) -> Option<NavigationPlace> {
+        let pane = self.panes.get(front_tab(&self.groups))?;
+        let path = pane.document.as_ref()?.path().to_path_buf();
+        let line = pane.editor.buffer().line_of_offset(pane.editor.caret().0) + 1;
+        Some(NavigationPlace { path, line })
+    }
+
+    fn jump_to_place(&mut self, place: NavigationPlace, remember: bool) {
+        if remember
+            && let Some(current) = self.current_navigation_place()
+            && current != place
+        {
+            self.navigation_back.push(current);
+            self.navigation_forward.clear();
+        }
+        self.open_file(&place.path);
+        self.go_to_line(place.line);
+    }
+
+    fn navigate_back(&mut self) {
+        let Some(place) = self.navigation_back.pop() else {
+            self.status = Some("没有更早的导航位置".to_owned());
+            return;
+        };
+        if let Some(current) = self.current_navigation_place() {
+            self.navigation_forward.push(current);
+        }
+        self.jump_to_place(place, false);
+        self.status = Some("已返回上一个位置".to_owned());
+    }
+
+    fn navigate_forward(&mut self) {
+        let Some(place) = self.navigation_forward.pop() else {
+            self.status = Some("没有更后的导航位置".to_owned());
+            return;
+        };
+        if let Some(current) = self.current_navigation_place() {
+            self.navigation_back.push(current);
+        }
+        self.jump_to_place(place, false);
+        self.status = Some("已前进到下一个位置".to_owned());
     }
 
     /// Puts a breakpoint on a line of the file that is open, or takes it away.
@@ -4321,7 +4368,10 @@ impl NativeApplication {
         if !body.contains(cursor) {
             return;
         }
-        let add = self.modifiers.control_key();
+        // Alt+click adds another caret; Ctrl+click follows the definition,
+        // matching the navigation gesture used by VS Code.
+        let follow_definition = self.modifiers.control_key() && !self.modifiers.alt_key();
+        let add = self.modifiers.alt_key();
         let Some(tab) = self.groups.front_of(column) else {
             return;
         };
@@ -4333,6 +4383,9 @@ impl NativeApplication {
             add,
         );
         self.keep_caret_visible(scale_factor);
+        if follow_definition {
+            self.request_navigation(NavigationRequest::Definition);
+        }
     }
 
     /// Handles a click in the strip with the line numbers.
@@ -4768,8 +4821,10 @@ impl NativeApplication {
         if request == NavigationRequest::Definition {
             let location = &locations[0];
             if let Some(path) = codeweaver_lsp::protocol::uri_to_path(&location.uri) {
-                self.open_file(&path);
-                self.go_to_line(location.range.start.line as usize + 1);
+                self.jump_to_place(NavigationPlace {
+                    path: path.clone(),
+                    line: location.range.start.line as usize + 1,
+                }, true);
                 self.status = Some(format!("已转到定义：{}", path.display()));
             }
             return;
@@ -6994,6 +7049,7 @@ impl NativeApplication {
             || self.developer.is_some()
             || self.search.is_some()
             || self.symbol_panel.is_some()
+            || self.quick_open.is_some()
             || self.breakpoint_box.is_some()
             || self.debug_expression.is_some()
             || self.console.is_some()
@@ -8632,6 +8688,7 @@ impl NativeApplication {
                 // The command of the panel opens the panel again.
                 self.open_palette();
             }
+            "workbench.quickOpen" => self.open_quick_open(),
             "workbench.developerPanel" => self.open_developer_panel(),
             "view.activityBar" => self.focus_the_activity_bar(),
             "view.toggleSidebar" => {
@@ -8683,6 +8740,8 @@ impl NativeApplication {
             "editor.gotoDefinition" => self.request_navigation(NavigationRequest::Definition),
             "editor.findReferences" => self.request_navigation(NavigationRequest::References),
             "editor.showHover" => self.request_hover(),
+            "navigation.back" => self.navigate_back(),
+            "navigation.forward" => self.navigate_forward(),
             "editor.find" => self.open_find(false),
             "editor.columnSelectDown" => {
                 self.column_select(multicursor::Direction::Down);
@@ -9247,6 +9306,30 @@ impl NativeApplication {
             "{where_}写要找的符号的名字，↑↓ 挑一个，回车打开；{}",
             symbol_panel::HINT
         ));
+    }
+
+    fn open_quick_open(&mut self) {
+        let roots = self.the_roots_to_search();
+        if roots.is_empty() {
+            self.status = Some("没有可快速打开的工程文件".to_owned());
+            return;
+        }
+        self.take_the_keyboard_from_the_terminal();
+        self.quick_open = Some(QuickOpen::new(roots));
+        self.status = Some("输入文件名过滤，↑↓ 选择，Enter 打开，Esc 关闭".to_owned());
+    }
+
+    fn handle_quick_open_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
+        let Some(mut panel) = self.quick_open.take() else { return false; };
+        match panel.handle(key, text, self.modifiers.control_key()) {
+            QuickOpenCommand::None => self.quick_open = Some(panel),
+            QuickOpenCommand::Close => self.status = Some("快速打开已关闭".to_owned()),
+            QuickOpenCommand::Open(path) => {
+                self.open_file(&path);
+                self.status = Some(format!("已打开 {}", path.display()));
+            }
+        }
+        true
     }
 
     /// Opens the file a symbol is in, and puts the caret on its line.
@@ -10070,6 +10153,10 @@ impl ApplicationHandler for NativeApplication {
                     window.request_redraw();
                     return;
                 }
+                if self.handle_quick_open_key(&event.logical_key.as_ref(), event.text.as_deref()) {
+                    window.request_redraw();
+                    return;
+                }
                 // Ctrl+Shift+O opens the panel that lists the symbols of the
                 // project. While the panel is open it takes every key.
                 if self.handle_symbol_panel_key(&event.logical_key.as_ref(), event.text.as_deref()) {
@@ -10445,6 +10532,7 @@ impl ApplicationHandler for NativeApplication {
                         extension_pick: self.extension_pick_box.as_ref(),
                         search: self.search.as_ref(),
             symbol_panel: self.symbol_panel.as_ref(),
+            quick_open: self.quick_open.as_ref(),
                         palette: self.palette.as_ref(),
                         developer: self.developer.as_ref(),
                         developer_lines: developer_lines.as_deref().unwrap_or(&[]),
@@ -10684,6 +10772,8 @@ struct Chrome<'a> {
     search: Option<&'a SearchPanel>,
     /// The panel that lists the symbols of the project, when it is open.
     symbol_panel: Option<&'a SymbolPanel>,
+    /// The Ctrl+P file picker.
+    quick_open: Option<&'a QuickOpen>,
     /// The panel that lists the commands, when it is open.
     palette: Option<&'a CommandPalette>,
     /// The panel that shows what the editor is doing inside, when it is open.
@@ -11256,6 +11346,9 @@ fn build_scene(
     // The panel that lists the symbols floats over the body as well.
     if let Some(panel) = chrome.symbol_panel {
         symbol_panel::draw_panel(&mut scene, viewport, size, body, panel, &mut ui_measurer);
+    }
+    if let Some(panel) = chrome.quick_open {
+        quick_open::draw(&mut scene, viewport, body, panel, &mut ui_measurer);
     }
 
     // The list of completions floats under the caret. It belongs to the column
@@ -13276,6 +13369,24 @@ mod tests {
 
         assert!(text.contains("fn run()"));
         assert!(text.contains("Runs the task"));
+    }
+
+    #[test]
+    fn navigation_history_goes_back_and_forward_between_files() {
+        let root = scratch_dir("navigation-history");
+        let first = root.join("first.rs");
+        let second = root.join("second.rs");
+        fs::write(&first, "first\n").unwrap();
+        fs::write(&second, "one\ntwo\n").unwrap();
+        let mut app = NativeApplication::new(Some(first.clone())).expect("the first file opens");
+
+        app.jump_to_place(NavigationPlace { path: second.clone(), line: 2 }, true);
+        assert_eq!(app.panes[front_tab(&app.groups)].document.as_ref().unwrap().path(), second);
+        app.navigate_back();
+        assert_eq!(app.panes[front_tab(&app.groups)].document.as_ref().unwrap().path(), first);
+        app.navigate_forward();
+        assert_eq!(app.panes[front_tab(&app.groups)].document.as_ref().unwrap().path(), second);
+        assert_eq!(app.caret_position().0, 2);
     }
 
     #[test]
