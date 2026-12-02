@@ -4,6 +4,7 @@ use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Preview,
     NewFile,
     NewFolder,
     Rename,
@@ -13,6 +14,7 @@ pub enum Action {
 impl Action {
     fn label(self) -> &'static str {
         match self {
+            Self::Preview => "预览文件",
             Self::NewFile => "新建文件",
             Self::NewFolder => "新建文件夹",
             Self::Rename => "重命名",
@@ -34,6 +36,8 @@ impl ExplorerMenu {
         let mut actions = Vec::new();
         if path.is_dir() {
             actions.extend([Action::NewFile, Action::NewFolder]);
+        } else {
+            actions.push(Action::Preview);
         }
         actions.extend([Action::Rename, Action::Delete]);
         Self { path, origin, actions, selected: 0 }
@@ -103,7 +107,7 @@ mod tests {
     #[test]
     fn a_file_has_only_file_actions() {
         let menu = ExplorerMenu::new(PathBuf::from("src/main.rs"), Point { x: 10.0, y: 10.0 });
-        assert_eq!(menu.actions, vec![Action::Rename, Action::Delete]);
+        assert_eq!(menu.actions, vec![Action::Preview, Action::Rename, Action::Delete]);
     }
 
     #[test]

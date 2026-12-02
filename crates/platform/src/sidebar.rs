@@ -173,6 +173,7 @@ pub fn title_buttons(
     }
     if buttons.len() < actions.len() {
         let width = measurer.measure("更多", 12.0).width + 14.0;
+        let left = left.min((panel.max_x() - PADDING - width).max(panel.origin.x + 2.0 * PADDING));
         while right - width < left {
             let Some(button) = buttons.pop() else { break; };
             right = button.rect.max_x();

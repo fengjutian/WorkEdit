@@ -401,6 +401,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dragging_reorders_tabs_and_collapses_an_empty_source_column() {
+        let mut groups = Groups::new();
+        groups.add(0);
+        groups.add(1);
+        assert!(groups.move_tab(1, 0, Some(0)));
+        assert_eq!(groups.tabs_of(0), &[1, 0]);
+        groups.split(2);
+        assert!(groups.move_tab(2, 0, Some(0)));
+        assert_eq!(groups.tabs_of(0), &[1, 2, 0]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups.shape().leaves(), 1);
+        assert_eq!(groups.front(), Some(2));
+    }
+
+    #[test]
     fn a_window_with_one_column_shows_one_tab() {
         let mut groups = Groups::new();
         groups.add(0);

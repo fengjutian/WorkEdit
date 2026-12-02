@@ -7,7 +7,7 @@
 //! Running a command from the panel is the same thing as pressing its key:
 //! both go through the one place that knows what a command does.
 
-use codeweaver_render::{Color, FrameScene, Rect, TextFamily, TextStyle};
+use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 use winit::keyboard::{Key, NamedKey};
 
@@ -93,6 +93,23 @@ impl CommandPalette {
             .iter()
             .filter_map(|index| self.rows.get(*index))
             .collect()
+    }
+
+    pub fn command_at(&self, point: Point, viewport: Rect) -> Option<&Command> {
+        let panel = panel_rect(viewport, self.shown.len());
+        if !panel.contains(point) {
+            return None;
+        }
+        let y = point.y - panel.origin.y - PADDING - HEADER_HEIGHT;
+        if y < 0.0 {
+            return None;
+        }
+        let row = (y / ITEM_HEIGHT) as usize;
+        if row >= VISIBLE {
+            return None;
+        }
+        let entry = self.rows.get(*self.shown.get(row)?)?;
+        entry.enabled.then_some(&entry.command)
     }
 
     /// The command that is picked.
@@ -200,6 +217,17 @@ impl CommandPalette {
     }
 }
 
+fn panel_rect(viewport: Rect, rows: usize) -> Rect {
+    let width = WIDTH.min(viewport.size.width - 40.0).max(200.0).min(viewport.size.width);
+    let height = HEADER_HEIGHT + rows.min(VISIBLE) as f32 * ITEM_HEIGHT + PADDING * 2.0;
+    Rect::new(
+        viewport.origin.x + (viewport.size.width - width) / 2.0,
+        viewport.origin.y + 32.0,
+        width,
+        height,
+    )
+}
+
 /// Draws the panel over the window.
 ///
 /// The panel covers the window: it is what the person is looking at, and the
@@ -213,15 +241,7 @@ pub fn draw(
     scene.push_quad(viewport, Color::rgb(0.055, 0.063, 0.082), viewport);
 
     let rows = palette.rows();
-    let shown = rows.len().min(VISIBLE);
-    let width = WIDTH.min(viewport.size.width - 40.0).max(200.0);
-    let height = HEADER_HEIGHT + shown as f32 * ITEM_HEIGHT + PADDING * 2.0;
-    let panel = Rect::new(
-        (viewport.size.width - width) / 2.0,
-        viewport.origin.y + 32.0,
-        width,
-        height,
-    );
+    let panel = panel_rect(viewport, rows.len());
     scene.push_quad(panel, Color::rgb(0.10, 0.11, 0.15), viewport);
     scene.push_quad(
         Rect::new(panel.origin.x, panel.origin.y, panel.size.width, 2.0),

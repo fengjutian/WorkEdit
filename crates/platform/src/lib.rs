@@ -135,7 +135,7 @@ use winit::{
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, ModifiersState, NamedKey, NativeKey},
-    window::{ImePurpose, Window, WindowAttributes, WindowId},
+    window::{CursorIcon, ImePurpose, Window, WindowAttributes, WindowId},
 };
 
 use agent::AgentSession;
@@ -202,6 +202,24 @@ enum PanelEdge {
     Bottom,
 }
 
+fn panel_edge_at(layout: &WindowLayout, point: Point) -> Option<PanelEdge> {
+    if point.y >= layout.status_bar.origin.y {
+        return None;
+    }
+    if layout.sidebar.size.width > 0.0 && (point.x - layout.sidebar.max_x()).abs() <= 3.0 {
+        return Some(PanelEdge::Sidebar);
+    }
+    if layout.agent_panel.size.width > 0.0 && (point.x - layout.agent_panel.origin.x).abs() <= 3.0 {
+        return Some(PanelEdge::Agent);
+    }
+    if layout.bottom_height > 0.0
+        && (point.y - layout.status_bar.origin.y + layout.bottom_height).abs() <= 4.0
+    {
+        return Some(PanelEdge::Bottom);
+    }
+    None
+}
+
 pub struct NativeApplication {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
@@ -223,6 +241,7 @@ pub struct NativeApplication {
     endpoint: Option<EndpointSettings>,
     /// Where the mouse is, in logical pixels.
     cursor: Option<Point>,
+    window_focused: bool,
     sidebar_width: f32,
     agent_width: Option<f32>,
     resizing_panel: Option<PanelEdge>,
@@ -289,6 +308,7 @@ pub struct NativeApplication {
     tab_menu: Option<TabMenu>,
     tab_drag: Option<(TabId, Point)>,
     closed_tabs: Vec<PathBuf>,
+    closing_all_tabs: bool,
     pinned_tabs: std::collections::HashSet<TabId>,
     preview_tabs: std::collections::HashSet<TabId>,
     /// The box that asks for the message of a commit, when it is open.
@@ -913,6 +933,7 @@ impl NativeApplication {
             status,
             endpoint: None,
             cursor: None,
+            window_focused: true,
             sidebar_width: layout::SIDEBAR_WIDTH,
             agent_width: None,
             resizing_panel: None,
@@ -943,6 +964,7 @@ impl NativeApplication {
             tab_menu: None,
             tab_drag: None,
             closed_tabs: Vec::new(),
+            closing_all_tabs: false,
             pinned_tabs: Default::default(),
             preview_tabs: Default::default(),
             commit_box: None,
@@ -1265,12 +1287,12 @@ impl NativeApplication {
         // has its own tabs, and the tabs of one column are not the tabs of
         // the other.
         self.groups.add(index);
-        let previous = preview.then(|| {
-            self.groups.tabs_of(self.groups.active()).iter().copied().find(|other| {
-                let id = self.panes[*other].tab;
-                self.preview_tabs.contains(&id)
-            })
-        }).flatten();
+        let previous = if preview {
+            self.groups.tabs_of(self.groups.active()).iter().copied()
+                .find(|other| self.preview_tabs.contains(&self.panes[*other].tab))
+        } else {
+            None
+        };
         // The path above the text is the path of the file that was just
         // opened.
         self.refresh_crumbs_of(index);
@@ -1288,17 +1310,17 @@ impl NativeApplication {
         } else {
             self.current_branch = None;
         }
-        self.save_session();
         if preview {
             self.preview_tabs.insert(tab);
             if let Some(previous) = previous {
-                let id = self.tabs.tabs()[previous].id;
-                self.preview_tabs.remove(&id);
                 if !self.panes[previous].is_dirty() {
                     self.close_tab(previous);
+                } else {
+                    self.preview_tabs.remove(&self.panes[previous].tab);
                 }
             }
         }
+        self.save_session();
         true
     }
 
@@ -1843,10 +1865,11 @@ impl NativeApplication {
             .filter(|tab| !tab.dirty && (!saved_only || !self.pinned_tabs.contains(&tab.id)))
             .map(|tab| tab.id).collect();
         if !saved_only && let Some(index) = self.tabs.tabs().iter().position(|tab| tab.dirty) {
+            self.closing_all_tabs = true;
             self.request_close(index);
-            self.status = Some("请先处理未保存的标签页，再关闭全部".to_owned());
             return;
         }
+        self.closing_all_tabs = false;
         for tab in clean {
             self.close_tab_by_id(tab);
         }
@@ -2761,7 +2784,9 @@ impl NativeApplication {
         self.recent_projects.truncate(8);
         if let Some(session) = &self.session_path
             && let Ok(data) = serde_json::to_vec(&self.recent_projects)
-            && let Err(error) = std::fs::write(session.with_file_name("recent-projects.json"), data)
+            && let Some(parent) = session.parent()
+            && let Err(error) = std::fs::create_dir_all(parent)
+                .and_then(|()| std::fs::write(session.with_file_name("recent-projects.json"), data))
         {
             self.note(&format!("无法保存最近项目：{error}"));
         }
@@ -3043,11 +3068,21 @@ impl NativeApplication {
             (Prompt::CloseDirty { tab }, Some('s')) => {
                 self.prompt = None;
                 self.save_tab(tab);
-                self.close_tab_by_id(tab);
+                if self.tabs.index_of(tab).is_some_and(|index| !self.panes[index].is_dirty()) {
+                    self.close_tab_by_id(tab);
+                    if self.closing_all_tabs {
+                        self.close_tabs_in_bulk(false);
+                    }
+                } else {
+                    self.closing_all_tabs = false;
+                }
             }
             (Prompt::CloseDirty { tab }, Some('d')) => {
                 self.prompt = None;
                 self.close_tab_by_id(tab);
+                if self.closing_all_tabs {
+                    self.close_tabs_in_bulk(false);
+                }
             }
             (Prompt::ChangedOnDisk { tab, removed }, Some('r')) => {
                 self.prompt = None;
@@ -3065,6 +3100,7 @@ impl NativeApplication {
             // the same as saying "not now".
             _ => {
                 self.prompt = None;
+                self.closing_all_tabs = false;
             }
         }
         true
@@ -4528,6 +4564,15 @@ impl NativeApplication {
             return;
         };
         let size = self.window_size(scale_factor);
+        if let Some(palette) = self.palette.as_ref() {
+            let viewport = Rect::new(0.0, 0.0, size.width, size.height);
+            if let Some(command) = palette.command_at(cursor, viewport) {
+                let id = command.id.clone();
+                self.palette = None;
+                self.run_named_command(&id);
+            }
+            return;
+        }
         if let Some(menu) = self.tab_menu.take() {
             let viewport = Rect::new(0.0, 0.0, size.width, size.height);
             if let Some(action) = menu.hit(cursor, viewport) {
@@ -4543,33 +4588,40 @@ impl NativeApplication {
             return;
         }
         let layout = self.window_layout(size);
-        if !self.a_modal_is_open() && cursor.y < layout.status_bar.origin.y {
-            if layout.sidebar.size.width > 0.0 && (cursor.x - layout.sidebar.max_x()).abs() <= 3.0 {
-                self.resizing_panel = Some(PanelEdge::Sidebar);
-                return;
-            }
-            if layout.agent_panel.size.width > 0.0 && (cursor.x - layout.agent_panel.origin.x).abs() <= 3.0 {
-                self.resizing_panel = Some(PanelEdge::Agent);
-                return;
-            }
-            if layout.bottom_height > 0.0
-                && (cursor.y - layout.status_bar.origin.y + layout.bottom_height).abs() <= 4.0
-            {
-                self.resizing_panel = Some(PanelEdge::Bottom);
-                return;
-            }
+        if !self.a_modal_is_open() && let Some(edge) = panel_edge_at(&layout, cursor) {
+            self.resizing_panel = Some(edge);
+            return;
         }
         // The bar with the activities is on the left of the window: a click
         // there picks the section of the side bar. The status bar is drawn
         // over the bottom of the bar, so it is not part of it.
         if layout.activity_bar.contains(cursor) && cursor.y < layout.status_bar.origin.y {
+            self.take_the_keyboard_from_the_terminal();
+            self.agent_input_focused = false;
             self.press_activity_bar(cursor, &layout);
+            return;
+        }
+        if layout.agent_panel.contains(cursor) {
+            self.focus_agent_input();
+            return;
+        }
+        if self.terminal_input.is_some()
+            && layout.bottom_height > 0.0
+            && cursor.y >= layout.status_bar.origin.y - layout.bottom_height
+            && cursor.y < layout.status_bar.origin.y
+        {
+            self.activity_focus = false;
+            self.agent_input_focused = false;
+            self.terminal_has_focus = true;
             return;
         }
         // Which column is the click in? The click gives the keyboard to the
         // column it is in: that is what the person means.
         let column = self.column_of_the_click(cursor, &layout);
         if let Some(column) = column {
+            self.activity_focus = false;
+            self.agent_input_focused = false;
+            self.take_the_keyboard_from_the_terminal();
             let Some(place) = layout.columns.get(column) else {
                 return;
             };
@@ -4733,16 +4785,20 @@ impl NativeApplication {
     }
 
     fn run_explorer_menu_action(&mut self, menu: &ExplorerMenu, action: ExplorerMenuAction) {
-        self.explorer_selection = Some(match action {
-            ExplorerMenuAction::NewFile | ExplorerMenuAction::NewFolder => menu.target_directory().to_path_buf(),
-            ExplorerMenuAction::Rename | ExplorerMenuAction::Delete => menu.path.clone(),
-        });
+        self.explorer_selection = Some(menu.path.clone());
         let command = match action {
+            ExplorerMenuAction::Preview => {
+                self.open_file_with_preview(&menu.path, true);
+                return;
+            }
             ExplorerMenuAction::NewFile => "newFile",
             ExplorerMenuAction::NewFolder => "newFolder",
             ExplorerMenuAction::Rename => "rename",
             ExplorerMenuAction::Delete => "delete",
         };
+        if matches!(action, ExplorerMenuAction::NewFile | ExplorerMenuAction::NewFolder) {
+            self.explorer_selection = Some(menu.target_directory().to_path_buf());
+        }
         self.open_explorer_edit(command);
     }
 
@@ -4814,7 +4870,7 @@ impl NativeApplication {
     /// Returns whether the click was on a frame: a click that was not is
     /// none of the panel's business.
     fn press_the_debug_panel(&mut self, cursor: Point, size: Size) -> bool {
-        if self.task_panel {
+        if self.task_panel || self.console.is_some() {
             // The panel of the task is drawn over the panel of the
             // debugger: the click is not on a frame.
             return false;
@@ -7014,6 +7070,8 @@ impl NativeApplication {
 
     /// Gives the keyboard to the visible AI conversation input.
     fn focus_agent_input(&mut self) {
+        self.activity_focus = false;
+        self.take_the_keyboard_from_the_terminal();
         self.agent_panel_open = true;
         self.agent_input_focused = true;
         self.status = Some("AI 对话输入框已聚焦；Enter 发送，Esc 返回编辑器".to_owned());
@@ -10459,11 +10517,32 @@ impl ApplicationHandler for NativeApplication {
                 }
             WindowEvent::CursorMoved { position, .. } => {
                 let scale_factor = window.scale_factor();
-                self.cursor = Some(Point {
+                let point = Point {
                     x: position.x as f32 / scale_factor as f32,
                     y: position.y as f32 / scale_factor as f32,
+                };
+                self.cursor = Some(point);
+                let edge = self.resizing_panel.or_else(|| {
+                    if self.a_modal_is_open() {
+                        return None;
+                    }
+                    panel_edge_at(&self.window_layout(self.window_size(scale_factor)), point)
+                });
+                window.set_cursor(match edge {
+                    Some(PanelEdge::Sidebar | PanelEdge::Agent) => CursorIcon::EwResize,
+                    Some(PanelEdge::Bottom) => CursorIcon::NsResize,
+                    None => CursorIcon::Default,
                 });
                 self.drag_body(scale_factor);
+                window.request_redraw();
+            }
+            WindowEvent::Focused(focused) => {
+                self.window_focused = focused;
+                if !focused {
+                    self.resizing_panel = None;
+                    self.tab_drag = None;
+                    self.panes[front_tab(&self.groups)].view.release();
+                }
                 window.request_redraw();
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -10899,6 +10978,17 @@ impl ApplicationHandler for NativeApplication {
                 // shows, are worked out before the renderer is borrowed.
                 let size = self.window_size(scale_factor);
                 let layout = self.window_layout(size);
+                let focus_bounds = if !self.window_focused || self.a_modal_is_open() {
+                    None
+                } else if self.agent_input_focused {
+                    Some(layout.agent_panel)
+                } else if self.activity_focus {
+                    Some(layout.activity_bar)
+                } else if self.terminal_has_focus {
+                    Some(task_panel_rect(size, layout.bottom_height))
+                } else {
+                    layout.column(self.groups.active()).map(|column| column.tab_bar)
+                };
                 let sidebar_rows = self.sidebar_rows(layout.sidebar_content());
                 // The title of the side bar is worked out before the renderer
                 // is borrowed, like the rows are.
@@ -10946,6 +11036,7 @@ impl ApplicationHandler for NativeApplication {
                     &columns,
                     &self.input,
                     Chrome {
+                        focus_bounds,
                         agent: self.agent.as_ref(),
                         agent_error: self.agent_error.as_deref(),
                         agent_input: &self.agent_input,
@@ -11135,6 +11226,7 @@ fn keybinding_text<T: AsRef<str>>(modifiers: ModifiersState, key: &Key<T>) -> Op
 
 /// The parts of the frame that are not the text body.
 struct Chrome<'a> {
+    focus_bounds: Option<Rect>,
     agent: Option<&'a AgentSession>,
     agent_error: Option<&'a str>,
     /// The question being written in the AI conversation panel.
@@ -11895,6 +11987,15 @@ fn build_scene(
         if let Some(panel) = chrome.debug {
             debug::draw_panel(&mut scene, viewport, size, layout.bottom_height, &panel);
         }
+    }
+    if let Some(area) = chrome.focus_bounds
+        && area.size.width > 0.0 && area.size.height > 0.0
+    {
+        scene.push_quad(
+            Rect::new(area.origin.x, area.origin.y, area.size.width, 2.0),
+            Color::rgb(0.30, 0.58, 0.96),
+            viewport,
+        );
     }
 
     scene
@@ -18787,6 +18888,80 @@ mod tests {
         )
         .expect("the caret moves");
         assert_eq!(app.pane_mut().editor.caret().0, 8, "after 'sec'");
+    }
+
+    #[test]
+    fn recent_projects_are_restored_for_the_empty_explorer() {
+        let directory = scratch_dir("recent-projects");
+        let session = directory.join("session.json");
+        let selected = directory.join("project");
+        fs::create_dir_all(&selected).unwrap();
+        let mut first = NativeApplication::new(None).unwrap();
+        first.set_session_path(session.clone());
+        assert!(first.open_project_folder(&selected));
+        assert!(first.open_project_folder(&selected));
+
+        let mut second = NativeApplication::new(None).unwrap();
+        second.set_session_path(session);
+        assert_eq!(second.recent_projects, vec![selected.clone()]);
+        let rows = second.sidebar_rows(Rect::new(0.0, 0.0, 220.0, 300.0));
+        assert_eq!(rows[2].action, SideBarAction::OpenFolder(selected));
+    }
+
+    #[test]
+    fn a_preview_replaces_only_a_clean_unpinned_preview() {
+        let directory = scratch_dir("tab-preview-replacement");
+        let first = directory.join("first.txt");
+        let second = directory.join("second.txt");
+        let third = directory.join("third.txt");
+        for path in [&first, &second, &third] {
+            fs::write(path, "text").unwrap();
+        }
+        let mut app = NativeApplication::new(None).unwrap();
+        assert!(app.open_file_with_preview(&first, true));
+        assert!(app.open_file_with_preview(&second, true));
+        assert!(app.tabs.tabs().iter().all(|tab| tab.path.as_ref() != Some(&first)));
+        assert!(app.closed_tabs.is_empty());
+        let second_id = app.pane_mut().tab;
+        let menu = TabMenu::new(second_id, 0, Point { x: 0.0, y: 0.0 });
+        app.run_tab_menu_action(&menu, TabMenuAction::TogglePinned);
+        assert!(app.open_file_with_preview(&third, true));
+        app.close_tabs_in_bulk(true);
+        assert!(app.tabs.tab(second_id).is_some());
+        assert!(app.tabs.tabs().iter().all(|tab| tab.path.as_ref() != Some(&third)));
+    }
+
+    #[test]
+    fn closing_all_never_discards_a_file_when_saving_fails() {
+        let directory = scratch_dir("close-all-save-conflict");
+        let path = directory.join("notes.txt");
+        fs::write(&path, "original").unwrap();
+        let mut app = NativeApplication::new(None).unwrap();
+        assert!(app.open_file(&path));
+        let file = app.pane_mut().tab;
+        app.pane_mut().editor.insert("unsaved").unwrap();
+        fs::write(&path, "different on disk").unwrap();
+
+        app.close_tabs_in_bulk(false);
+        assert!(app.handle_prompt_key(&character("s")));
+        let index = app.tabs.index_of(file).expect("the dirty tab remains open");
+        assert!(app.panes[index].is_dirty());
+        assert!(matches!(app.prompt, Some(Prompt::ChangedOnDisk { .. })));
+        assert_eq!(fs::read_to_string(path).unwrap(), "different on disk");
+    }
+
+    #[test]
+    fn reopening_a_closed_tab_returns_to_its_file() {
+        let directory = scratch_dir("reopen-closed-tab");
+        let path = directory.join("notes.txt");
+        fs::write(&path, "notes").unwrap();
+        let mut app = NativeApplication::new(None).unwrap();
+        assert!(app.open_file(&path));
+        let id = app.pane_mut().tab;
+        app.close_tab_by_id(id);
+        app.reopen_closed_tab();
+        assert_eq!(app.pane_mut().document.as_ref().unwrap().path(), path);
+        assert!(app.closed_tabs.is_empty());
     }
 
     #[test]
