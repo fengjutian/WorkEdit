@@ -210,6 +210,12 @@ impl FileTree {
         }
     }
 
+    /// Collapses every directory below the root.
+    pub fn collapse_all(&mut self) {
+        collapse_children(&mut self.root);
+        self.rebuild();
+    }
+
     /// Whether the path is in the tree (used for hit testing and for deciding
     /// which row is highlighted).
     ///
@@ -355,6 +361,17 @@ impl FileForest {
         }
     }
 
+    /// Collapses all folders and directories that can be collapsed.
+    pub fn collapse_all(&mut self) {
+        for tree in &mut self.trees {
+            tree.collapse_all();
+        }
+        for folder in &mut self.folders {
+            folder.open = false;
+        }
+        self.rebuild();
+    }
+
     /// The index of the folder that is that path.
     fn index_of_the_folder(&self, path: &Path) -> Option<usize> {
         self.trees
@@ -479,6 +496,16 @@ fn collect_visible(node: &TreeNode, out: &mut Vec<TreeNode>) {
         out.push(child.clone());
         if child.kind == NodeKind::Directory && child.expanded {
             collect_visible(child, out);
+        }
+    }
+}
+
+/// Collapses every directory below a root while keeping its cached children.
+fn collapse_children(node: &mut TreeNode) {
+    for child in &mut node.children {
+        if child.kind == NodeKind::Directory {
+            child.expanded = false;
+            collapse_children(child);
         }
     }
 }
@@ -744,6 +771,24 @@ mod tests {
         assert!(tree.toggle(&source));
         assert_eq!(names(&tree), vec!["src"]);
         assert!(!tree.is_expanded(&source));
+    }
+
+    #[test]
+    fn collapsing_all_keeps_only_the_roots_children_visible() {
+        let root = scratch("tree-collapse-all");
+        let source = root.join("src");
+        let nested = source.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        write_file(&nested.join("main.rs"), "fn main() {}\n");
+        let mut tree = FileTree::new(&root);
+        assert!(tree.toggle(&source));
+        assert!(tree.toggle(&nested));
+
+        tree.collapse_all();
+
+        assert_eq!(names(&tree), vec!["src"]);
+        assert!(!tree.is_expanded(&source));
+        assert!(!tree.is_expanded(&nested));
     }
 
     #[test]

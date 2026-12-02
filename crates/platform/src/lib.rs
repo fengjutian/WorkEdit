@@ -2073,6 +2073,16 @@ impl NativeApplication {
     /// does not put buttons on them yet.
     fn the_actions_of_the_title_bar(&self) -> Vec<sidebar::TitleAction> {
         match &self.sidebar.section {
+            Section::Builtin(Activity::Files) => vec![
+                sidebar::TitleAction {
+                    title: "刷新".to_owned(),
+                    command: "explorer.refresh".to_owned(),
+                },
+                sidebar::TitleAction {
+                    title: "全部折叠".to_owned(),
+                    command: "explorer.collapseAll".to_owned(),
+                },
+            ],
             Section::Builtin(Activity::SourceControl) => vec![
                 sidebar::TitleAction {
                     title: "刷新".to_owned(),
@@ -6430,6 +6440,28 @@ impl NativeApplication {
         }
     }
 
+    /// Re-reads the expanded folders shown by the Explorer.
+    fn refresh_explorer(&mut self) {
+        let Some(tree) = self.tree.as_mut() else {
+            self.status = Some("没有可刷新的工程，请先打开文件夹".to_owned());
+            return;
+        };
+        match tree.refresh() {
+            Ok(()) => self.status = Some("资源管理器已刷新".to_owned()),
+            Err(error) => self.status = Some(format!("资源管理器刷新失败：{error}")),
+        }
+    }
+
+    /// Collapses every folder shown by the Explorer.
+    fn collapse_explorer(&mut self) {
+        let Some(tree) = self.tree.as_mut() else {
+            self.status = Some("没有可折叠的工程，请先打开文件夹".to_owned());
+            return;
+        };
+        tree.collapse_all();
+        self.status = Some("资源管理器已全部折叠".to_owned());
+    }
+
     /// Stages every unstaged entry currently shown in the source-control side bar.
     fn stage_all_from_source_control_sidebar(&mut self) {
         let Some(root) = self.the_repository_of_the_open_file() else {
@@ -8242,6 +8274,8 @@ impl NativeApplication {
             "workspace.addFolder" => self.open_the_add_folder_box(),
             "workspace.removeFolder" => self.open_the_remove_root_box(),
             "workspace.gotoSymbol" => self.open_symbol_panel(),
+            "explorer.refresh" => self.refresh_explorer(),
+            "explorer.collapseAll" => self.collapse_explorer(),
             "editor.format" => self.request_format(),
             "editor.rename" => self.open_rename_box(),
             "editor.codeAction" => self.request_code_action(),
@@ -18426,12 +18460,14 @@ mod tests {
     }
 
     #[test]
-    fn a_section_of_the_editor_has_no_button() {
+    fn an_extension_does_not_put_its_button_on_a_section_of_the_editor() {
         let mut app = an_editor_with_a_button("extension-button-other");
         app.sidebar.section = Section::Builtin(activity_bar::Activity::Files);
 
         assert!(
-            app.the_actions_of_the_title_bar().is_empty(),
+            app.the_actions_of_the_title_bar()
+                .iter()
+                .all(|action| action.command != "one.go"),
             "an extension does not put buttons on the sections of the editor"
         );
     }
@@ -18439,6 +18475,11 @@ mod tests {
     #[test]
     fn tool_sections_put_their_primary_actions_in_the_title_bar() {
         let mut app = NativeApplication::new(None).expect("the application starts");
+
+        app.sidebar.section = Section::Builtin(Activity::Files);
+        let explorer = app.the_actions_of_the_title_bar();
+        assert!(explorer.iter().any(|action| action.command == "explorer.refresh"));
+        assert!(explorer.iter().any(|action| action.command == "explorer.collapseAll"));
 
         app.sidebar.section = Section::Builtin(Activity::SourceControl);
         assert_eq!(app.the_actions_of_the_title_bar()[0].command, "git.refreshSidebar");

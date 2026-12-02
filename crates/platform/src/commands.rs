@@ -372,6 +372,8 @@ pub fn default_registry() -> CommandRegistry {
         command("workspace.save", "保存工作区", "文件", "ctrl+shift+s", When::Always),
         command("workspace.addFolder", "把文件夹加进工作区", "文件", "ctrl+shift+a", When::HasWorkspace),
         command("workspace.removeFolder", "把文件夹拿出工作区", "文件", "ctrl+shift+r", When::HasWorkspace),
+        command("explorer.refresh", "刷新资源管理器", "文件", "ctrl+alt+shift+e", When::Always),
+        command("explorer.collapseAll", "折叠资源管理器中的文件夹", "文件", "ctrl+alt+shift+c", When::Always),
         command("editor.format", "格式化文档", "编辑", "alt+shift+f", When::HasFile),
         command("editor.rename", "重命名", "编辑", "f2", When::HasNameAtCaret),
         command("editor.codeAction", "代码操作", "编辑", "alt+enter", When::HasFile),
