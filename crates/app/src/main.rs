@@ -14,6 +14,7 @@ use codeweaver_platform::{dev_log_path, extension_host::HostProgram, HighlightPo
 ///                    [--dap <program>] [--dap-arg <arg>]
 ///                    [--extension-host <program>] [--extension-host-arg <arg>]
 ///                    [--dev]
+/// codeweaver-editor --install-extension <URL>
 /// ```
 ///
 /// With a path, the file is opened into the buffer; without one, the editor
@@ -42,7 +43,23 @@ use codeweaver_platform::{dev_log_path, extension_host::HostProgram, HighlightPo
 /// that log, the commands of the editor and the state of the language
 /// server.
 fn main() -> Result<()> {
-    let options = Options::parse(std::env::args_os().skip(1));
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--install-extension") {
+        args.next();
+        let url = args.next().and_then(|arg| arg.into_string().ok());
+        let Some(url) = url.filter(|_| args.next().is_none()) else {
+            anyhow::bail!("用法：codeweaver-editor --install-extension <URL>");
+        };
+        let folder = codeweaver_extensions::user_folder()
+            .ok_or_else(|| anyhow::anyhow!("无法确定用户扩展目录"))?;
+        let known =
+            codeweaver_extensions::discover(std::slice::from_ref(&folder), &Default::default());
+        let installed = codeweaver_extensions::install_from_url(&url, &folder, &known.extensions)
+            .map_err(anyhow::Error::msg)?;
+        println!("已安装 {}", installed.manifest.id());
+        return Ok(());
+    }
+    let options = Options::parse(args);
 
     let mut application = build_application(&options)?;
     // A window that is opened without a file is the window of the last run:

@@ -10,6 +10,7 @@
 //! that every rule can be read and tested without an editor.
 
 mod discovery;
+mod download;
 mod install;
 mod manifest;
 mod package;
@@ -21,6 +22,7 @@ pub use discovery::{
     discover, project_folder, user_folder, Discovery, Installed, FILE_NAME as MANIFEST_FILE_NAME,
 };
 pub use install::{install, is_in, uninstall};
+pub use download::install_from_url;
 pub use package::install_from_zip;
 pub use manifest::{
     parse, read, Contribution, Loaded as LoadedManifest, Manifest, MenuContribution,

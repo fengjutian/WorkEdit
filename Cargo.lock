@@ -499,6 +499,7 @@ version = "0.12.0"
 dependencies = [
  "anyhow",
  "codeweaver-dap",
+ "codeweaver-extensions",
  "codeweaver-lsp",
  "codeweaver-platform",
 ]
@@ -524,7 +525,11 @@ dependencies = [
 name = "codeweaver-extensions"
 version = "0.12.0"
 dependencies = [
+ "futures",
+ "http_client",
+ "reqwest_client",
  "serde_json",
+ "tempfile",
  "zip",
 ]
 
