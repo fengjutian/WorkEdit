@@ -116,7 +116,8 @@ mod tests {
     #[test]
     fn a_file_has_only_file_actions() {
         let menu = ExplorerMenu::new(PathBuf::from("src/main.rs"), Point { x: 10.0, y: 10.0 });
-        assert_eq!(menu.actions, vec![Action::Preview, Action::Rename, Action::Delete]);
+        assert_eq!(menu.actions, vec![Action::Preview, Action::Rename, Action::Delete,
+            Action::Copy, Action::Cut, Action::Paste, Action::CopyPath]);
     }
 
     #[test]

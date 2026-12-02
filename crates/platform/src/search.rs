@@ -476,6 +476,7 @@ impl SearchPanel {
                             SearchFocus::Input
                         }
                     }
+                    SearchFocus::Replace if self.show_path => SearchFocus::Path,
                     SearchFocus::Replace | SearchFocus::Path => SearchFocus::Input,
                 };
                 return SearchCommand::None;
@@ -792,7 +793,7 @@ pub fn draw_panel(
 
     // The box the replacement is written in, when the panel replaces as well
     // as finds.
-    let room = if panel.is_replacing() || panel.show_path { REPLACE_ROOM } else { 0.0 };
+    let room = REPLACE_ROOM * (u8::from(panel.is_replacing()) + u8::from(panel.show_path)) as f32;
     if panel.is_replacing() {
         draw_box(
             scene,
@@ -806,14 +807,15 @@ pub fn draw_panel(
             },
             measurer,
         );
-    } else if panel.show_path {
+    }
+    if panel.show_path {
         draw_box(
             scene,
             viewport,
-            REPLACE_TOP,
+            REPLACE_TOP + if panel.is_replacing() { REPLACE_ROOM } else { 0.0 },
             width,
             BoxText {
-                label: "路径包含",
+                label: "路径（逗号分隔，! 排除）",
                 text: panel.path.text(),
                 focused: panel.focus() == SearchFocus::Path,
             },

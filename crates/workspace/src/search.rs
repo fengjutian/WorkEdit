@@ -186,8 +186,11 @@ fn walk(root: &Path, needle: &str, options: SearchOptions) -> SearchResults {
     let git_ignored = ignored_by_git(root);
     let ignored = tree::ignored_directories();
 
-    let mut directories = vec![root.to_path_buf()];
-    while let Some(directory) = directories.pop() {
+    let mut directories = vec![(root.to_path_buf(), Vec::new())];
+    while let Some((directory, mut rules)) = directories.pop() {
+        if git_ignored.is_none() {
+            read_ignore_rules(&directory, &mut rules);
+        }
         let Ok(entries) = fs::read_dir(&directory) else {
             continue;
         };
@@ -197,18 +200,21 @@ fn walk(root: &Path, needle: &str, options: SearchOptions) -> SearchResults {
                 continue;
             };
             if metadata.is_symlink() { continue; }
+            let path = entry.path();
+            if git_ignored.is_none() && locally_ignored(&path, metadata.is_dir(), &rules) {
+                continue;
+            }
             if metadata.is_dir() {
                 if !tree::is_ignored_directory(&name, &ignored) {
-                    directories.push(entry.path());
+                    directories.push((path, rules.clone()));
                 }
                 continue;
             }
             if !metadata.is_file() || metadata.len() > MAX_FILE_SIZE {
                 continue;
             }
-            let path = entry.path();
             let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-            if git_ignored.contains(relative.as_str())
+            if git_ignored.as_ref().is_some_and(|set| set.contains(relative.as_str()))
                 || (!include.is_empty() && !include.iter().any(|pattern| pattern.is_match(&relative)))
                 || exclude.iter().any(|pattern| pattern.is_match(&relative)) {
                 continue;
@@ -337,10 +343,19 @@ fn path_pattern(pattern: &str) -> regex::Regex {
     if !pattern.contains(['*', '?']) {
         return regex::Regex::new(&regex::escape(pattern)).expect("escaped path");
     }
-    let mut expression = String::from("^(?:.*/)?");
+    glob_pattern(pattern, true)
+}
+
+fn glob_pattern(pattern: &str, anywhere: bool) -> regex::Regex {
+    let mut expression = String::from(if anywhere { "^(?:.*/)?" } else { "^" });
     let mut chars = pattern.chars().peekable();
     while let Some(ch) = chars.next() {
         match ch {
+            '\\' => {
+                if let Some(literal) = chars.next() {
+                    expression.push_str(&regex::escape(&literal.to_string()));
+                }
+            }
             '*' if chars.peek() == Some(&'*') => {
                 chars.next();
                 if chars.peek() == Some(&'/') {
@@ -359,9 +374,46 @@ fn path_pattern(pattern: &str) -> regex::Regex {
     regex::Regex::new(&expression).expect("escaped glob")
 }
 
-fn ignored_by_git(root: &Path) -> std::collections::HashSet<String> {
-    if !root.ancestors().any(|path| path.join(".git").exists()) {
-        return Default::default();
+#[derive(Clone)]
+struct IgnoreRule {
+    directory: PathBuf,
+    pattern: regex::Regex,
+    directory_only: bool,
+    ignored: bool,
+}
+
+fn read_ignore_rules(directory: &Path, rules: &mut Vec<IgnoreRule>) {
+    let Ok(text) = fs::read_to_string(directory.join(".gitignore")) else { return; };
+    for line in text.lines().map(str::trim_end) {
+        if line.is_empty() || line.starts_with('#') { continue; }
+        let (pattern, ignored) = match line.strip_prefix('!') {
+            Some(pattern) => (pattern, false),
+            None => (line, true),
+        };
+        let directory_only = pattern.ends_with('/');
+        let pattern = pattern.trim_end_matches('/');
+        let anywhere = !pattern.contains('/');
+        let pattern = pattern.trim_start_matches('/');
+        if pattern.is_empty() { continue; }
+        rules.push(IgnoreRule {
+            directory: directory.to_path_buf(),
+            pattern: glob_pattern(pattern, anywhere),
+            directory_only,
+            ignored,
+        });
+    }
+}
+
+fn locally_ignored(path: &Path, directory: bool, rules: &[IgnoreRule]) -> bool {
+    rules.iter().rev().find(|rule| {
+        (!rule.directory_only || directory) && path.strip_prefix(&rule.directory)
+            .is_ok_and(|relative| rule.pattern.is_match(&relative.to_string_lossy().replace('\\', "/")))
+    }).is_some_and(|rule| rule.ignored)
+}
+
+fn ignored_by_git(root: &Path) -> Option<std::collections::HashSet<String>> {
+    if !root.join(".git").exists() {
+        return None;
     }
     let mut git = std::process::Command::new("git");
     #[cfg(windows)]
@@ -370,9 +422,9 @@ fn ignored_by_git(root: &Path) -> std::collections::HashSet<String> {
         git.creation_flags(0x0800_0000);
     }
     match git.current_dir(root).args(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]).output() {
-        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
-            .split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect(),
-        _ => Default::default(),
+        Ok(output) if output.status.success() => Some(String::from_utf8_lossy(&output.stdout)
+            .split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect()),
+        _ => None,
     }
 }
 
@@ -396,6 +448,9 @@ pub fn replacement_edits(
             let mut content = String::new();
             captures.expand(replacement, &mut content);
             edits.push((start + matched.start()..start + matched.end(), content));
+            if edits.len() > 20_000 {
+                return Err("单个文件的替换超过 20,000 处，请缩小搜索范围".to_owned());
+            }
         }
         start += raw_line.len();
     }

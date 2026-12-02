@@ -336,13 +336,13 @@ fn divide(shape: &Shape, area: Rect, places: &mut Vec<Rect>, lines: &mut Vec<Rec
                 area.size.height,
             );
             let second_place = Rect::new(
-                area.origin.x + first_share + SEPARATOR,
+                first_place.max_x() + SEPARATOR,
                 area.origin.y,
                 second_share + SEPARATOR * second.lines() as f32,
                 area.size.height,
             );
             lines.push(Rect::new(
-                area.origin.x + first_share,
+                first_place.max_x(),
                 area.origin.y,
                 SEPARATOR,
                 area.size.height,
@@ -359,13 +359,13 @@ fn divide(shape: &Shape, area: Rect, places: &mut Vec<Rect>, lines: &mut Vec<Rec
             );
             let second_place = Rect::new(
                 area.origin.x,
-                area.origin.y + first_share + SEPARATOR,
+                first_place.max_y() + SEPARATOR,
                 area.size.width,
                 second_share + SEPARATOR * second.lines() as f32,
             );
             lines.push(Rect::new(
                 area.origin.x,
-                area.origin.y + first_share,
+                first_place.max_y(),
                 area.size.width,
                 SEPARATOR,
             ));

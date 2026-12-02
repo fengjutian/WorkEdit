@@ -336,6 +336,7 @@ pub struct NativeApplication {
     explorer_clipboard: Option<(PathBuf, bool)>,
     explorer_drag: Option<(PathBuf, Point)>,
     explorer_refresh_at: Option<Instant>,
+    explorer_scroll: usize,
     /// The pending create, rename, or delete operation in the Explorer.
     explorer_edit: Option<(ExplorerEdit, RenameBox)>,
     /// The context menu opened over a file or folder in the Explorer.
@@ -1011,6 +1012,7 @@ impl NativeApplication {
             explorer_clipboard: None,
             explorer_drag: None,
             explorer_refresh_at: None,
+            explorer_scroll: 0,
             explorer_edit: None,
             explorer_menu: None,
             tab_menu: None,
@@ -1453,6 +1455,7 @@ impl NativeApplication {
     /// Divides the active column in two, and opens a file of its own in the
     /// new one.
     fn split_the_window(&mut self, axis: Axis) {
+        self.split_ratios.clear();
         let tab = self.tabs.open_scratch("untitled");
         let index = self.tabs.len() - 1;
         self.panes.push(EditorPane::scratch(tab, None));
@@ -1488,6 +1491,15 @@ impl NativeApplication {
             self.split_ratios = value["splits"].as_array().into_iter().flatten().take(32)
                 .map(|ratio| ratio.as_f64().map(|ratio| ratio.clamp(0.15, 0.85) as f32)).collect();
             self.pinned_paths = serde_json::from_value(value["pinned"].clone()).unwrap_or_default();
+            if value["sidebarOpen"].as_bool() == Some(false) {
+                self.sidebar.hide();
+            }
+            self.agent_panel_open = value["agentOpen"].as_bool().unwrap_or(false);
+            for tab in self.tabs.tabs() {
+                if tab.path.as_ref().is_some_and(|path| self.pinned_paths.contains(path)) {
+                    self.pinned_tabs.insert(tab.id);
+                }
+            }
         }
         if let Ok(data) = std::fs::read(path.with_file_name("bottom-panel.json"))
             && let Some(preferences) = bottom_panel::Preferences::parse(&data)
@@ -1765,6 +1777,7 @@ impl NativeApplication {
         let layout = serde_json::json!({
             "zen": self.zen_mode, "centered": self.centered_layout, "fullscreen": self.fullscreen,
             "sidebarWidth": self.sidebar_width, "agentWidth": self.agent_width,
+            "sidebarOpen": self.sidebar.is_open(), "agentOpen": self.agent_panel_open,
             "splits": self.split_ratios, "pinned": self.pinned_paths,
         });
         if let Err(error) = std::fs::write(path.with_file_name("workbench-layout.json"), layout.to_string()) {
@@ -1895,9 +1908,14 @@ impl NativeApplication {
         self.tabs.close(tab);
         // The column the tab was in loses it. A column that has no tabs left
         // goes away with it, unless it is the only column there is.
+        let columns = self.groups.len();
         self.groups.remove(index);
+        if self.groups.len() != columns {
+            self.split_ratios.clear();
+        }
 
         if self.panes.is_empty() {
+            self.split_ratios.clear();
             // The last tab was closed: an empty editor takes its place, so
             // there is always something to type into.
             let tab = self.tabs.open_scratch("untitled");
@@ -3487,9 +3505,13 @@ impl NativeApplication {
         let Some(strip) = self.tab_strip(column, &layout) else { return; };
         let before = strip.items.iter().find(|item| point.x < item.rect.origin.x + item.rect.size.width * 0.5)
             .and_then(|item| self.tabs.index_of(item.id));
+        let columns = self.groups.len();
         if let Some(index) = self.tabs.index_of(tab)
             && self.groups.move_tab(index, column, before)
         {
+            if self.groups.len() != columns {
+                self.split_ratios.clear();
+            }
             self.preview_tabs.remove(&tab);
             self.activate_tab(index);
             self.save_session();
@@ -3660,6 +3682,7 @@ impl NativeApplication {
             return;
         }
         self.sidebar.pick(section.clone());
+        self.save_session();
         if section == Section::Builtin(Activity::Search) && self.sidebar.is_open() {
             self.open_search_panel(false);
         }
@@ -6825,7 +6848,19 @@ impl NativeApplication {
     fn sidebar_rows(&self, panel: Rect) -> Vec<SideBarRow> {
         match &self.sidebar.section {
             Section::Builtin(Activity::Files) => match self.tree.as_ref() {
-                Some(tree) => sidebar::tree_rows(tree.nodes(), panel),
+                Some(tree) => {
+                    let visible = (panel.size.height / sidebar::ROW_HEIGHT).floor() as usize;
+                    let offset = self.explorer_scroll.min(tree.nodes().len().saturating_sub(visible.max(1)));
+                    let mut rows = sidebar::tree_rows(&tree.nodes()[offset..], panel);
+                    for row in &mut rows {
+                        if let SideBarAction::OpenFile(path) | SideBarAction::ToggleDirectory(path) = &row.action
+                            && self.explorer_selection.as_ref() == Some(path)
+                        {
+                            row.title.insert_str(0, "● ");
+                        }
+                    }
+                    rows
+                }
                 None => {
                     let mut open = sidebar::Row::text("打开文件夹…", "");
                     open.action = SideBarAction::RunCommand("workspace.openFolder".to_owned());
@@ -7196,6 +7231,7 @@ impl NativeApplication {
         } else {
             "Agent 面板收起了".to_owned()
         });
+        self.save_session();
     }
 
     /// Starts an agent turn with the editor's current text as the prompt.
@@ -7472,11 +7508,12 @@ impl NativeApplication {
                 tree.toggle(folder);
             }
         }
-        if !tree.nodes().iter().any(|node| node.path == path) {
+        let Some(index) = tree.nodes().iter().position(|node| node.path == path) else {
             self.status = Some("当前文件不在可见的项目树中".to_owned());
             return;
-        }
+        };
         self.sidebar.show(Section::Builtin(Activity::Files));
+        self.explorer_scroll = index;
         self.explorer_selection = Some(path.clone());
         self.status = Some(format!("已定位 {}", path.display()));
     }
@@ -7546,6 +7583,15 @@ impl NativeApplication {
                     return Err("目标包含未保存文件，请先保存再移动".to_owned());
                 }
                 std::fs::rename(source, &target).map_err(|error| error.to_string())?;
+                let relocated_pins: Vec<_> = self.pinned_paths.iter().filter_map(|path| {
+                    let relative = path.strip_prefix(source).ok()?;
+                    let relocated = if relative.as_os_str().is_empty() { target.clone() } else { target.join(relative) };
+                    Some((path.clone(), relocated))
+                }).collect();
+                for (old, new) in relocated_pins {
+                    self.pinned_paths.remove(&old);
+                    self.pinned_paths.insert(new);
+                }
                 for (tab, path, _) in affected {
                     self.close_tab_by_id(tab);
                     self.open_file(&path);
@@ -7560,6 +7606,7 @@ impl NativeApplication {
                 if let Some(tree) = self.tree.as_mut() { let _ = tree.refresh(); }
                 self.explorer_selection = Some(target.clone());
                 self.status = Some(format!("已{}到 {}", if moving { "移动" } else { "复制" }, target.display()));
+                self.save_session();
                 true
             }
             Err(error) => {
@@ -7618,6 +7665,11 @@ impl NativeApplication {
             ExplorerEdit::Rename(path) | ExplorerEdit::Delete(path) => Some(path.clone()),
             _ => None,
         };
+        if let Some(path) = &affected
+            && self.tree.as_ref().is_some_and(|tree| tree.roots().contains(&path.as_path()))
+        {
+            return Err("不能对项目根目录执行此操作".to_owned());
+        }
         if let Some(path) = affected.as_ref()
             && self.panes.iter().any(|pane| {
                 pane.document.as_ref().is_some_and(|document| {
@@ -7864,6 +7916,7 @@ impl NativeApplication {
             || self.palette.is_some()
             || self.developer.is_some()
             || self.search.is_some()
+            || self.replace_review.is_some()
             || self.symbol_panel.is_some()
             || self.quick_open.is_some()
             || self.breakpoint_box.is_some()
@@ -9539,6 +9592,7 @@ impl NativeApplication {
                     self.sidebar.show(self.sidebar.section.clone());
                     self.status = Some("侧边栏打开了".to_owned());
                 }
+                self.save_session();
             }
             "workbench.settings" => self.open_settings(),
             "view.zoomIn" => {
@@ -10238,6 +10292,9 @@ impl NativeApplication {
                 return roots;
             }
         }
+        if self.folder_opened_explicitly && let Some(tree) = &self.tree {
+            return tree.roots().into_iter().map(Path::to_path_buf).collect();
+        }
         let Some(path) = self.panes[front_tab(&self.groups)]
             .document
             .as_ref()
@@ -10261,6 +10318,127 @@ impl NativeApplication {
     ///
     /// Returns how many files were changed, how many places were replaced,
     /// and how many files were left alone.
+    fn begin_replace_review(&mut self, panel: &SearchPanel, needle: &str, replacement: &str) {
+        let mut seen = std::collections::HashSet::new();
+        let mut files = Vec::new();
+        let mut skipped = 0;
+        let mut review_bytes = 0;
+        let mut review_edits = 0;
+        for hit in panel.hits() {
+            if !seen.insert(&hit.path) { continue; }
+            let original = if let Some(index) = self.open_pane_for_search_path(&hit.path) {
+                self.panes[index].editor.text()
+            } else if let Ok(document) = self.workspace.open(&hit.path) {
+                document.saved_text().to_owned()
+            } else {
+                skipped += 1;
+                continue;
+            };
+            match codeweaver_workspace::search::replacement_edits(
+                &original, needle, replacement, panel.is_case_sensitive(), panel.is_whole_word(), panel.is_regex(),
+            ) {
+                Ok(mut edits) => {
+                    edits.retain(|(range, replacement)| &original[range.clone()] != replacement);
+                    if !edits.is_empty() {
+                        let bytes = original.len() + edits.iter().map(|(_, replacement)| replacement.len()).sum::<usize>();
+                        if review_bytes + bytes > 64 * 1024 * 1024 || review_edits + edits.len() > 20_000 {
+                            skipped += 1;
+                            continue;
+                        }
+                        review_bytes += bytes;
+                        review_edits += edits.len();
+                        files.push(ReplaceFileReview { path: hit.path.clone(), original, edits, accepted: Vec::new() });
+                    }
+                }
+                Err(error) => {
+                    self.note(&format!("无法预览 {}：{error}", hit.path.display()));
+                    skipped += 1;
+                }
+            }
+        }
+        if files.is_empty() {
+            self.status = Some(format!("没有可替换的内容，跳过 {skipped} 个文件"));
+        } else {
+            self.replace_review = Some(ReplaceReview { files, file: 0, edit: 0, skipped });
+        }
+    }
+
+    fn handle_replace_review<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
+        let Some(mut review) = self.replace_review.take() else { return false; };
+        if matches!(key, Key::Named(NamedKey::Escape)) {
+            self.status = Some("已取消替换，没有写入文件".to_owned());
+            return true;
+        }
+        let confirm = matches!(key, Key::Named(NamedKey::Enter));
+        let skip = matches!(key, Key::Named(NamedKey::ArrowRight));
+        if review.file == review.files.len() && confirm {
+            self.apply_replace_review(review);
+            return true;
+        }
+        if review.file < review.files.len() && (confirm || skip) {
+            let file = &mut review.files[review.file];
+            if confirm { file.accepted.push(review.edit); }
+            review.edit += 1;
+            if review.edit == file.edits.len() {
+                review.file += 1;
+                review.edit = 0;
+            }
+        }
+        self.replace_review = Some(review);
+        true
+    }
+
+    fn apply_replace_review(&mut self, review: ReplaceReview) {
+        let (mut applied, mut skipped) = (0, review.skipped);
+        for file in review.files.into_iter().filter(|file| !file.accepted.is_empty()) {
+            let changes: Vec<_> = file.accepted.iter().map(|index| {
+                let (range, replacement) = &file.edits[*index];
+                (TextOffset(range.start)..TextOffset(range.end), replacement.clone())
+            }).collect();
+            let outcome = if let Some(index) = self.open_pane_for_search_path(&file.path) {
+                let pane = &self.panes[index];
+                let disk_matches = pane.document.as_ref().is_some_and(|opened| {
+                    self.workspace.open(&file.path).is_ok_and(|current| current.fingerprint() == opened.fingerprint())
+                });
+                if pane.editor.text() != file.original || !disk_matches {
+                    Err("缓冲区或磁盘已改变".to_owned())
+                } else {
+                    self.panes[index].editor.replace_edits(changes).map_err(|error| error.to_string())
+                }
+            } else {
+                self.workspace.open(&file.path).map_err(|error| error.to_string()).and_then(|mut document| {
+                    if document.saved_text() != file.original { return Err("磁盘内容已改变".to_owned()); }
+                    let mut text = file.original;
+                    for (range, replacement) in changes.into_iter().rev() {
+                        text.replace_range(range.start.0..range.end.0, &replacement);
+                    }
+                    self.workspace.save(&mut document, &text).map_err(|error| error.to_string())
+                })
+            };
+            match outcome {
+                Ok(_) => applied += file.accepted.len(),
+                Err(error) => {
+                    skipped += 1;
+                    self.note(&format!("未替换 {}：{error}", file.path.display()));
+                }
+            }
+        }
+        self.sync_dirty_flags();
+        for index in 0..self.panes.len() { self.tell_server_about_the_change_of(index); }
+        if let Some(search) = self.search.as_mut() { search.start_search(); }
+        self.status = Some(format!("已替换 {applied} 处，跳过 {skipped} 个无法写入或已变化的文件"));
+    }
+
+    fn open_pane_for_search_path(&self, path: &Path) -> Option<usize> {
+        let canonical = path.canonicalize().ok();
+        self.panes.iter().position(|pane| pane.document.as_ref().is_some_and(|document| {
+            document.path() == path || canonical.as_ref().is_some_and(|absolute| {
+                document.path().canonicalize().is_ok_and(|opened| &opened == absolute)
+            })
+        }))
+    }
+
+    #[cfg(test)]
     fn replace_in_the_files(
         &mut self,
         panel: &SearchPanel,
@@ -10303,6 +10481,7 @@ impl NativeApplication {
     /// The file that is open in the editor changes in its buffer, as one
     /// transaction: the undo takes it back. The file that is not open goes to
     /// disk.
+    #[cfg(test)]
     fn replace_in_a_file(
         &mut self,
         uri: &str,
@@ -10781,6 +10960,11 @@ impl ApplicationHandler for NativeApplication {
         {
             window.request_redraw();
         }
+        if self.poll_explorer_tree()
+            && let Some(window) = self.window.as_ref()
+        {
+            window.request_redraw();
+        }
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             std::time::Instant::now() + Duration::from_millis(100),
         ));
@@ -10941,6 +11125,23 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.sidebar.section == Section::Builtin(Activity::Files)
+                    && let Some(point) = self.cursor
+                    && let Some(tree) = &self.tree
+                {
+                    let area = self.window_layout(self.window_size(window.scale_factor())).sidebar_content();
+                    if area.size.width > 0.0 && area.contains(point) {
+                        let visible = (area.size.height / sidebar::ROW_HEIGHT).floor() as usize;
+                        let limit = tree.nodes().len().saturating_sub(visible.max(1));
+                        let lines = match delta {
+                            MouseScrollDelta::LineDelta(_, lines) => (lines * 3.0).round() as isize,
+                            MouseScrollDelta::PixelDelta(pixels) => (pixels.y / f64::from(sidebar::ROW_HEIGHT)).round() as isize,
+                        };
+                        self.explorer_scroll = self.explorer_scroll.min(limit).saturating_add_signed(-lines).min(limit);
+                        window.request_redraw();
+                        return;
+                    }
+                }
                 if self.visible_bottom_tab() == Some(BottomTab::Problems) && let Some(point) = self.cursor {
                     let size = self.window_size(window.scale_factor());
                     let area = bottom_panel::content(task_panel_rect(size, self.window_layout(size).bottom_height));
@@ -10991,6 +11192,10 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if self.replace_review.is_some() && self.handle_replace_review(&event.logical_key.as_ref()) {
+                    window.request_redraw();
+                    return;
+                }
                 if self.handle_tab_menu_key(&event.logical_key.as_ref()) {
                     window.request_redraw();
                     return;
@@ -11445,6 +11650,7 @@ impl ApplicationHandler for NativeApplication {
                     &columns,
                     &self.input,
                     Chrome {
+                        replace_review: self.replace_review.as_ref(),
                         bottom_tab,
                         problems: &problems,
                         focus_bounds,
@@ -11637,6 +11843,7 @@ fn keybinding_text<T: AsRef<str>>(modifiers: ModifiersState, key: &Key<T>) -> Op
 
 /// The parts of the frame that are not the text body.
 struct Chrome<'a> {
+    replace_review: Option<&'a ReplaceReview>,
     bottom_tab: Option<BottomTab>,
     problems: &'a [SideBarRow],
     focus_bounds: Option<Rect>,
@@ -12053,6 +12260,11 @@ fn build_scene(
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
     let mut scene = FrameScene::default();
 
+    if let Some(review) = chrome.replace_review {
+        draw_replace_review(&mut scene, viewport, review);
+        return scene;
+    }
+
     // The column that has the keyboard. The panels that float over the
     // window are drawn over it.
     let active_column = chrome.active_column;
@@ -12252,8 +12464,10 @@ fn build_scene(
         &chrome.badges,
         chrome.extension_views,
     );
-    activity_bar::draw(&mut scene, viewport, layout.activity_bar, &bar.items);
-    if chrome.sidebar.is_open() {
+    if layout.activity_bar.size.width > 0.0 {
+        activity_bar::draw(&mut scene, viewport, layout.activity_bar, &bar.items);
+    }
+    if chrome.sidebar.is_open() && layout.sidebar.size.width > 0.0 {
         // The buttons of the title bar are laid out here: the measurer of the
         // text is the one of the panel.
         let buttons = sidebar::title_buttons(
@@ -13331,6 +13545,34 @@ fn push_task_panel(
     }
 }
 
+fn draw_replace_review(scene: &mut FrameScene, viewport: Rect, review: &ReplaceReview) {
+    scene.push_quad(viewport, Color::rgb(0.065, 0.079, 0.105), viewport);
+    let mut row = |y: f32, value: String, color: Color| {
+        let rect = Rect::new(28.0, y, (viewport.size.width - 56.0).max(1.0), 25.0);
+        scene.push_text(value, rect, TextStyle {
+            clip: rect, color, font_size: 15.0, line_height: 22.0, family: TextFamily::SansSerif,
+        });
+    };
+    let foreground = Color::rgb(0.86, 0.90, 0.96);
+    let accepted = review.files.iter().map(|file| file.accepted.len()).sum::<usize>();
+    row(36.0, format!("全局替换预览 · 已选择 {accepted} 处"), foreground);
+    let Some(file) = review.files.get(review.file) else {
+        row(76.0, "Enter 应用已选替换 · Esc 取消全部".to_owned(), foreground);
+        return;
+    };
+    let (range, replacement) = &file.edits[review.edit];
+    let prefix = &file.original[..range.start];
+    let suffix = &file.original[range.end..];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let before = prefix.rsplit('\n').next().unwrap_or("");
+    let after = suffix.split('\n').next().unwrap_or("");
+    row(72.0, format!("{} · 第 {line} 行 · {}/{}", file.path.display(), review.edit + 1, file.edits.len()), foreground);
+    let flatten = |value: &str| value.replace('\r', "").replace('\n', "↵");
+    row(112.0, format!("− {}", flatten(&format!("{before}{}{after}", &file.original[range.clone()]))), Color::rgb(0.98, 0.65, 0.66));
+    row(145.0, format!("+ {}", flatten(&format!("{before}{replacement}{after}"))), Color::rgb(0.63, 0.90, 0.72));
+    row(195.0, "Enter 选中这一处 · → 跳过 · Esc 取消全部".to_owned(), foreground);
+}
+
 fn validate_explorer_name(name: &str) -> Result<(), String> {
     let mut components = Path::new(name).components();
     if matches!(components.next(), Some(std::path::Component::Normal(part)) if part == name)
@@ -13343,19 +13585,42 @@ fn validate_explorer_name(name: &str) -> Result<(), String> {
 }
 
 fn copy_explorer_entry(source: &Path, target: &Path) -> std::io::Result<()> {
+    let mut created = Vec::new();
+    let result = copy_explorer_tree(source, target, &mut created);
+    if result.is_err() {
+        for (path, directory) in created.into_iter().rev() {
+            if directory {
+                let _ = std::fs::remove_dir(&path);
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    result
+}
+
+fn copy_explorer_tree(source: &Path, target: &Path, created: &mut Vec<(PathBuf, bool)>) -> std::io::Result<()> {
     let metadata = source.symlink_metadata()?;
-    if metadata.is_symlink() {
+    let mut link = metadata.is_symlink();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        link |= metadata.file_attributes() & 0x400 != 0;
+    }
+    if link {
         return Err(std::io::Error::other("不复制符号链接"));
     }
     if metadata.is_dir() {
         std::fs::create_dir(target)?;
+        created.push((target.to_path_buf(), true));
         for entry in std::fs::read_dir(source)? {
             let entry = entry?;
-            copy_explorer_entry(&entry.path(), &target.join(entry.file_name()))?;
+            copy_explorer_tree(&entry.path(), &target.join(entry.file_name()), created)?;
         }
     } else {
         let mut input = std::fs::File::open(source)?;
         let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+        created.push((target.to_path_buf(), false));
         std::io::copy(&mut input, &mut output)?;
     }
     Ok(())
