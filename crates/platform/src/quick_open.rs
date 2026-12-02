@@ -1,10 +1,13 @@
 //! The file picker opened by Ctrl+P.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
+use codeweaver_workspace::ignore::{self, IgnoreRules};
+use codeweaver_workspace::tree;
 use codeweaver_workspace::worktree::Worktree;
-use codeweaver_render::{FrameScene, Rect, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Point, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 use winit::keyboard::{Key, NamedKey};
 use crate::rename::RenameBox;
@@ -13,6 +16,17 @@ use crate::theme::Palette;
 const ROW_HEIGHT: f32 = 24.0;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const VISIBLE_ROWS: usize = 12;
+/// The width of the picker.
+const WIDTH: f32 = 640.0;
+/// The room the text that is written in is given before the list starts.
+const HEADER_HEIGHT: f32 = 40.0;
+/// The line between the text and the last row.
+const BOTTOM_PADDING: f32 = 2.0;
+/// How far below the top of the text the picker sits.
+const TOP_GAP: f32 = 12.0;
+/// The most files that are listed: a project that has more than this is not
+/// made easier to search by listing all of them.
+const MAX_FILES: usize = 5000;
 
 pub enum Command { None, Close, Open(PathBuf) }
 
@@ -23,6 +37,10 @@ pub struct QuickOpen {
     shown: Vec<usize>,
     selected: usize,
     worktree: Worktree,
+    /// What git said is ignored, per root. Asking git is slower than walking
+    /// the folders, so the answer is asked for once and kept: a refresh walks
+    /// the folders again, it does not ask git again.
+    git_ignored: Vec<Option<HashSet<String>>>,
     next_refresh: Instant,
     refresh: Option<Receiver<Vec<PathBuf>>>,
 }
@@ -34,7 +52,11 @@ impl QuickOpen {
     }
 
     pub fn with_worktree(roots: Vec<PathBuf>, worktree: &Worktree) -> Self {
-        let files = list_files(worktree, &roots);
+        let git_ignored: Vec<_> = roots
+            .iter()
+            .map(|root| ignore::ignored_by_git(root))
+            .collect();
+        let files = list_files(worktree, &roots, &git_ignored);
         let shown = (0..files.len()).collect();
         Self {
             input: RenameBox::message("快速打开"),
@@ -43,6 +65,7 @@ impl QuickOpen {
             shown,
             selected: 0,
             worktree: worktree.clone(),
+            git_ignored,
             next_refresh: Instant::now() + REFRESH_INTERVAL,
             refresh: None,
         }
@@ -63,9 +86,10 @@ impl QuickOpen {
         if now >= self.next_refresh {
             let roots = self.roots.clone();
             let worktree = self.worktree.clone();
+            let git_ignored = self.git_ignored.clone();
             let (sender, receiver) = mpsc::channel();
             std::thread::spawn(move || {
-                let _ = sender.send(list_files(&worktree, &roots));
+                let _ = sender.send(list_files(&worktree, &roots, &git_ignored));
             });
             self.refresh = Some(receiver);
         }
@@ -89,6 +113,21 @@ impl QuickOpen {
     pub fn shown(&self) -> impl Iterator<Item=&PathBuf> { self.shown.iter().filter_map(|i| self.files.get(*i)) }
     pub fn selected(&self) -> usize { self.selected }
     pub fn input(&self) -> &RenameBox { &self.input }
+
+    /// How many files the list has now.
+    pub fn len(&self) -> usize { self.shown.len() }
+
+    /// Whether the list has nothing to show.
+    pub fn is_empty(&self) -> bool { self.shown.is_empty() }
+
+    /// The file at that place in the list, counted from the top of the list.
+    ///
+    /// A click gives a place on the screen; the panel turns it into a place in
+    /// the list with [`row_at`] and then asks for the path.
+    pub fn path_at(&self, row: usize) -> Option<PathBuf> {
+        self.shown.get(row).and_then(|index| self.files.get(*index)).cloned()
+    }
+
     pub fn place(&self, path: &Path) -> String {
         self.roots.iter().find_map(|root| path.strip_prefix(root).ok())
             .unwrap_or(path).to_string_lossy().replace('\\', "/")
@@ -116,46 +155,159 @@ impl QuickOpen {
     }
 }
 
-fn list_files(worktree: &Worktree, roots: &[PathBuf]) -> Vec<PathBuf> {
+/// The files of the project that can be picked.
+///
+/// The list is the same project the explorer and the search see: the build
+/// directories are left out, and so are the files that `.gitignore` (or git
+/// itself) says are not part of the project. A picker that offered the logs of
+/// the last check or the contents of `target` would hide the files a person is
+/// looking for under things that are not source.
+fn list_files(
+    worktree: &Worktree,
+    roots: &[PathBuf],
+    git_ignored: &[Option<HashSet<String>>],
+) -> Vec<PathBuf> {
+    let mut ignored = tree::ignored_directories();
+    // The directory is not part of the project, and it is big: walking it
+    // would spend the walk on the history of the project instead of on the
+    // project.
+    ignored.push(".git".to_owned());
     let mut files = Vec::new();
-    for root in roots {
-        collect(worktree, root, &mut files);
+    for (root, ignored_by_git) in roots.iter().zip(git_ignored) {
+        collect(
+            worktree,
+            root,
+            root,
+            &IgnoreRules::new(),
+            &ignored,
+            ignored_by_git.as_ref(),
+            &mut files,
+        );
     }
     files.sort_by_cached_key(|path| (path.to_string_lossy().to_lowercase(), path.clone()));
     files.dedup();
     files
 }
 
-fn collect(worktree: &Worktree, folder: &Path, out: &mut Vec<PathBuf>) {
-    if out.len() >= 5000 { return; }
+fn collect(
+    worktree: &Worktree,
+    root: &Path,
+    folder: &Path,
+    rules: &IgnoreRules,
+    ignored: &[String],
+    git_ignored: Option<&HashSet<String>>,
+    out: &mut Vec<PathBuf>,
+) {
+    if out.len() >= MAX_FILES { return; }
+    let mut rules = rules.clone();
+    rules.read(folder);
     let Ok(entries) = worktree.entries(folder) else { return; };
     for entry in entries.iter() {
         let path = &entry.path;
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
         if entry.kind.is_dir() {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if ![".git", "target", "node_modules", "dist", ".venv"].contains(&name) { collect(worktree, path, out); }
-        } else if entry.kind.is_file() { out.push(path.clone()); }
-        if out.len() >= 5000 { break; }
+            let ignored_directory = format!("{relative}/");
+            if tree::is_ignored_directory(name, ignored)
+                || rules.is_ignored(path, true)
+                || git_ignored.is_some_and(|set| set.contains(&ignored_directory))
+            {
+                continue;
+            }
+            collect(worktree, root, path, &rules, ignored, git_ignored, out);
+        } else if entry.kind.is_file() {
+            if git_ignored.is_some_and(|set| set.contains(&relative))
+                || rules.is_ignored(path, false)
+            {
+                continue;
+            }
+            out.push(path.clone());
+        }
+        if out.len() >= MAX_FILES { break; }
     }
 }
 
+/// The place of the picker on the screen.
+///
+/// The picker is the same width as the panel of the commands and sits at the
+/// top of the text, centered over the window. It is not put against the left
+/// edge: there it would read as a submenu of the menu of the bar that happened
+/// to be open.
+fn panel_rect(viewport: Rect, body: Rect, rows: usize) -> Rect {
+    let width = WIDTH
+        .min((viewport.size.width - 40.0).max(200.0))
+        .min(viewport.size.width);
+    let height = HEADER_HEIGHT + rows.clamp(1, VISIBLE_ROWS) as f32 * ROW_HEIGHT + BOTTOM_PADDING;
+    Rect::new(
+        viewport.origin.x + (viewport.size.width - width) / 2.0,
+        body.origin.y + TOP_GAP,
+        width,
+        height,
+    )
+}
+
+/// The place of the picker on the screen, for the checks and for the drawing.
+pub(crate) fn panel_bounds(viewport: Rect, body: Rect, panel: &QuickOpen) -> Rect {
+    panel_rect(viewport, body, panel.len())
+}
+
+/// The first row of the list that is drawn.
+fn first_row(panel: &QuickOpen) -> usize {
+    panel.selected().saturating_sub(VISIBLE_ROWS - 1)
+}
+
+/// The row of the list under that point, as a place in the whole list.
+pub fn row_at(viewport: Rect, body: Rect, panel: &QuickOpen, point: Point) -> Option<usize> {
+    let rect = panel_bounds(viewport, body, panel);
+    let first = first_row(panel);
+    let shown = panel.len().saturating_sub(first).min(VISIBLE_ROWS);
+    if !rect.contains(point) || shown == 0 {
+        return None;
+    }
+    let y = point.y - (rect.origin.y + HEADER_HEIGHT);
+    if y < 0.0 {
+        return None;
+    }
+    let row = (y / ROW_HEIGHT) as usize;
+    (row < shown).then_some(first + row)
+}
+
+/// Whether that point is anywhere on the picker, list or not.
+pub fn contains(viewport: Rect, body: Rect, panel: &QuickOpen, point: Point) -> bool {
+    panel_bounds(viewport, body, panel).contains(point)
+}
+
 pub fn draw(scene: &mut FrameScene, viewport: Rect, body: Rect, panel: &QuickOpen, measurer: &mut dyn TextMeasurer, theme: &Palette) {
-    let width = 640.0_f32.min(body.size.width);
-    let first_row = panel.selected().saturating_sub(VISIBLE_ROWS - 1);
-    let shown: Vec<_> = panel.shown().skip(first_row).take(VISIBLE_ROWS).collect();
-    let rect = Rect::new(body.origin.x + 12.0, body.origin.y + 12.0, width, 42.0 + shown.len() as f32 * ROW_HEIGHT);
+    let first = first_row(panel);
+    let shown: Vec<_> = panel.shown().skip(first).take(VISIBLE_ROWS).collect();
+    let empty = panel.is_empty();
+    let rect = panel_bounds(viewport, body, panel);
     // The box of the picker, and the ground it stands on.
     scene.push_overlay_quad(rect, theme.window.quick_input_background, viewport);
-    scene.push_overlay_text(format!("快速打开  {}", panel.input().text()), Rect::new(rect.origin.x + 12.0, rect.origin.y + 9.0, width - 24.0, 24.0), TextStyle { clip: rect, color: theme.window.quick_input_foreground, font_size: 14.0, line_height: 20.0, family: TextFamily::SansSerif });
+    // A line around the box: the box is over the text, and its edge is what
+    // says where it ends.
+    let border = theme.window.widget_border;
+    scene.push_overlay_quad(Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0), border, viewport);
+    scene.push_overlay_quad(Rect::new(rect.origin.x, rect.max_y() - 1.0, rect.size.width, 1.0), border, viewport);
+    scene.push_overlay_quad(Rect::new(rect.origin.x, rect.origin.y, 1.0, rect.size.height), border, viewport);
+    scene.push_overlay_quad(Rect::new(rect.max_x() - 1.0, rect.origin.y, 1.0, rect.size.height), border, viewport);
+    scene.push_overlay_text(format!("快速打开  {}", panel.input().text()), Rect::new(rect.origin.x + 12.0, rect.origin.y + 9.0, rect.size.width - 24.0, 24.0), TextStyle { clip: rect, color: theme.window.quick_input_foreground, font_size: 14.0, line_height: 20.0, family: TextFamily::SansSerif });
     for (row, path) in shown.into_iter().enumerate() {
-        let y = rect.origin.y + 40.0 + row as f32 * ROW_HEIGHT;
+        let y = rect.origin.y + HEADER_HEIGHT + row as f32 * ROW_HEIGHT;
         // The row that is picked is the one that stands out.
-        if first_row + row == panel.selected() { scene.push_overlay_quad(Rect::new(rect.origin.x, y, width, ROW_HEIGHT), theme.window.quick_input_list_focus_background, viewport); }
+        if first + row == panel.selected() { scene.push_overlay_quad(Rect::new(rect.origin.x + 1.0, y, rect.size.width - 2.0, ROW_HEIGHT), theme.window.quick_input_list_focus_background, viewport); }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
-        scene.push_overlay_text(name.to_owned(), Rect::new(rect.origin.x + 12.0, y + 2.0, width * 0.4, 20.0), TextStyle { clip: rect, color: theme.window.quick_input_foreground, font_size: 13.0, line_height: 19.0, family: TextFamily::SansSerif });
+        scene.push_overlay_text(name.to_owned(), Rect::new(rect.origin.x + 12.0, y + 2.0, rect.size.width * 0.4, 20.0), TextStyle { clip: rect, color: theme.window.quick_input_foreground, font_size: 13.0, line_height: 19.0, family: TextFamily::SansSerif });
         // The place of the file is said quietly: it is the detail of the file.
         let place = panel.place(path); let measured = measurer.measure(&place, 12.0).width;
         scene.push_overlay_text(place, Rect::new(rect.max_x() - measured - 12.0, y + 3.0, measured, 18.0), TextStyle { clip: rect, color: theme.window.description_foreground, font_size: 12.0, line_height: 17.0, family: TextFamily::SansSerif });
+    }
+    if empty {
+        scene.push_overlay_text("没有匹配的文件".to_owned(), Rect::new(rect.origin.x + 12.0, rect.origin.y + HEADER_HEIGHT + 2.0, rect.size.width - 24.0, 20.0), TextStyle { clip: rect, color: theme.window.description_foreground, font_size: 13.0, line_height: 19.0, family: TextFamily::SansSerif });
     }
 }
 
@@ -228,5 +380,55 @@ mod tests {
         let shown: Vec<_> = panel.shown().cloned().collect();
 
         assert_eq!(shown, vec![root.join("main.rs")]);
+    }
+
+    #[test]
+    fn the_files_the_project_ignores_are_not_listed() {
+        let root = crate::testing::scratch_dir("quick-open-gitignored");
+        fs::write(root.join(".gitignore"), ".dev-logs/\n").unwrap();
+        fs::create_dir_all(root.join(".dev-logs")).unwrap();
+        fs::write(root.join(".dev-logs/check.log"), "").unwrap();
+        fs::write(root.join("main.rs"), "").unwrap();
+
+        let panel = QuickOpen::new(vec![root.clone()]);
+        let shown: Vec<_> = panel.shown().cloned().collect();
+
+        assert!(shown.contains(&root.join("main.rs")), "the source file is listed");
+        assert!(
+            !shown.iter().any(|path| path.components().any(|part| part.as_os_str() == ".dev-logs")),
+            "the files of an ignored folder are not listed: {shown:?}"
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_row_names_the_file_at_that_row() {
+        let root = crate::testing::scratch_dir("quick-open-row");
+        fs::write(root.join("a.txt"), "").unwrap();
+        fs::write(root.join("b.txt"), "").unwrap();
+        let panel = QuickOpen::new(vec![root.clone()]);
+        let body = Rect::new(0.0, 80.0, 800.0, 600.0);
+        let viewport = Rect::new(0.0, 0.0, 1024.0, 768.0);
+        let rect = panel_rect(viewport, body, panel.len());
+
+        // The first row is under the text that is written in.
+        let point = Point { x: rect.origin.x + 20.0, y: rect.origin.y + HEADER_HEIGHT + ROW_HEIGHT / 2.0 };
+        let row = row_at(viewport, body, &panel, point).expect("the first row is there");
+        assert_eq!(panel.path_at(row), Some(root.join("a.txt")));
+
+        // A click above the list is on the box, not on a file.
+        assert_eq!(row_at(viewport, body, &panel, Point { x: point.x, y: rect.origin.y + 4.0 }), None);
+        // A click outside the box is outside the picker.
+        assert!(!contains(viewport, body, &panel, Point { x: 2.0, y: 2.0 }));
+    }
+
+    #[test]
+    fn the_picker_is_centered_over_the_window() {
+        let body = Rect::new(300.0, 80.0, 700.0, 600.0);
+        let viewport = Rect::new(0.0, 0.0, 1600.0, 900.0);
+        let rect = panel_rect(viewport, body, 3);
+
+        assert_eq!(rect.size.width, WIDTH);
+        assert_eq!(rect.origin.x, (1600.0 - WIDTH) / 2.0);
+        assert!(rect.origin.x > body.origin.x + 100.0, "it is not glued to the left edge of the text");
     }
 }

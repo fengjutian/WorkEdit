@@ -94,6 +94,10 @@ impl IgnoreRules {
 ///
 /// `git ls-files` knows more than the `.gitignore` files in the project: the
 /// person's global ignores and the excludes in `.git/info/exclude` count too.
+/// A directory whose contents are all ignored is written as `name/` rather
+/// than as every file it holds: listing the files of `target` would take
+/// seconds, and the walk only needs to know not to go in.
+///
 /// The answer is `None` when there is no git repository, or when git cannot be
 /// asked: the caller then walks the project with the `.gitignore` files alone.
 pub fn ignored_by_git(root: &Path) -> Option<HashSet<String>> {
@@ -108,7 +112,14 @@ pub fn ignored_by_git(root: &Path) -> Option<HashSet<String>> {
     }
     match git
         .current_dir(root)
-        .args(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"])
+        .args([
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ])
         .output()
     {
         Ok(output) if output.status.success() => Some(

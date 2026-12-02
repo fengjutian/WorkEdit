@@ -217,7 +217,15 @@ fn walk(worktree: &crate::worktree::Worktree, root: &Path, needle: &str, options
             if git_ignored.is_none() && rules.is_ignored(&path, metadata.is_dir()) {
                 continue;
             }
+            let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
             if metadata.is_dir() {
+                // A directory whose contents are all ignored is written as
+                // `name/`: the walk does not go in, rather than learning that
+                // every file in it is ignored one at a time.
+                let ignored_directory = format!("{relative}/");
+                if git_ignored.as_ref().is_some_and(|set| set.contains(&ignored_directory)) {
+                    continue;
+                }
                 if !tree::is_ignored_directory(&name, &ignored) {
                     directories.push((path, rules.clone()));
                 }
@@ -226,7 +234,6 @@ fn walk(worktree: &crate::worktree::Worktree, root: &Path, needle: &str, options
             if !metadata.is_file() || metadata.len() > MAX_FILE_SIZE {
                 continue;
             }
-            let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
             if git_ignored.as_ref().is_some_and(|set| set.contains(relative.as_str()))
                 || (!include.is_empty() && !include.iter().any(|pattern| pattern.is_match(&relative)))
                 || exclude.iter().any(|pattern| pattern.is_match(&relative)) {

@@ -5210,6 +5210,13 @@ impl NativeApplication {
             }
             return;
         }
+        // The picker of the files takes the click while it is open: a click on
+        // a row opens that file, and a click outside closes the picker. The
+        // document behind it does not get the click.
+        if self.quick_open.is_some() {
+            self.press_quick_open(cursor, size);
+            return;
+        }
         let layout = self.window_layout(size);
         if !self.a_modal_is_open() && let Some(edge) = panel_edge_at(&layout, cursor) {
             self.resizing_panel = Some(edge);
@@ -10842,7 +10849,7 @@ impl NativeApplication {
         self.take_the_keyboard_from_the_terminal();
         let worktree = self.tree.as_ref().map(FileForest::worktree).unwrap_or_default();
         self.quick_open = Some(QuickOpen::with_worktree(roots, &worktree));
-        self.status = Some("输入文件名过滤，↑↓ 选择，Enter 打开，Esc 关闭".to_owned());
+        self.status = Some("输入文件名过滤，↑↓ 或点击选择，Enter 打开，Esc 关闭".to_owned());
     }
 
     fn handle_quick_open_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
@@ -10856,6 +10863,36 @@ impl NativeApplication {
             }
         }
         true
+    }
+
+    /// Handles a click while the picker of the files is open.
+    ///
+    /// The picker is over the document: a click on a row opens that file, and
+    /// a click anywhere else closes the picker. Either way the click is eaten,
+    /// so a click that missed a row does not move the caret in the text that
+    /// happens to be under the picker.
+    fn press_quick_open(&mut self, cursor: Point, size: Size) {
+        let Some(panel) = self.quick_open.take() else { return; };
+        let viewport = Rect::new(0.0, 0.0, size.width, size.height);
+        let layout = self.window_layout(size);
+        let body = layout
+            .columns
+            .get(self.groups.active())
+            .map(|column| column.body)
+            .unwrap_or(viewport);
+        if let Some(row) = quick_open::row_at(viewport, body, &panel, cursor)
+            && let Some(path) = panel.path_at(row)
+        {
+            self.open_file(&path);
+            self.status = Some(format!("已打开 {}", path.display()));
+            return;
+        }
+        if quick_open::contains(viewport, body, &panel, cursor) {
+            // The box itself was clicked: it is not the document.
+            self.quick_open = Some(panel);
+        } else {
+            self.status = Some("快速打开已关闭".to_owned());
+        }
     }
 
     /// Opens the file a symbol is in, and puts the caret on its line.
@@ -14909,6 +14946,63 @@ mod tests {
             first,
             "the pick came back"
         );
+    }
+
+    /// An application with a folder whose files the picker can list.
+    fn app_with_a_folder(name: &str) -> NativeApplication {
+        let root = scratch_dir(name);
+        fs::write(root.join("alpha.txt"), "alpha\n").unwrap();
+        fs::write(root.join("beta.txt"), "beta\n").unwrap();
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        assert!(app.open_project_folder(&root));
+        app
+    }
+
+    #[test]
+    fn the_picker_lists_the_files_of_the_project() {
+        let mut app = app_with_a_folder("quick-open-app-list");
+        app.open_quick_open();
+        let panel = app.quick_open.as_ref().expect("the picker is open");
+        let names: Vec<_> = panel
+            .shown()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["alpha.txt", "beta.txt"]);
+    }
+
+    #[test]
+    fn clicking_a_row_of_the_picker_opens_that_file() {
+        let mut app = app_with_a_folder("quick-open-app-click");
+        app.open_quick_open();
+        let size = Size::new(1280.0, 800.0);
+        let viewport = Rect::new(0.0, 0.0, size.width, size.height);
+        let layout = app.window_layout(size);
+        let body = layout
+            .columns
+            .get(app.groups.active())
+            .map(|column| column.body)
+            .expect("the column has a body");
+        let panel = app.quick_open.as_ref().expect("the picker is open");
+        let rect = quick_open::panel_bounds(viewport, body, panel);
+        // The first row, under the text that is written in.
+        let point = Point { x: rect.origin.x + 20.0, y: rect.origin.y + 52.0 };
+
+        app.press_quick_open(point, size);
+
+        assert!(app.quick_open.is_none(), "the picker is closed");
+        assert_eq!(app.editor().text(), "alpha\n", "the file of the first row is open");
+    }
+
+    #[test]
+    fn a_click_away_from_the_picker_closes_it_without_touching_the_document() {
+        let mut app = app_with_a_folder("quick-open-app-outside");
+        app.open_quick_open();
+        let size = Size::new(1280.0, 800.0);
+
+        app.press_quick_open(Point { x: 4.0, y: 4.0 }, size);
+
+        assert!(app.quick_open.is_none(), "the picker is closed");
+        assert_eq!(app.editor().text(), "", "the click did not go into the text");
     }
 
     #[test]
