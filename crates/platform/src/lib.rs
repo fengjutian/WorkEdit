@@ -11311,6 +11311,9 @@ impl ApplicationHandler for NativeApplication {
                 // The layout is measured from the text on screen, so it has
                 // to be current before the caret is moved.
                 self.rebuild_layout(scale_factor);
+                if !matches!(event.logical_key.as_ref(), Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)) {
+                    self.panes[front_tab(&self.groups)].view.reset_caret_positions();
+                }
                 // The text that was typed is kept aside: the server may want
                 // the text to be arranged again as it is typed, and it may
                 // only be asked about that after it has heard about the new

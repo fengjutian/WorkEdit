@@ -13,6 +13,6 @@ pub mod layout;
 pub mod measure;
 pub mod view;
 
-pub use layout::{TextLayout, VisualLine};
+pub use layout::{TextLayout, VisualLine, VisualPosition, WrapAffinity};
 pub use measure::{LineMetrics, MonospaceMeasurer, TextMeasurer};
 pub use view::{CaretShape, SelectionRect, ViewState, caret_shape, selection_rects};

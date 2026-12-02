@@ -13,6 +13,20 @@ use codeweaver_text::Buffer;
 
 use crate::measure::{LineMetrics, TextMeasurer};
 
+/// Which visible row owns an offset shared by two soft-wrapped rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WrapAffinity {
+    #[default]
+    Upstream,
+    Downstream,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisualPosition {
+    pub offset: usize,
+    pub affinity: WrapAffinity,
+}
+
 /// One visual line: a piece of a logical line that fits the viewport width.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualLine {
@@ -141,9 +155,22 @@ impl TextLayout {
 
     /// The index of the visual line that contains a byte offset.
     pub fn line_index_of(&self, offset: usize) -> Option<usize> {
-        self.lines
-            .iter()
-            .position(|line| offset >= line.range.start && offset <= line.range.end)
+        self.row_of(VisualPosition { offset, affinity: WrapAffinity::Upstream })
+    }
+
+    pub fn row_of(&self, position: VisualPosition) -> Option<usize> {
+        let contains = |line: &VisualLine| {
+            line.range.contains(&position.offset) || line.range.end == position.offset
+        };
+        match position.affinity {
+            WrapAffinity::Upstream => self.lines.iter().position(contains),
+            WrapAffinity::Downstream => self.lines.iter().rposition(contains),
+        }
+    }
+
+    pub fn point_of(&self, position: VisualPosition) -> Option<(f32, f32)> {
+        let row = &self.lines[self.row_of(position)?];
+        Some((row.offset_at(position.offset), row.y))
     }
 
     /// The point of a byte offset, relative to the layout's top left corner.
@@ -157,9 +184,20 @@ impl TextLayout {
 
     /// Moves to another displayed row at the closest character to the starting x.
     pub fn offset_on_adjacent_row(&self, offset: usize, rows: isize) -> Option<usize> {
-        let current = self.line_index_of(offset)?;
-        let target = self.lines.get(current.checked_add_signed(rows)?)?;
-        Some(Self::nearest_offset(target, self.lines[current].offset_at(offset)))
+        let position = VisualPosition {
+            offset,
+            affinity: WrapAffinity::Upstream,
+        };
+        Some(self.position_on_adjacent_row(position, rows, self.point_of(position)?.0)?.offset)
+    }
+
+    pub fn position_on_adjacent_row(
+        &self,
+        position: VisualPosition,
+        rows: isize,
+        x: f32,
+    ) -> Option<VisualPosition> {
+        self.position_at_row(self.row_of(position)?.checked_add_signed(rows)?, x)
     }
 
     /// The byte offset at a point, relative to the layout's top left corner.
@@ -167,13 +205,28 @@ impl TextLayout {
     /// The offset snaps to the nearest character boundary, the way a click
     /// between two characters picks the closer one.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<usize> {
+        Some(self.hit_position(x, y)?.offset)
+    }
+
+    pub fn hit_position(&self, x: f32, y: f32) -> Option<VisualPosition> {
         if self.lines.is_empty() {
             return None;
         }
 
         let line_index = ((y / self.line_height).floor() as isize)
             .clamp(0, self.lines.len() as isize - 1) as usize;
-        Some(Self::nearest_offset(&self.lines[line_index], x))
+        self.position_at_row(line_index, x)
+    }
+
+    fn position_at_row(&self, index: usize, x: f32) -> Option<VisualPosition> {
+        let line = self.lines.get(index)?;
+        let offset = Self::nearest_offset(line, x);
+        let affinity = if offset == line.range.start {
+            WrapAffinity::Downstream
+        } else {
+            WrapAffinity::Upstream
+        };
+        Some(VisualPosition { offset, affinity })
     }
 
     fn nearest_offset(line: &VisualLine, x: f32) -> usize {

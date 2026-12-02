@@ -5,14 +5,15 @@
 //! the selection stay in the editor's core: the body only knows where they
 //! are on screen.
 
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
 
 use codeweaver_editor_core::Editor;
 use codeweaver_render::{Color, FrameScene, Rect, Renderer, TextFamily, TextShaper, TextStyle};
 use codeweaver_syntax::{Highlight, HighlightKind};
 use codeweaver_text::{Buffer, TextOffset};
 use codeweaver_ui::{
-    LineMetrics, TextLayout, TextMeasurer, ViewState, VisualLine, caret_shape, selection_rects,
+    LineMetrics, TextLayout, TextMeasurer, ViewState, VisualLine, VisualPosition, WrapAffinity,
+    selection_rects,
 };
 
 use crate::folding::{Folded, hidden_lines};
@@ -150,6 +151,8 @@ pub struct EditorView {
     pub view: ViewState,
     /// The layout of the text that is on screen.
     layout: TextLayout,
+    /// Visual side and preferred x for the active selection heads.
+    caret_positions: BTreeMap<usize, (WrapAffinity, Option<f32>)>,
     /// The map of the whole document.
     minimap: Minimap,
     /// The version of the text the map was built from.
@@ -196,6 +199,7 @@ impl EditorView {
         EditorView {
             view: ViewState::new(),
             layout: TextLayout::default(),
+            caret_positions: BTreeMap::new(),
             minimap: Minimap::default(),
             minimap_version: u64::MAX,
             drag_anchor: None,
@@ -246,6 +250,11 @@ impl EditorView {
         if built == self.built {
             return;
         }
+        if built.version != self.built.version || built.width != self.built.width
+            || built.zoom != self.built.zoom || built.folded != self.built.folded
+        {
+            self.caret_positions.clear();
+        }
         let line_height = self.zoom.line_height();
         let lines = ((height / line_height).floor() as usize).max(1);
         self.layout = TextLayout::build(
@@ -266,10 +275,14 @@ impl EditorView {
     /// With `add` the caret is added to the ones that are already there
     /// instead of replacing them, which is what Ctrl+click does.
     pub fn press(&mut self, editor: &mut Editor, x: f32, y: f32, add: bool) {
-        let Some(offset) = self.layout.hit_test(x, y) else {
+        let Some(position) = self.layout.hit_position(x, y) else {
             return;
         };
-        let offset = TextOffset(offset);
+        if !add {
+            self.caret_positions.clear();
+        }
+        self.remember_position(position, None);
+        let offset = TextOffset(position.offset);
         let index = if add {
             editor.add_cursor(offset)
         } else {
@@ -286,10 +299,14 @@ impl EditorView {
         let (Some(anchor), Some(index)) = (self.drag_anchor, self.drag_index) else {
             return;
         };
-        let Some(offset) = self.layout.hit_test(x, y) else {
+        let Some(position) = self.layout.hit_position(x, y) else {
             return;
         };
-        editor.select_range_at(index, TextOffset(anchor), TextOffset(offset));
+        if let Some(selection) = editor.selections().get(index) {
+            self.caret_positions.remove(&selection.head(editor.buffer()).0);
+        }
+        self.remember_position(position, None);
+        editor.select_range_at(index, TextOffset(anchor), TextOffset(position.offset));
     }
 
     /// Ends a mouse drag.
@@ -313,16 +330,7 @@ impl EditorView {
     /// Every caret moves. Returns `false` when a caret would leave the text
     /// that is on screen; the caller scrolls and tries again.
     pub fn move_vertical(&mut self, editor: &mut Editor, delta: isize) -> bool {
-        let mut targets = Vec::new();
-        for selection in editor.selections() {
-            let caret = selection.head(editor.buffer()).0;
-            let Some(offset) = self.layout.offset_on_adjacent_row(caret, delta) else {
-                return false;
-            };
-            targets.push(TextOffset(offset));
-        }
-        editor.set_carets(&targets);
-        true
+        self.move_heads(editor, delta, false)
     }
 
     /// Adds a caret on the line above or below every caret.
@@ -333,30 +341,66 @@ impl EditorView {
         let mut offsets = Vec::new();
         for selection in editor.selections() {
             let caret = selection.head(editor.buffer()).0;
-            let Some(offset) = self.layout.offset_on_adjacent_row(caret, delta) else {
+            let Some((position, x)) = self.adjacent_position(caret, delta) else {
                 continue;
             };
-            offsets.push(TextOffset(offset));
+            offsets.push((position, x));
         }
         if offsets.is_empty() {
             return false;
         }
-        editor.add_cursors(&offsets);
+        let targets: Vec<_> = offsets.iter().map(|(position, _)| TextOffset(position.offset)).collect();
+        editor.add_cursors(&targets);
+        for (position, x) in offsets {
+            self.remember_position(position, Some(x));
+        }
         true
     }
 
     /// Extends every selection to the line above or below.
     pub fn extend_vertical(&mut self, editor: &mut Editor, delta: isize) -> bool {
-        let mut heads = Vec::new();
-        for selection in editor.selections() {
-            let head = selection.head(editor.buffer()).0;
-            let Some(offset) = self.layout.offset_on_adjacent_row(head, delta) else {
+        self.move_heads(editor, delta, true)
+    }
+
+    fn move_heads(&mut self, editor: &mut Editor, delta: isize, extend: bool) -> bool {
+        let Some(positions) = editor.selections().iter()
+            .map(|selection| self.adjacent_position(selection.head(editor.buffer()).0, delta))
+            .collect::<Option<Vec<_>>>() else {
                 return false;
             };
-            heads.push(TextOffset(offset));
+        let targets: Vec<_> = positions.iter().map(|(position, _)| TextOffset(position.offset)).collect();
+        if extend {
+            editor.set_selection_heads(&targets);
+        } else {
+            editor.set_carets(&targets);
         }
-        editor.set_selection_heads(&heads);
+        self.caret_positions.clear();
+        for (position, x) in positions {
+            self.remember_position(position, Some(x));
+        }
         true
+    }
+
+    fn position(&self, offset: usize) -> VisualPosition {
+        VisualPosition {
+            offset,
+            affinity: self.caret_positions.get(&offset).map_or(WrapAffinity::Upstream, |state| state.0),
+        }
+    }
+
+    fn remember_position(&mut self, position: VisualPosition, x: Option<f32>) {
+        self.caret_positions.insert(position.offset, (position.affinity, x));
+    }
+
+    pub fn reset_caret_positions(&mut self) {
+        self.caret_positions.clear();
+    }
+
+    fn adjacent_position(&self, offset: usize, delta: isize) -> Option<(VisualPosition, f32)> {
+        let position = self.position(offset);
+        let x = self.caret_positions.get(&offset).and_then(|state| state.1)
+            .or_else(|| self.layout.point_of(position).map(|point| point.0))?;
+        Some((self.layout.position_on_adjacent_row(position, delta, x)?, x))
     }
 
     /// Extends every selection to the start or the end of its line.
@@ -420,7 +464,7 @@ impl EditorView {
     ///
     /// Returns nothing when the offset is not on screen.
     pub fn point_of(&self, offset: usize) -> Option<(f32, f32)> {
-        self.layout.offset_point(offset)
+        self.layout.point_of(self.position(offset))
     }
 
     /// The rows of the text that are on screen.
@@ -586,11 +630,8 @@ impl EditorView {
 
         // The line the caret is on is a little lighter than the rest: the
         // eye finds where it is without hunting for the caret.
-        if let Some(line) = self
-            .layout
-            .lines
-            .iter()
-            .find(|line| line.range.start <= caret && caret < line.range.end.max(line.range.start + 1))
+        let caret_row = self.layout.row_of(self.position(caret));
+        if let Some(line) = caret_row.and_then(|row| self.layout.lines.get(row))
         {
             scene.push_quad(
                 Rect::new(
@@ -629,7 +670,7 @@ impl EditorView {
             }
         }
 
-        for line in &self.layout.lines {
+        for (row, line) in self.layout.lines.iter().enumerate() {
             let y = body.origin.y + line.y;
             // A line that runs under the floating part stops at its edge.
             let line_clip = match find.bar {
@@ -649,20 +690,20 @@ impl EditorView {
                 y,
                 line_clip,
                 caret,
-                preedit,
+                if Some(row) == caret_row { preedit } else { "" },
                 measurer,
             );
         }
 
         for selection in editor.selections() {
             let caret = selection.head(editor.buffer()).0;
-            if let Some(caret) = caret_shape(&self.layout, caret) {
+            if let Some((x, y)) = self.point_of(caret) {
                 scene.push_quad(
                     Rect::new(
-                        body.origin.x + caret.x,
-                        body.origin.y + caret.y,
+                        body.origin.x + x,
+                        body.origin.y + y,
                         CARET_WIDTH,
-                        caret.height,
+                        line_height,
                     ),
                     CARET_COLOR,
                     clip,
@@ -945,6 +986,34 @@ mod tests {
         view.press(&mut editor, 25.0, 0.0, false);
         assert_eq!(editor.caret().0, 3);
         assert!(editor.selection().range(editor.buffer()).is_empty());
+    }
+
+    #[test]
+    fn a_wrap_boundary_keeps_the_clicked_side_during_vertical_selection() {
+        let (mut view, mut editor) = view_of("abcdefghij\n");
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        view.layout(editor.buffer(), 40.0, 200.0, &mut measurer);
+
+        view.press(&mut editor, 40.0, 0.0, false);
+        assert_eq!(editor.caret(), TextOffset(4));
+        assert_eq!(view.point_of(4), Some((40.0, 0.0)));
+
+        view.press(&mut editor, 0.0, 20.0, false);
+        assert_eq!(editor.caret(), TextOffset(4));
+        assert_eq!(view.point_of(4), Some((0.0, 20.0)));
+        assert!(view.extend_vertical(&mut editor, 1));
+        assert_eq!(editor.caret(), TextOffset(8));
+        assert_eq!(view.point_of(8), Some((0.0, 40.0)));
+    }
+
+    #[test]
+    fn vertical_motion_restores_the_column_after_a_short_line() {
+        let (mut view, mut editor) = view_of("abcdef\nx\nabcdef\n");
+        view.press(&mut editor, 40.0, 0.0, false);
+        assert!(view.move_vertical(&mut editor, 1));
+        assert_eq!(view.point_of(editor.caret().0), Some((10.0, 20.0)));
+        assert!(view.move_vertical(&mut editor, 1));
+        assert_eq!(view.point_of(editor.caret().0), Some((40.0, 40.0)));
     }
 
     #[test]
