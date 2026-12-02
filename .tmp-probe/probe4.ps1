@@ -93,7 +93,9 @@ for ($run = 1; $run -le $runs; $run++) {
   # What the window hands out.
   $window = New-Object Win32+RECT
   [Win32]::GetWindowRect($handle, [ref]$window) | Out-Null
-  $bitmap = New-Object System.Drawing.Bitmap ($window.Right - $window.Left) ($window.Bottom - $window.Top)
+  $width = $window.Right - $window.Left
+  $height = $window.Bottom - $window.Top
+  $bitmap = New-Object System.Drawing.Bitmap $width, $height
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
   $hdc = $graphics.GetHdc()
   [Win32]::PrintWindow($handle, $hdc, 2) | Out-Null
@@ -105,7 +107,7 @@ for ($run = 1; $run -le $runs; $run++) {
   [Win32]::BringWindowToTop($handle) | Out-Null
   [Win32]::SetForegroundWindow($handle) | Out-Null
   Start-Sleep -Seconds 2
-  $screen = New-Object System.Drawing.Bitmap ($window.Right - $window.Left) ($window.Bottom - $window.Top)
+  $screen = New-Object System.Drawing.Bitmap $width, $height
   $sgraphics = [System.Drawing.Graphics]::FromImage($screen)
   $shdc = $sgraphics.GetHdc()
   $sgraphics.CopyFromScreen($window.Left, $window.Top, 0, 0, $screen.Size)

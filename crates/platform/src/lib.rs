@@ -12294,8 +12294,14 @@ impl ApplicationHandler for NativeApplication {
                 match renderer.render(&scene, scale_factor) {
                     Ok(()) => {
                         // There is a frame on the screen now, so the window
-                        // can be shown.
-                        self.first_frame_drawn = true;
+                        // can be shown. One more frame is asked for: the first
+                        // one was drawn while the window was still hidden,
+                        // and a frame that is drawn while the window is hidden
+                        // does not reach the screen.
+                        if !self.first_frame_drawn {
+                            self.first_frame_drawn = true;
+                            window.request_redraw();
+                        }
                     }
                     Err(RendererError::Surface(wgpu::SurfaceError::Lost)) => {
                         renderer.resize(window.inner_size());
