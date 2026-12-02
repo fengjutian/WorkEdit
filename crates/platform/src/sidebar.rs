@@ -52,6 +52,7 @@ pub enum Action {
     None,
     /// The file is opened.
     OpenFile(PathBuf),
+    OpenFolder(PathBuf),
     /// The file is opened at a line.
     OpenFileAt { path: PathBuf, line: usize },
     /// A frame of the active debug session is selected.
@@ -133,6 +134,8 @@ pub struct TitleButton {
     pub rect: Rect,
 }
 
+pub const MORE_COMMAND: &str = "workbench.sidebarMore";
+
 /// Works out where the buttons of the title bar are.
 ///
 /// The buttons come **from the right**: the first one in the list is the one
@@ -167,6 +170,20 @@ pub fn title_buttons(
                 TITLE_HEIGHT - 6.0,
             ),
         });
+    }
+    if buttons.len() < actions.len() {
+        let width = measurer.measure("更多", 12.0).width + 14.0;
+        while right - width < left {
+            let Some(button) = buttons.pop() else { break; };
+            right = button.rect.max_x();
+        }
+        if right - width >= left {
+            buttons.push(TitleButton {
+                title: "更多".to_owned(),
+                command: MORE_COMMAND.to_owned(),
+                rect: Rect::new(right - width, panel.origin.y + 3.0, width, TITLE_HEIGHT - 6.0),
+            });
+        }
     }
     // The list keeps the order the extension wrote them in: the first one is
     // the one nearest to the edge of the window.
@@ -239,6 +256,7 @@ fn kind_of(action: &Action) -> Option<file_icons::Kind> {
         Action::OpenFile(path) => Some(file_icons::Kind::of(path)),
         Action::OpenFileAt { path, .. } => Some(file_icons::Kind::of(path)),
         Action::None
+        | Action::OpenFolder(_)
         | Action::SelectDebugFrame(_)
         | Action::ToggleBreakpoint(_)
         | Action::StageGitPath(_)
@@ -541,7 +559,8 @@ mod tests {
         let mut measurer = MonospaceMeasurer::new(8.0);
         let narrow = Rect::new(40.0, 0.0, 90.0, 200.0);
         let actions = [an_action("新文件夹", "explorer.newFolder")];
-        assert!(title_buttons(narrow, "资源管理器", &actions, &mut measurer).is_empty());
+        assert!(title_buttons(narrow, "资源管理器", &actions, &mut measurer)
+            .iter().all(|button| button.command == MORE_COMMAND));
     }
 
     #[test]

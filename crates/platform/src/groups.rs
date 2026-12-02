@@ -343,6 +343,30 @@ impl Groups {
         true
     }
 
+    pub fn move_tab(&mut self, tab: usize, destination: usize, before: Option<usize>) -> bool {
+        let Some(source) = self.column_of(tab) else { return false; };
+        if destination >= self.leaves.len() || before == Some(tab) {
+            return false;
+        }
+        self.leaves[source].take(tab);
+        let group = &mut self.leaves[destination];
+        let position = before.and_then(|other| group.tabs.iter().position(|held| *held == other))
+            .unwrap_or(group.tabs.len());
+        group.tabs.insert(position, tab);
+        group.front = position;
+        self.active = destination;
+        if source != destination && self.leaves[source].is_empty() {
+            self.leaves.remove(source);
+            if let Some(shape) = self.shape.without_leaf(source) {
+                self.shape = shape;
+            }
+            if source < destination {
+                self.active -= 1;
+            }
+        }
+        true
+    }
+
     /// Takes a tab out of the window.
     ///
     /// The column it was in goes away when it was its last tab, unless it is

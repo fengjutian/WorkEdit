@@ -195,6 +195,13 @@ impl Prompt {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PanelEdge {
+    Sidebar,
+    Agent,
+    Bottom,
+}
+
 pub struct NativeApplication {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
@@ -216,6 +223,10 @@ pub struct NativeApplication {
     endpoint: Option<EndpointSettings>,
     /// Where the mouse is, in logical pixels.
     cursor: Option<Point>,
+    sidebar_width: f32,
+    agent_width: Option<f32>,
+    resizing_panel: Option<PanelEdge>,
+    bottom_height: Option<f32>,
     /// The find bar, when it is open.
     find: Option<FindBar>,
     /// The language server of the open document, if there is one.
@@ -276,6 +287,10 @@ pub struct NativeApplication {
     explorer_menu: Option<ExplorerMenu>,
     /// The context menu opened over an editor tab.
     tab_menu: Option<TabMenu>,
+    tab_drag: Option<(TabId, Point)>,
+    closed_tabs: Vec<PathBuf>,
+    pinned_tabs: std::collections::HashSet<TabId>,
+    preview_tabs: std::collections::HashSet<TabId>,
     /// The box that asks for the message of a commit, when it is open.
     commit_box: Option<RenameBox>,
     /// The debug adapter, when one is named.
@@ -332,6 +347,7 @@ pub struct NativeApplication {
     /// folders has one tree for each of them.
     tree: Option<FileForest>,
     folder_opened_explicitly: bool,
+    recent_projects: Vec<PathBuf>,
     /// The workspace that is open, when there is one.
     ///
     /// A workspace is a file that names the folders of a project. While one is
@@ -897,6 +913,10 @@ impl NativeApplication {
             status,
             endpoint: None,
             cursor: None,
+            sidebar_width: layout::SIDEBAR_WIDTH,
+            agent_width: None,
+            resizing_panel: None,
+            bottom_height: None,
             find: None,
             server,
             diagnostics: std::collections::HashMap::new(),
@@ -921,6 +941,10 @@ impl NativeApplication {
             explorer_edit: None,
             explorer_menu: None,
             tab_menu: None,
+            tab_drag: None,
+            closed_tabs: Vec::new(),
+            pinned_tabs: Default::default(),
+            preview_tabs: Default::default(),
             commit_box: None,
             debug_adapter: None,
             debug: None,
@@ -938,6 +962,7 @@ impl NativeApplication {
             groups,
             tree,
             folder_opened_explicitly: false,
+            recent_projects: Vec::new(),
             open_workspace: None,
             extensions: Vec::new(),
             extension_folder: None,
@@ -1198,6 +1223,10 @@ impl NativeApplication {
     /// A file that is already open is not opened twice: the tab that is
     /// already there comes to the front instead.
     fn open_file(&mut self, path: &Path) -> bool {
+        self.open_file_with_preview(path, false)
+    }
+
+    fn open_file_with_preview(&mut self, path: &Path, preview: bool) -> bool {
         // A workspace file is not a text file: it opens a workspace.
         if workspace_file::is_workspace_file(path) {
             return self.open_the_workspace(path);
@@ -1208,6 +1237,9 @@ impl NativeApplication {
             .index_of(tab)
             .expect("the tab was just opened, so it is in the list");
         if self.tabs.len() == before {
+            if !preview {
+                self.preview_tabs.remove(&tab);
+            }
             // The file was already open.
             self.activate_tab(index);
             return true;
@@ -1233,6 +1265,12 @@ impl NativeApplication {
         // has its own tabs, and the tabs of one column are not the tabs of
         // the other.
         self.groups.add(index);
+        let previous = preview.then(|| {
+            self.groups.tabs_of(self.groups.active()).iter().copied().find(|other| {
+                let id = self.panes[*other].tab;
+                self.preview_tabs.contains(&id)
+            })
+        }).flatten();
         // The path above the text is the path of the file that was just
         // opened.
         self.refresh_crumbs_of(index);
@@ -1251,6 +1289,16 @@ impl NativeApplication {
             self.current_branch = None;
         }
         self.save_session();
+        if preview {
+            self.preview_tabs.insert(tab);
+            if let Some(previous) = previous {
+                let id = self.tabs.tabs()[previous].id;
+                self.preview_tabs.remove(&id);
+                if !self.panes[previous].is_dirty() {
+                    self.close_tab(previous);
+                }
+            }
+        }
         true
     }
 
@@ -1350,6 +1398,12 @@ impl NativeApplication {
     /// The entry point of the editor sets this; a test leaves it alone, and
     /// then nothing is read and nothing is written.
     pub fn set_session_path(&mut self, path: PathBuf) {
+        let recent = path.with_file_name("recent-projects.json");
+        if let Ok(data) = std::fs::read(recent)
+            && let Ok(paths) = serde_json::from_slice::<Vec<PathBuf>>(&data)
+        {
+            self.recent_projects = paths.into_iter().take(8).collect();
+        }
         self.session_path = Some(path);
     }
 
@@ -1720,7 +1774,15 @@ impl NativeApplication {
             return;
         }
         let tab = self.tabs.tabs()[index].id;
+        self.pinned_tabs.remove(&tab);
+        let preview = self.preview_tabs.remove(&tab);
         if let Some(document) = self.panes[index].document.as_ref() {
+            if !preview {
+                self.closed_tabs.push(document.path().to_path_buf());
+            }
+            if self.closed_tabs.len() > 32 {
+                self.closed_tabs.remove(0);
+            }
             self.detector.forget(document.path());
         }
         self.panes.remove(index);
@@ -1753,6 +1815,43 @@ impl NativeApplication {
         }
     }
 
+    fn reopen_closed_tab(&mut self) {
+        if let Some(path) = self.closed_tabs.pop() {
+            if !self.open_file(&path) {
+                self.closed_tabs.push(path);
+            }
+        } else {
+            self.status = Some("没有可恢复的标签页".to_owned());
+        }
+    }
+
+    fn save_all_tabs(&mut self) {
+        self.sync_dirty_flags();
+        let dirty: Vec<_> = self.tabs.tabs().iter().filter(|tab| tab.dirty).map(|tab| tab.id).collect();
+        for tab in dirty {
+            self.save_tab(tab);
+            if self.tabs.index_of(tab).is_some_and(|index| self.panes[index].is_dirty()) {
+                return;
+            }
+        }
+        self.status = Some("所有文件已保存".to_owned());
+    }
+
+    fn close_tabs_in_bulk(&mut self, saved_only: bool) {
+        self.sync_dirty_flags();
+        let clean: Vec<_> = self.tabs.tabs().iter()
+            .filter(|tab| !tab.dirty && (!saved_only || !self.pinned_tabs.contains(&tab.id)))
+            .map(|tab| tab.id).collect();
+        if !saved_only && let Some(index) = self.tabs.tabs().iter().position(|tab| tab.dirty) {
+            self.request_close(index);
+            self.status = Some("请先处理未保存的标签页，再关闭全部".to_owned());
+            return;
+        }
+        for tab in clean {
+            self.close_tab_by_id(tab);
+        }
+    }
+
     /// Asks the user whether a tab with unsaved changes may be closed.
     ///
     /// A tab without unsaved changes is closed right away; one with them is
@@ -1779,6 +1878,9 @@ impl NativeApplication {
             };
             let id = tab.id;
             let dirty = self.panes[index].is_dirty();
+            if dirty {
+                self.preview_tabs.remove(&id);
+            }
             if tab.dirty != dirty {
                 self.tabs.mark_dirty(id, dirty);
             }
@@ -2623,6 +2725,17 @@ impl NativeApplication {
             self.status = Some("当前已打开工作区，请使用「把文件夹加进工作区」".to_owned());
             return;
         }
+        #[cfg(windows)]
+        if self.window.is_some() {
+            match pick_folder_on_windows() {
+                Ok(Some(path)) => {
+                    self.open_project_folder(&path);
+                    return;
+                }
+                Ok(None) => return,
+                Err(error) => self.note(&format!("文件夹选择器启动失败：{error}")),
+            }
+        }
         self.git = None;
         self.search = None;
         self.add_folder_box = Some(RenameBox::message("打开文件夹"));
@@ -2643,6 +2756,15 @@ impl NativeApplication {
         self.tree = Some(FileForest::single(path.clone()));
         self.folder_opened_explicitly = true;
         self.explorer_selection = None;
+        self.recent_projects.retain(|recent| recent != &path);
+        self.recent_projects.insert(0, path.clone());
+        self.recent_projects.truncate(8);
+        if let Some(session) = &self.session_path
+            && let Ok(data) = serde_json::to_vec(&self.recent_projects)
+            && let Err(error) = std::fs::write(session.with_file_name("recent-projects.json"), data)
+        {
+            self.note(&format!("无法保存最近项目：{error}"));
+        }
         self.status = Some(format!("已打开文件夹 {}", path.display()));
         true
     }
@@ -3203,19 +3325,54 @@ impl NativeApplication {
     /// tabs, and the one that is clicked comes to the front of its own
     /// column. That column becomes the one that has the keyboard.
     fn press_tab_bar(&mut self, point: Point, column: usize, layout: &WindowLayout) {
-        let strip = {
-            let Some(renderer) = self.renderer.as_mut() else {
-                return;
-            };
-            let Some(place) = layout.columns.get(column) else {
-                return;
-            };
-            let mut measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
-            let tabs = tabs_of_a_column(&self.tabs, &self.groups, column);
-            let active = front_of_a_column(&self.groups, column);
-            shell::TabStrip::layout(&tabs, active, place.tab_bar, &mut measurer)
+        let Some(strip) = self.tab_strip(column, layout) else { return; };
+        self.tab_drag = if strip.hit_close(point).is_none() {
+            strip.hit(point).map(|tab| (tab, point))
+        } else {
+            None
         };
         self.activate_tab_at(point, &strip);
+    }
+
+    fn display_tabs(&self, column: usize) -> Vec<(Tab, bool)> {
+        let mut tabs = tabs_of_a_column(&self.tabs, &self.groups, column);
+        for (tab, _) in &mut tabs {
+            if self.pinned_tabs.contains(&tab.id) {
+                tab.title.insert_str(0, "固定 · ");
+            } else if self.preview_tabs.contains(&tab.id) {
+                tab.title.insert_str(0, "预览 · ");
+            }
+        }
+        tabs
+    }
+
+    fn tab_strip(&mut self, column: usize, layout: &WindowLayout) -> Option<shell::TabStrip> {
+        let place = layout.columns.get(column)?;
+        let tabs = self.display_tabs(column);
+        let renderer = self.renderer.as_mut()?;
+        let mut measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
+        let active = front_of_a_column(&self.groups, column);
+        Some(shell::TabStrip::layout(&tabs, active, place.tab_bar, &mut measurer))
+    }
+
+    fn finish_tab_drag(&mut self, scale_factor: f64) {
+        let Some((tab, start)) = self.tab_drag.take() else { return; };
+        let Some(point) = self.cursor else { return; };
+        if (point.x - start.x).hypot(point.y - start.y) < 5.0 {
+            return;
+        }
+        let layout = self.window_layout(self.window_size(scale_factor));
+        let Some(column) = layout.columns.iter().position(|place| place.tab_bar.contains(point)) else { return; };
+        let Some(strip) = self.tab_strip(column, &layout) else { return; };
+        let before = strip.items.iter().find(|item| point.x < item.rect.origin.x + item.rect.size.width * 0.5)
+            .and_then(|item| self.tabs.index_of(item.id));
+        if let Some(index) = self.tabs.index_of(tab)
+            && self.groups.move_tab(index, column, before)
+        {
+            self.preview_tabs.remove(&tab);
+            self.activate_tab(index);
+            self.save_session();
+        }
     }
 
     /// Brings the tab under the point to the front.
@@ -3281,7 +3438,10 @@ impl NativeApplication {
         match &row.action {
             SideBarAction::None => {}
             SideBarAction::OpenFile(path) => {
-                self.open_file(path);
+                self.open_file_with_preview(path, self.modifiers.alt_key());
+            }
+            SideBarAction::OpenFolder(path) => {
+                self.open_project_folder(path);
             }
             SideBarAction::OpenFileAt { path, line } => {
                 self.jump_to_place(NavigationPlace { path: path.clone(), line: *line }, true);
@@ -3325,6 +3485,18 @@ impl NativeApplication {
     /// The command of the side bar is the command of the editor: it may belong
     /// to an extension, and then the host runs it.
     fn run_the_command_of_the_side_bar(&mut self, id: &str) {
+        if id == sidebar::MORE_COMMAND {
+            self.take_the_keyboard_from_the_terminal();
+            self.agent_input_focused = false;
+            let mut registry = commands::CommandRegistry::new();
+            for action in self.the_actions_of_the_title_bar() {
+                if let Some(command) = self.commands.get(&action.command) {
+                    let _ = registry.register(command.clone());
+                }
+            }
+            self.palette = Some(CommandPalette::open(&registry, &self.command_context()));
+            return;
+        }
         if self.commands.get(id).is_none() {
             self.status = Some(format!("没有这条命令：{id}"));
             self.note(&format!("没有这条命令：{id}"));
@@ -4371,6 +4543,22 @@ impl NativeApplication {
             return;
         }
         let layout = self.window_layout(size);
+        if !self.a_modal_is_open() && cursor.y < layout.status_bar.origin.y {
+            if layout.sidebar.size.width > 0.0 && (cursor.x - layout.sidebar.max_x()).abs() <= 3.0 {
+                self.resizing_panel = Some(PanelEdge::Sidebar);
+                return;
+            }
+            if layout.agent_panel.size.width > 0.0 && (cursor.x - layout.agent_panel.origin.x).abs() <= 3.0 {
+                self.resizing_panel = Some(PanelEdge::Agent);
+                return;
+            }
+            if layout.bottom_height > 0.0
+                && (cursor.y - layout.status_bar.origin.y + layout.bottom_height).abs() <= 4.0
+            {
+                self.resizing_panel = Some(PanelEdge::Bottom);
+                return;
+            }
+        }
         // The bar with the activities is on the left of the window: a click
         // there picks the section of the side bar. The status bar is drawn
         // over the bottom of the bar, so it is not part of it.
@@ -4485,13 +4673,7 @@ impl NativeApplication {
             self.tab_menu = None;
             return false;
         };
-        let strip = {
-            let Some(renderer) = self.renderer.as_mut() else { return false; };
-            let mut measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
-            let tabs = tabs_of_a_column(&self.tabs, &self.groups, column);
-            let active = front_of_a_column(&self.groups, column);
-            shell::TabStrip::layout(&tabs, active, layout.columns[column].tab_bar, &mut measurer)
-        };
+        let Some(strip) = self.tab_strip(column, &layout) else { return false; };
         let Some(tab) = strip.hit(cursor) else { return false; };
         self.tab_menu = Some(TabMenu::new(tab, column, cursor));
         self.explorer_menu = None;
@@ -4500,6 +4682,17 @@ impl NativeApplication {
 
     fn run_tab_menu_action(&mut self, menu: &TabMenu, action: TabMenuAction) {
         let Some(target) = self.tabs.index_of(menu.tab) else { return; };
+        if action == TabMenuAction::TogglePinned {
+            self.preview_tabs.remove(&menu.tab);
+            if !self.pinned_tabs.remove(&menu.tab) {
+                self.pinned_tabs.insert(menu.tab);
+            }
+            return;
+        }
+        if action == TabMenuAction::KeepPreview {
+            self.preview_tabs.remove(&menu.tab);
+            return;
+        }
         if action == TabMenuAction::Close {
             self.request_close(target);
             return;
@@ -4510,9 +4703,10 @@ impl NativeApplication {
             let close = match action {
                 TabMenuAction::CloseOthers => index != place,
                 TabMenuAction::CloseRight => index > place,
-                TabMenuAction::Close => false,
+                _ => false,
             };
-            close.then(|| self.tabs.tabs().get(*tab).map(|tab| tab.id)).flatten()
+            let id = self.tabs.tabs().get(*tab)?.id;
+            (close && !self.pinned_tabs.contains(&id)).then_some(id)
         }).collect();
         self.sync_dirty_flags();
         if let Some(dirty) = candidates.iter().find(|id| self.tabs.tab(**id).is_some_and(|tab| tab.dirty)) {
@@ -4632,7 +4826,7 @@ impl NativeApplication {
             return false;
         }
         let frames = debug.frames.len();
-        let Some(index) = debug::frame_at(cursor, size, frames) else {
+        let Some(index) = debug::frame_at_height(cursor, size, frames, self.window_layout(size).bottom_height) else {
             return false;
         };
         // Two clicks in a row on the same frame are a double click.
@@ -4696,6 +4890,18 @@ impl NativeApplication {
 
     /// Handles the mouse moving while a drag is in progress.
     fn drag_body(&mut self, scale_factor: f64) {
+        if let Some(edge) = self.resizing_panel && let Some(cursor) = self.cursor {
+            let size = self.window_size(scale_factor);
+            match edge {
+                PanelEdge::Agent => self.agent_width = Some((size.width - cursor.x).max(140.0)),
+                PanelEdge::Sidebar => self.sidebar_width = (cursor.x - layout::ACTIVITY_BAR_WIDTH).max(96.0),
+                PanelEdge::Bottom => {
+                    self.bottom_height = Some((size.height - layout::STATUS_BAR_HEIGHT - cursor.y).max(100.0));
+                }
+            }
+            self.rebuild_layout(scale_factor);
+            return;
+        }
         if !self.panes[front_tab(&self.groups)].view.is_dragging() {
             return;
         }
@@ -6148,15 +6354,7 @@ impl NativeApplication {
             // nothing: the columns are numbered the way the layout numbers
             // them, and the two have to line up.
             let tab = self.groups.front_of(index);
-            let tabs: Vec<(Tab, bool)> = self
-                .groups
-                .tabs_of(index)
-                .iter()
-                .filter_map(|place| {
-                    let tab = self.tabs.tabs().get(*place)?;
-                    Some((tab.clone(), tab.dirty))
-                })
-                .collect();
+            let tabs = self.display_tabs(index);
             let active = tab
                 .and_then(|tab| {
                     self.groups
@@ -6202,12 +6400,20 @@ impl NativeApplication {
     /// drawn in one place and clicked in another is a tab that cannot be
     /// clicked.
     fn window_layout(&self, size: Size) -> WindowLayout {
-        WindowLayout::with_agent(
+        let natural_height = self.bottom_panel_height();
+        let bottom = if natural_height > 0.0 {
+            self.bottom_height.unwrap_or(natural_height).min((size.height - layout::STATUS_BAR_HEIGHT - 80.0).max(0.0))
+        } else {
+            0.0
+        };
+        WindowLayout::with_panel_widths(
             size,
-            self.bottom_panel_height(),
+            bottom,
             self.sidebar.is_open(),
             self.groups.shape(),
             self.agent_panel_open,
+            self.sidebar_width,
+            self.agent_width,
         )
     }
 
@@ -6375,7 +6581,16 @@ impl NativeApplication {
                 None => {
                     let mut open = sidebar::Row::text("打开文件夹…", "");
                     open.action = SideBarAction::RunCommand("workspace.openFolder".to_owned());
-                    sidebar::list_rows(panel, vec![open])
+                    let mut rows = vec![open];
+                    if !self.recent_projects.is_empty() {
+                        rows.push(sidebar::Row::text("最近项目", ""));
+                    }
+                    for path in &self.recent_projects {
+                        let mut row = sidebar::Row::text(path.display().to_string(), "");
+                        row.action = SideBarAction::OpenFolder(path.clone());
+                        rows.push(row);
+                    }
+                    sidebar::list_rows(panel, rows)
                 }
             },
             Section::Builtin(Activity::Search) => {
@@ -8928,6 +9143,10 @@ impl NativeApplication {
             "workbench.closeTab" => self.request_close(front_tab(&self.groups)),
             "workspace.save" => self.save_the_workspace(),
             "workspace.openFolder" => self.open_the_folder_box(),
+            "workbench.reopenClosedTab" => self.reopen_closed_tab(),
+            "workbench.saveAll" => self.save_all_tabs(),
+            "workbench.closeSaved" => self.close_tabs_in_bulk(true),
+            "workbench.closeAll" => self.close_tabs_in_bulk(false),
             "workspace.addFolder" => self.open_the_add_folder_box(),
             "workspace.removeFolder" => self.open_the_remove_root_box(),
             "workspace.gotoSymbol" => self.open_symbol_panel(),
@@ -10252,7 +10471,11 @@ impl ApplicationHandler for NativeApplication {
                     let scale_factor = window.scale_factor();
                     match state {
                         ElementState::Pressed => self.press_body(scale_factor),
-                        ElementState::Released => self.panes[front_tab(&self.groups)].view.release(),
+                        ElementState::Released => {
+                            self.resizing_panel = None;
+                            self.finish_tab_drag(scale_factor);
+                            self.panes[front_tab(&self.groups)].view.release();
+                        }
                     }
                     window.request_redraw();
                 } else if button == MouseButton::Right && state == ElementState::Pressed {
@@ -11653,23 +11876,24 @@ fn build_scene(
     // The console of the debugger takes the bottom of the window while it is
     // open: it is what the person types into, and the panels of the task and
     // of the debugger take the same room.
-    if let Some(console) = chrome.console {
+    if layout.bottom_height > 0.0 && let Some(console) = chrome.console {
         console::draw(
             &mut scene,
             viewport,
             size,
+            layout.bottom_height,
             console,
             chrome.console_output,
             &mut ui_measurer,
         );
-    } else {
+    } else if layout.bottom_height > 0.0 {
         // The output of the task is at the bottom of the window.
         if let Some(panel) = chrome.task_panel {
-            push_task_panel(&mut scene, size, &panel, &mut ui_measurer);
+            push_task_panel(&mut scene, size, layout.bottom_height, &panel, &mut ui_measurer);
         }
         // The panel of the debugger is at the bottom of the window as well.
         if let Some(panel) = chrome.debug {
-            debug::draw_panel(&mut scene, viewport, size, &panel);
+            debug::draw_panel(&mut scene, viewport, size, layout.bottom_height, &panel);
         }
     }
 
@@ -12457,12 +12681,12 @@ fn push_root_box(
 ///
 /// The panel is at the bottom of the window, under the text of the document
 /// and above the status bar.
-fn task_panel_rect(size: Size) -> Rect {
+fn task_panel_rect(size: Size, height: f32) -> Rect {
     Rect::new(
         0.0,
-        size.height - layout::STATUS_BAR_HEIGHT - TASK_PANEL_HEIGHT,
+        size.height - layout::STATUS_BAR_HEIGHT - height,
         size.width,
-        TASK_PANEL_HEIGHT,
+        height,
     )
 }
 
@@ -12474,11 +12698,12 @@ fn task_panel_rect(size: Size) -> Rect {
 fn push_task_panel(
     scene: &mut FrameScene,
     size: Size,
+    height: f32,
     panel: &TaskPanel<'_>,
     measurer: &mut dyn TextMeasurer,
 ) {
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
-    let rect = task_panel_rect(size);
+    let rect = task_panel_rect(size, height);
     scene.push_quad(rect, Color::rgb(0.055, 0.063, 0.082), viewport);
     scene.push_quad(
         Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),
@@ -12583,6 +12808,36 @@ fn push_task_panel(
             );
         }
     }
+}
+
+#[cfg(windows)]
+fn pick_folder_on_windows() -> Result<Option<PathBuf>, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const PICK_FOLDER: &str = r#"
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+        try {
+            $dialog.ShowNewFolderButton = $false
+            if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+                [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+                [Console]::Write($dialog.SelectedPath)
+            }
+        } finally {
+            $dialog.Dispose()
+        }
+    "#;
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", PICK_FOLDER])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let path = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
+    Ok((!path.is_empty()).then(|| PathBuf::from(path)))
 }
 
 /// Draws the agent panel on the right of the window.

@@ -1016,16 +1016,27 @@ pub fn pick_frame(frames: &[StackFrame], index: usize) -> Option<(i64, String)> 
 ///
 /// The point is in the pixels of the window, and the size is the size of
 /// the window.
+#[cfg(test)]
 pub fn frame_at(
     point: codeweaver_render::Point,
     size: codeweaver_render::Size,
     frames: usize,
 ) -> Option<usize> {
+    frame_at_height(point, size, frames, DEBUG_PANEL_HEIGHT)
+}
+
+pub fn frame_at_height(
+    point: codeweaver_render::Point,
+    size: codeweaver_render::Size,
+    frames: usize,
+    height: f32,
+) -> Option<usize> {
     if point.x < STACK_LEFT || point.x > STACK_LEFT + STACK_WIDTH {
         return None;
     }
-    let top = size.height - crate::layout::STATUS_BAR_HEIGHT - DEBUG_PANEL_HEIGHT + ROW_TOP;
-    if point.y < top {
+    let bottom = size.height - crate::layout::STATUS_BAR_HEIGHT;
+    let top = bottom - height + ROW_TOP;
+    if point.y < top || point.y >= bottom {
         return None;
     }
     let row = ((point.y - top) / ROW_HEIGHT).floor();
@@ -1067,15 +1078,16 @@ pub fn draw_panel(
     scene: &mut codeweaver_render::FrameScene,
     viewport: codeweaver_render::Rect,
     size: codeweaver_render::Size,
+    height: f32,
     panel: &DebugPanel<'_>,
 ) {
     use codeweaver_render::{Color, Rect, TextFamily, TextStyle};
 
     let rect = Rect::new(
         0.0,
-        size.height - crate::layout::STATUS_BAR_HEIGHT - DEBUG_PANEL_HEIGHT,
+        size.height - crate::layout::STATUS_BAR_HEIGHT - height,
         size.width,
-        DEBUG_PANEL_HEIGHT,
+        height,
     );
     scene.push_quad(rect, Color::rgb(0.055, 0.063, 0.082), viewport);
     scene.push_quad(

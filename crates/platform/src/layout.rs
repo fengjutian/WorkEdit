@@ -139,6 +139,7 @@ impl ColumnLayout {
 /// Where the parts of the window are.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowLayout {
+    pub bottom_height: f32,
     /// The size of the window.
     pub size: Size,
     /// The bar with the activities on the left.
@@ -187,6 +188,18 @@ impl WindowLayout {
         shape: &Shape,
         agent_open: bool,
     ) -> Self {
+        Self::with_panel_widths(size, bottom, sidebar_open, shape, agent_open, SIDEBAR_WIDTH, None)
+    }
+
+    pub fn with_panel_widths(
+        size: Size,
+        bottom: f32,
+        sidebar_open: bool,
+        shape: &Shape,
+        agent_open: bool,
+        sidebar_width: f32,
+        agent_width: Option<f32>,
+    ) -> Self {
         let status_bar = Rect::new(
             0.0,
             (size.height - STATUS_BAR_HEIGHT).max(0.0),
@@ -197,7 +210,8 @@ impl WindowLayout {
         // bottom of the window, not the bottom of the text.
         let above = (size.height - STATUS_BAR_HEIGHT).max(1.0);
         let agent_width = if agent_open {
-            (size.width * AGENT_SHARE).clamp(AGENT_MIN, AGENT_MAX)
+            agent_width.unwrap_or_else(|| (size.width * AGENT_SHARE).clamp(AGENT_MIN, AGENT_MAX))
+                .min((size.width * 0.45).max(0.0))
         } else {
             0.0
         };
@@ -209,7 +223,11 @@ impl WindowLayout {
         );
 
         let activity_bar = Rect::new(0.0, 0.0, ACTIVITY_BAR_WIDTH, size.height);
-        let sidebar_width = if sidebar_open { SIDEBAR_WIDTH } else { 0.0 };
+        let sidebar_width = if sidebar_open {
+            sidebar_width.min((size.width - agent_width - ACTIVITY_BAR_WIDTH - 140.0).max(0.0))
+        } else {
+            0.0
+        };
         let sidebar = Rect::new(ACTIVITY_BAR_WIDTH, 0.0, sidebar_width, above);
 
         // The text of the document starts after the side bar and stops
@@ -233,6 +251,7 @@ impl WindowLayout {
             .collect();
 
         WindowLayout {
+            bottom_height: bottom,
             size,
             activity_bar,
             sidebar,

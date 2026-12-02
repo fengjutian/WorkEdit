@@ -333,6 +333,7 @@ pub fn draw(
     scene: &mut FrameScene,
     viewport: Rect,
     size: Size,
+    height: f32,
     console: &Console,
     output: &[String],
     measurer: &mut dyn TextMeasurer,
@@ -340,7 +341,6 @@ pub fn draw(
     if size.width < 40.0 || size.height < HEADER + INPUT {
         return;
     }
-    let height = HEIGHT.min(size.height - crate::layout::STATUS_BAR_HEIGHT);
     let panel = Rect::new(
         0.0,
         size.height - crate::layout::STATUS_BAR_HEIGHT - height,
