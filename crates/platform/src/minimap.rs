@@ -7,8 +7,10 @@
 //! The map is built from the buffer, not from the text on screen: the point
 //! of it is to show the whole file, including the part that is not on screen.
 
-use codeweaver_render::{Color, FrameScene, Rect};
+use codeweaver_render::{FrameScene, Rect};
 use codeweaver_text::Buffer;
+
+use crate::theme::Palette;
 
 /// The width of the strip.
 pub const WIDTH: f32 = 90.0;
@@ -20,15 +22,6 @@ const CHARACTER: f32 = 0.6;
 const MAX_CHARACTERS: f32 = 120.0;
 /// The most pixels one line of the file is high on the map.
 const MAX_LINE_HEIGHT: f32 = 2.0;
-
-/// The colour of the ground of the map.
-const GROUND: Color = Color::rgb(0.062, 0.071, 0.094);
-/// The colour of a line of the file that is not on screen.
-const LINE: Color = Color::rgb(0.28, 0.31, 0.38);
-/// The colour of a line of the file that is on screen.
-const VISIBLE_LINE: Color = Color::rgb(0.52, 0.56, 0.64);
-/// The colour of the edge of the part of the file that is on screen.
-const SLIDER: Color = Color::rgb(0.34, 0.40, 0.50);
 
 /// The map of the document.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -127,11 +120,13 @@ pub fn draw(
     map: &Minimap,
     first_line: usize,
     visible_lines: usize,
+    theme: &Palette,
 ) {
     if map.is_empty() {
         return;
     }
-    scene.push_quad(strip, GROUND, viewport);
+    // The colour of the ground of the map.
+    scene.push_quad(strip, theme.window.minimap_background, viewport);
     let total = map.len();
     let geometry = map.geometry(strip);
     let rows = strip.size.height.floor().max(1.0) as usize;
@@ -155,7 +150,13 @@ pub fn draw(
         let length = (width * CHARACTER).min(strip.size.width - 4.0).max(1.0);
         scene.push_quad(
             Rect::new(strip.origin.x + 2.0, strip.origin.y + row as f32, length, 1.0),
-            if on_screen { VISIBLE_LINE } else { LINE },
+            // The colour of a line of the file that is on screen, or of a line
+            // of the file that is not on screen.
+            if on_screen {
+                theme.window.minimap_visible_line
+            } else {
+                theme.window.minimap_line
+            },
             viewport,
         );
     }
@@ -167,12 +168,13 @@ pub fn draw(
     let width = strip.size.width - 2.0;
     scene.push_quad(
         Rect::new(strip.origin.x + 1.0, top, width, 1.0),
-        SLIDER,
+        // The colour of the edge of the part of the file that is on screen.
+        theme.window.minimap_slider,
         viewport,
     );
     scene.push_quad(
         Rect::new(strip.origin.x + 1.0, bottom - 1.0, width, 1.0),
-        SLIDER,
+        theme.window.minimap_slider,
         viewport,
     );
 }
@@ -180,6 +182,15 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The colors of the window, as the default theme gives them.
+    fn theme() -> Palette {
+        let window = crate::theme::Window::from_colors(&std::collections::BTreeMap::new());
+        Palette {
+            text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+            window,
+        }
+    }
 
     /// The strip of the map in a window that is 800 pixels wide.
     fn strip() -> Rect {
@@ -260,6 +271,7 @@ mod tests {
             &map,
             0,
             10,
+            &theme(),
         );
         // The ground of the map, one bar per row of the strip, and the two
         // edges of the part of the file that is on screen.

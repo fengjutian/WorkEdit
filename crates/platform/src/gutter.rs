@@ -6,27 +6,19 @@
 //! would say something different from what the status bar says about the
 //! caret, and the person would not know which of the two is right.
 
-use codeweaver_render::{Color, FrameScene, Rect, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Rect, TextFamily, TextStyle};
 use codeweaver_text::Buffer;
 use codeweaver_ui::{TextMeasurer, VisualLine};
 
 use crate::folding::{FoldArrow, arrow_rect, arrow_at};
 use crate::icons::Icon;
+use crate::theme::Palette;
 
 /// The space between the numbers and the text of the document.
 const PADDING: f32 = 10.0;
 /// How far the number is moved down, so that its bottom line is the bottom
 /// line of the text.
 const BASELINE_OFFSET: f32 = 3.0;
-
-/// The color of a line number.
-const NUMBER_COLOR: Color = Color::rgb(0.36, 0.40, 0.48);
-/// The color of the number of the line the caret is on.
-const CURRENT_COLOR: Color = Color::rgb(0.82, 0.86, 0.93);
-/// The color behind the line the caret is on.
-const CURRENT_BACKGROUND: Color = Color::rgb(0.098, 0.110, 0.138);
-/// The color of the arrow that folds a region.
-const ARROW_COLOR: Color = Color::rgb(0.55, 0.60, 0.70);
 
 /// One line number, and where it is drawn.
 #[derive(Clone, Debug, PartialEq)]
@@ -97,12 +89,19 @@ pub fn draw(
     font_size: f32,
     line_height: f32,
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
     for number in numbers {
         if number.current {
             // The line the caret is on is a little lighter: the person has to
             // find it without counting.
-            scene.push_quad(number.rect, CURRENT_BACKGROUND, viewport);
+            //
+            // The color behind the line the caret is on.
+            scene.push_quad(
+                number.rect,
+                theme.window.editor_gutter_background,
+                viewport,
+            );
         }
         // The arrow of the region that can be folded is on the left of the
         // numbers: it says that there is more text under that line.
@@ -117,7 +116,8 @@ pub fn draw(
                 } else {
                     Icon::ChevronDown
                 },
-                ARROW_COLOR,
+                // The color of the arrow that folds a region.
+                theme.window.gutter_arrow_foreground,
             );
         }
         let text = number.number.to_string();
@@ -132,10 +132,12 @@ pub fn draw(
             ),
             TextStyle {
                 clip: viewport,
+                // The color of the number of the line the caret is on, or the
+                // color of a line number.
                 color: if number.current {
-                    CURRENT_COLOR
+                    theme.window.editor_line_number_active_foreground
                 } else {
-                    NUMBER_COLOR
+                    theme.window.editor_line_number_foreground
                 },
                 font_size,
                 line_height,
@@ -149,6 +151,15 @@ pub fn draw(
 mod tests {
     use super::*;
     use codeweaver_ui::MonospaceMeasurer;
+
+    /// The colors of the window, as the default theme gives them.
+    fn theme() -> Palette {
+        let window = crate::theme::Window::from_colors(&std::collections::BTreeMap::new());
+        Palette {
+            text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+            window,
+        }
+    }
 
     /// The height of one line of the text.
     const LINE_HEIGHT: f32 = 22.0;
@@ -234,6 +245,7 @@ mod tests {
             FONT_SIZE,
             LINE_HEIGHT,
             &mut measurer,
+            &theme(),
         );
         assert_eq!(scene.glyph_runs.len(), 2);
         let one = scene.glyph_runs[0].bounds;
@@ -275,6 +287,7 @@ mod tests {
             FONT_SIZE,
             LINE_HEIGHT,
             &mut measurer,
+            &theme(),
         );
         assert!(
             scene

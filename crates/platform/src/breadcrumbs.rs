@@ -10,8 +10,10 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Point, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
+
+use crate::theme::Palette;
 
 /// The height of the row with the path.
 pub const HEIGHT: f32 = 24.0;
@@ -31,20 +33,6 @@ const SEPARATOR: &str = "›";
 const DOTS: &str = "…";
 /// The space around a piece of text, so that a click near it still counts.
 const HIT_PADDING: f32 = 3.0;
-
-/// The color of the row.
-///
-/// It is the color of the strip of tabs: the path is part of the window
-/// around the text, not part of the text itself.
-const BAR_COLOR: Color = Color::rgb(0.014, 0.015, 0.018);
-/// The color of the line under the row.
-const BORDER_COLOR: Color = Color::rgb(0.037, 0.040, 0.047);
-/// The color of the name of a folder.
-const FOLDER_COLOR: Color = Color::rgb(0.52, 0.56, 0.64);
-/// The color of the name of the file.
-const FILE_COLOR: Color = Color::rgb(0.82, 0.86, 0.93);
-/// The color of the separator between two pieces.
-const SEPARATOR_COLOR: Color = Color::rgb(0.38, 0.41, 0.48);
 
 /// One piece of the path.
 #[derive(Clone, Debug, PartialEq)]
@@ -225,8 +213,13 @@ pub fn hit(strip: &Strip, point: Point) -> Option<&Crumb> {
 }
 
 /// Draws the row and the path on it.
-pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, strip: &Strip) {
-    scene.push_quad(rect, BAR_COLOR, viewport);
+pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, strip: &Strip, theme: &Palette) {
+    // The color of the row.
+    //
+    // It is the color of the strip of tabs: the path is part of the window
+    // around the text, not part of the text itself.
+    scene.push_quad(rect, theme.window.breadcrumbs_background, viewport);
+    // The color of the line under the row.
     scene.push_quad(
         Rect::new(
             rect.origin.x,
@@ -234,7 +227,7 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, strip: &Strip) {
             rect.size.width,
             1.0,
         ),
-        BORDER_COLOR,
+        theme.window.breadcrumbs_border,
         viewport,
     );
 
@@ -244,7 +237,8 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, strip: &Strip) {
             Rect::new(dots.origin.x, dots.origin.y + 5.0, dots.size.width, 14.0),
             TextStyle {
                 clip: viewport,
-                color: SEPARATOR_COLOR,
+                // The color of the separator between two pieces.
+                color: theme.window.breadcrumbs_separator_foreground,
                 font_size: FONT_SIZE,
                 line_height: 14.0,
                 family: TextFamily::SansSerif,
@@ -262,7 +256,13 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, strip: &Strip) {
             ),
             TextStyle {
                 clip: viewport,
-                color: if crumb.file { FILE_COLOR } else { FOLDER_COLOR },
+                // The color of the name of the file, or of the name of a
+                // folder.
+                color: if crumb.file {
+                    theme.window.breadcrumbs_file_foreground
+                } else {
+                    theme.window.breadcrumbs_folder_foreground
+                },
                 font_size: FONT_SIZE,
                 line_height: 14.0,
                 family: TextFamily::SansSerif,
@@ -279,7 +279,8 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, strip: &Strip) {
                 ),
                 TextStyle {
                     clip: viewport,
-                    color: SEPARATOR_COLOR,
+                    // The color of the separator between two pieces.
+                    color: theme.window.breadcrumbs_separator_foreground,
                     font_size: FONT_SIZE,
                     line_height: 14.0,
                     family: TextFamily::SansSerif,
@@ -293,6 +294,15 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, strip: &Strip) {
 mod tests {
     use super::*;
     use codeweaver_ui::MonospaceMeasurer;
+
+    /// The colors of the window, as the default theme gives them.
+    fn theme() -> Palette {
+        let window = crate::theme::Window::from_colors(&std::collections::BTreeMap::new());
+        Palette {
+            text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+            window,
+        }
+    }
 
     /// The row of the path in a window that is 800 pixels wide.
     fn row() -> Rect {
@@ -403,6 +413,7 @@ mod tests {
             Rect::new(0.0, 0.0, 1280.0, 800.0),
             row(),
             &strip,
+            &theme(),
         );
         // The ground of the row, the line under it, the three pieces of the
         // path and the two separators between them.

@@ -545,6 +545,7 @@ mod tests {
             &[],
             &rows,
             &mut measurer,
+            &theme(),
         );
         // The title of the section, the arrow of the folder, the name of the
         // folder, the mark of the file and the name of the file.
