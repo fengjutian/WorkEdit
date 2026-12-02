@@ -587,7 +587,8 @@ fn refresh_node(node: &mut TreeNode, ignored: &[String], first_error: &mut Optio
 fn same_path(left: &Path, right: &Path) -> bool {
     #[cfg(windows)]
     {
-        left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+        left.to_string_lossy().replace('/', "\\").to_lowercase()
+            == right.to_string_lossy().replace('/', "\\").to_lowercase()
     }
     #[cfg(not(windows))]
     {
@@ -603,11 +604,11 @@ fn same_path(left: &Path, right: &Path) -> bool {
 fn is_inside(folder: &Path, path: &Path) -> bool {
     #[cfg(windows)]
     {
-        let mut folder = folder.to_string_lossy().to_lowercase();
+        let mut folder = folder.to_string_lossy().replace('/', "\\").to_lowercase();
         if !folder.ends_with(std::path::MAIN_SEPARATOR) {
             folder.push(std::path::MAIN_SEPARATOR);
         }
-        path.to_string_lossy().to_lowercase().starts_with(&folder)
+        path.to_string_lossy().replace('/', "\\").to_lowercase().starts_with(&folder)
     }
     #[cfg(not(windows))]
     {

@@ -48,11 +48,11 @@ const TOGGLE_GAP: f32 = 6.0;
 
 /// The keys the panel takes.
 pub const HINT: &str =
-    "↑↓ 挑结果 · Enter 确认 · Tab 换焦点 · Alt+C 大小写 · Alt+W 全字 · Alt+R 正则 · Alt+P 路径 · Esc 关闭";
+    "↑↓ 选结果 · Enter 打开 · Alt+G 折叠 · Alt+C 大小写 · Alt+W 全词 · Alt+R 正则 · Alt+P 路径";
 
 /// The keys the panel takes, when it replaces as well as finds.
 pub const REPLACE_HINT: &str =
-    "↑↓ 选结果 · Tab 切换 · Alt+C 大小写 · Alt+W 全词 · Alt+R 正则 · Alt+P 路径 · 在替换栏按 Enter 预览";
+    "↑↓ 选结果 · Alt+G 折叠 · Alt+C 大小写 · Alt+W 全词 · Alt+R 正则 · Alt+P 路径 · 替换栏 Enter 预览";
 
 /// Where the focus of the panel is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +113,7 @@ pub struct SearchPanel {
     roots: Vec<PathBuf>,
     /// The places the text was found.
     hits: Vec<SearchHit>,
+    collapsed: std::collections::HashSet<PathBuf>,
     /// Which place is picked, counted from the first one.
     selected: usize,
     /// Where the focus is.
@@ -162,6 +163,7 @@ impl SearchPanel {
             path: RenameBox::message("路径包含"),
             roots,
             hits: Vec::new(),
+            collapsed: Default::default(),
             selected: 0,
             focus: SearchFocus::Input,
             status: if replacing {
@@ -344,22 +346,33 @@ impl SearchPanel {
 
     /// Picks the next place, going round to the first one.
     pub fn select_next(&mut self) {
-        if self.hits.is_empty() {
-            return;
+        let visible = self.visible_hits();
+        if let Some(position) = visible.iter().position(|index| *index == self.selected) {
+            self.selected = visible[(position + 1) % visible.len()];
         }
-        self.selected = (self.selected + 1) % self.hits.len();
     }
 
     /// Picks the place before this one, going round to the last one.
     pub fn select_previous(&mut self) {
-        if self.hits.is_empty() {
-            return;
+        let visible = self.visible_hits();
+        if let Some(position) = visible.iter().position(|index| *index == self.selected) {
+            self.selected = visible[(position + visible.len() - 1) % visible.len()];
         }
-        self.selected = if self.selected == 0 {
-            self.hits.len() - 1
-        } else {
-            self.selected - 1
-        };
+    }
+
+    fn visible_hits(&self) -> Vec<usize> {
+        let mut seen = std::collections::HashSet::new();
+        self.hits.iter().enumerate().filter_map(|(index, hit)| {
+            (!self.collapsed.contains(&hit.path) || seen.insert(&hit.path)).then_some(index)
+        }).collect()
+    }
+
+    fn toggle_selected_file(&mut self) {
+        let Some(path) = self.selected_hit().map(|hit| hit.path.clone()) else { return; };
+        if !self.collapsed.remove(&path) {
+            self.selected = self.hits.iter().position(|hit| hit.path == path).unwrap_or(self.selected);
+            self.collapsed.insert(path);
+        }
     }
 
     /// Starts the search.
@@ -449,6 +462,8 @@ impl SearchPanel {
                     self.toggle_case_sensitive();
                 } else if letter.eq_ignore_ascii_case(&'w') {
                     self.toggle_whole_word();
+                } else if letter.eq_ignore_ascii_case(&'g') {
+                    self.toggle_selected_file();
                 } else if letter.eq_ignore_ascii_case(&'r') {
                     self.regex = !self.regex;
                     self.look_again();
@@ -508,6 +523,7 @@ impl SearchPanel {
                             return SearchCommand::None;
                         }
                         match self.selected_hit().cloned() {
+                            Some(hit) if self.collapsed.remove(&hit.path) => SearchCommand::None,
                             Some(hit) => SearchCommand::Open(hit),
                             None => SearchCommand::None,
                         }
@@ -849,17 +865,18 @@ pub fn draw_panel(
         (size.height - LIST_TOP - room - 60.0).max(1.0),
     );
     let rows = (list.size.height / ROW_HEIGHT).floor().max(1.0) as usize;
-    let shown = panel.hits().len().min(rows);
+    let visible = panel.visible_hits();
+    let shown = visible.len().min(rows);
     let first = if shown == 0 {
         0
     } else {
-        panel
-            .selected()
+        visible.iter().position(|index| *index == panel.selected()).unwrap_or(0)
             .saturating_sub(shown - 1)
-            .min(panel.hits().len() - 1)
+            .min(visible.len() - 1)
     };
-    for (index, hit) in panel.hits().iter().enumerate().skip(first).take(shown) {
-        let row = index - first;
+    for (row, index) in visible.into_iter().skip(first).take(shown).enumerate() {
+        let hit = &panel.hits()[index];
+        let collapsed = panel.collapsed.contains(&hit.path);
         let y = list.origin.y + row as f32 * ROW_HEIGHT;
         if index == panel.selected() {
             scene.push_quad(
@@ -870,7 +887,7 @@ pub fn draw_panel(
         }
         // Where the place is.
         scene.push_text(
-            panel.place_of(hit),
+            if collapsed { format!("▸ {}", hit.path.display()) } else { panel.place_of(hit) },
             Rect::new(list.origin.x, y + 1.0, PLACE_WIDTH, 20.0),
             TextStyle {
                 clip: viewport,
@@ -882,7 +899,11 @@ pub fn draw_panel(
         );
         // The text of the line the place is on.
         scene.push_text(
-            hit.text.clone(),
+            if collapsed {
+                format!("{} 条结果已折叠", panel.hits().iter().filter(|other| other.path == hit.path).count())
+            } else {
+                hit.text.clone()
+            },
             Rect::new(
                 list.origin.x + PLACE_WIDTH + 4.0,
                 y + 1.0,

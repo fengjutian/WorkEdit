@@ -8629,6 +8629,9 @@ impl NativeApplication {
     /// Ctrl+F9 is not here: the box that asks for the condition of a
     /// breakpoint takes it, and it takes it before this.
     fn handle_debug_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
+        if self.modifiers.alt_key() {
+            return false;
+        }
         match key {
             Key::Named(NamedKey::F10) => {
                 self.step_debug(DebugStep::Over);
@@ -11107,7 +11110,10 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if self.replace_review.is_some() && self.handle_replace_review(&event.logical_key.as_ref()) {
+                if self.replace_review.is_some() {
+                    if !event.repeat {
+                        self.handle_replace_review(&event.logical_key.as_ref());
+                    }
                     window.request_redraw();
                     return;
                 }
@@ -20642,6 +20648,10 @@ mod tests {
         assert!(restored.centered_layout);
         let restored_id = restored.pane_mut().tab;
         assert!(restored.pinned_tabs.contains(&restored_id));
+        restored.modifiers = ModifiersState::ALT;
+        assert!(!restored.handle_debug_key(&named(NamedKey::F11)));
+        assert!(restored.run_the_command_of_the_key(&named(NamedKey::F11)));
+        assert!(restored.fullscreen);
     }
 
     #[test]
