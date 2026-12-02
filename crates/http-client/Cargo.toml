@@ -1,0 +1,28 @@
+[package]
+name = "http_client"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+license = "Apache-2.0"
+description = "A HTTP client library for Zed and GPUI"
+
+[features]
+test-support = ["dep:log"]
+
+[lib]
+path = "src/http_client.rs"
+test = false
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+bytes = "1"
+futures = "0.3.34"
+http-body = "1"
+http = "1.1"
+log = { version = "0.4", optional = true }
+parking_lot = "0.12.1"
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded = "0.7"
+url = "2.2"

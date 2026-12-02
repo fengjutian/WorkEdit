@@ -10,11 +10,14 @@ members = [
     "crates/extension-host",
     "crates/extensions",
     "crates/html-to-markdown",
+    "crates/http-client",
+    "crates/http-client-tls",
     "crates/lsp",
     "crates/platform",
     "crates/refineable",
     "crates/refineable/derive_refineable",
     "crates/render",
+    "crates/reqwest-client",
     "crates/sum_tree",
     "crates/streaming-diff",
     "crates/syntax",
@@ -47,6 +50,13 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2
 
 [profile.dev]
 debug = 1
+
+# Keep MSVC's native TLS build commands out of debug records to avoid D8050.
+[profile.dev.package.ring]
+debug = false
+
+[profile.dev.package.aws-lc-sys]
+debug = false
 
 # The grammar crates compile C with a command line that is too long for the
 # MSVC debug record, so the compiler gives up with `D8050`. Without the debug

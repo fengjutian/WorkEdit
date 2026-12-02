@@ -1,0 +1,27 @@
+[package]
+name = "reqwest_client"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+license = "Apache-2.0"
+
+[features]
+test-support = []
+
+[lib]
+path = "src/reqwest_client.rs"
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+bytes = "1"
+futures = "0.3.34"
+http_client = { path = "../http-client" }
+log = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+regex = "1.13.1"
+reqwest = { package = "zed-reqwest", git = "https://github.com/zed-industries/reqwest.git", rev = "33bc764aa15ff7b200bf7c93bd96e24878d53e14", default-features = false, features = ["http2", "macos-system-configuration", "rustls-tls-native-roots", "socks", "stream"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+http_client_tls = { path = "../http-client-tls" }
