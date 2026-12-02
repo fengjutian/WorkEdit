@@ -4,6 +4,7 @@ mod breadcrumbs;
 mod code_action;
 mod command;
 mod command_palette;
+mod bottom_panel;
 mod commands;
 mod completion;
 mod console;
@@ -81,6 +82,7 @@ use command_palette::{CommandPalette, PaletteCommand};
 use commands::{CommandRegistry, Keybinding, Context as CommandContext, When};
 use completion::CompletionPopup;
 use console::{Console, ConsoleCommand};
+use bottom_panel::Tab as BottomTab;
 use debug::{BreakpointMark, Breakpoints, DebugPanel, DebugState, DebugStep, Debugger};
 use developer::{DeveloperCommand, DeveloperPanel, Line as DeveloperLine};
 use devlog::DevLog;
@@ -246,6 +248,9 @@ pub struct NativeApplication {
     agent_width: Option<f32>,
     resizing_panel: Option<PanelEdge>,
     bottom_height: Option<f32>,
+    bottom_tab: Option<BottomTab>,
+    bottom_hidden: bool,
+    console_has_focus: bool,
     /// The find bar, when it is open.
     find: Option<FindBar>,
     /// The language server of the open document, if there is one.
@@ -284,6 +289,8 @@ pub struct NativeApplication {
     task_title: String,
     /// Whether the output panel of the task is open.
     task_panel: bool,
+    terminal_task: Option<Task>,
+    terminal_output: TaskOutput,
     /// The panel of the changes of the repository, when it is open.
     git: Option<GitPanel>,
     /// The box that asks git something, when it is asking.
@@ -938,6 +945,9 @@ impl NativeApplication {
             agent_width: None,
             resizing_panel: None,
             bottom_height: None,
+            bottom_tab: None,
+            bottom_hidden: false,
+            console_has_focus: false,
             find: None,
             server,
             diagnostics: std::collections::HashMap::new(),
@@ -954,6 +964,8 @@ impl NativeApplication {
             task_output: TaskOutput::default(),
             task_title: String::new(),
             task_panel: false,
+            terminal_task: None,
+            terminal_output: TaskOutput::default(),
             git: None,
             git_box: None,
             current_branch: None,
