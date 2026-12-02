@@ -11,6 +11,7 @@ use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 
 use crate::commands::{CommandRegistry, Context};
+use crate::theme;
 
 const LEFT: f32 = 12.0;
 const GAP: f32 = 8.0;
@@ -391,18 +392,28 @@ fn fitted(measurer: &mut dyn TextMeasurer, label: &str, size: f32, room: f32) ->
 
 /// Draws the bar across the top of the editor.
 ///
-/// The title of the menu that is open is written brighter: the person has to
-/// see which menu is open.
+/// The title of the menu that is open is framed in the color of the focus:
+/// the person has to see which menu is open.
 pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, open: Option<usize>) {
-    scene.push_quad(bar, Color::rgb(0.075, 0.086, 0.11), viewport);
+    scene.push_quad(bar, theme::TITLE_BAR_BACKGROUND, viewport);
     scene.push_quad(
         Rect::new(bar.origin.x, bar.max_y() - 1.0, bar.size.width, 1.0),
-        Color::rgb(0.16, 0.18, 0.22),
+        theme::TITLE_BAR_BORDER,
         viewport,
     );
     for (index, (label, rect)) in items(bar).into_iter().enumerate() {
         if open == Some(index) {
-            scene.push_quad(rect, Color::rgb(0.17, 0.19, 0.25), viewport);
+            frame(
+                scene,
+                viewport,
+                Rect::new(
+                    rect.origin.x + 4.0,
+                    rect.origin.y + 4.0,
+                    rect.size.width - 8.0,
+                    rect.size.height - 8.0,
+                ),
+                theme::FOCUS_BORDER,
+            );
         }
         scene.push_text(
             label.to_owned(),
@@ -414,17 +425,37 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, open: Option<usiz
             ),
             TextStyle {
                 clip: viewport,
-                color: if open == Some(index) {
-                    Color::rgb(0.93, 0.95, 0.98)
-                } else {
-                    Color::rgb(0.72, 0.75, 0.80)
-                },
+                color: theme::TITLE_BAR_FOREGROUND,
                 font_size: 13.0,
                 line_height: 20.0,
                 family: TextFamily::SansSerif,
             },
         );
     }
+}
+
+/// Draws a frame of one pixel around a place.
+fn frame(scene: &mut FrameScene, viewport: Rect, rect: Rect, color: Color) {
+    for edge in frame_rects(rect) {
+        scene.push_quad(edge, color, viewport);
+    }
+}
+
+/// Draws a frame of one pixel around a place, in the round of the floats.
+fn overlay_frame(scene: &mut FrameScene, viewport: Rect, rect: Rect, color: Color) {
+    for edge in frame_rects(rect) {
+        scene.push_overlay_quad(edge, color, viewport);
+    }
+}
+
+/// The four thin places that make a frame around a place.
+fn frame_rects(rect: Rect) -> [Rect; 4] {
+    [
+        Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),
+        Rect::new(rect.origin.x, rect.max_y() - 1.0, rect.size.width, 1.0),
+        Rect::new(rect.origin.x, rect.origin.y, 1.0, rect.size.height),
+        Rect::new(rect.max_x() - 1.0, rect.origin.y, 1.0, rect.size.height),
+    ]
 }
 
 /// Draws the menu that is open under its title.
@@ -439,12 +470,9 @@ pub fn draw_menu(
     measurer: &mut dyn TextMeasurer,
 ) {
     let rect = menu_rect(bar, menu, viewport);
-    scene.push_overlay_quad(rect, Color::rgb(0.10, 0.11, 0.15), viewport);
-    scene.push_overlay_quad(
-        Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 2.0),
-        Color::rgb(0.30, 0.58, 0.96),
-        viewport,
-    );
+    scene.push_overlay_quad(rect, theme::MENU_BACKGROUND, viewport);
+    // The menu has a line around it, the way VS Code's menu has.
+    overlay_frame(scene, viewport, rect, theme::MENU_BORDER);
     let heights = heights(menu);
     let mut y = rect.origin.y + PADDING;
     for (index, item) in menu.items().iter().enumerate() {
@@ -459,21 +487,24 @@ pub fn draw_menu(
                     rect.size.width - PADDING * 2.0,
                     1.0,
                 ),
-                Color::rgb(0.22, 0.24, 0.29),
+                theme::MENU_SEPARATOR,
                 viewport,
             );
             y += height;
             continue;
         }
-        if index == menu.selected() {
-            scene.push_overlay_quad(row, Color::rgb(0.18, 0.31, 0.48), viewport);
+        let picked = index == menu.selected();
+        if picked {
+            scene.push_overlay_quad(row, theme::MENU_SELECTION_BACKGROUND, viewport);
         }
         // A thing that cannot be used now is written dim: it is there, but it
         // is not for now.
-        let color = if item.enabled {
-            Color::rgb(0.88, 0.90, 0.95)
+        let color = if !item.enabled {
+            theme::MENU_DISABLED_FOREGROUND
+        } else if picked {
+            theme::MENU_SELECTION_FOREGROUND
         } else {
-            Color::rgb(0.45, 0.49, 0.57)
+            theme::MENU_FOREGROUND
         };
         let keys_width = item
             .keys
@@ -512,7 +543,13 @@ pub fn draw_menu(
                 ),
                 TextStyle {
                     clip: rect,
-                    color: Color::rgb(0.52, 0.57, 0.66),
+                    color: if picked && item.enabled {
+                        theme::MENU_SELECTION_FOREGROUND
+                    } else if !item.enabled {
+                        theme::MENU_DISABLED_FOREGROUND
+                    } else {
+                        theme::MENU_KEY_FOREGROUND
+                    },
                     font_size: 12.0,
                     line_height: 16.0,
                     family: TextFamily::SansSerif,

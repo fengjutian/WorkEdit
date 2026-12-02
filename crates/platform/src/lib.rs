@@ -47,6 +47,7 @@ mod status_bar;
 mod symbol_panel;
 mod task;
 mod tab_menu;
+mod theme;
 #[cfg(test)]
 mod testing;
 mod workspace_box;
@@ -21065,15 +21066,7 @@ mod tests {
         // The explorer re-reads the folders it shows about once a second; that
         // must not close the directory the person just opened.
         app.explorer_refresh_at = None;
-        eprintln!(
-            "before refresh: {:?}",
-            app.tree.as_ref().unwrap().nodes().iter().map(|n| (n.name.clone(), n.depth, n.expanded)).collect::<Vec<_>>()
-        );
         app.poll_explorer_tree();
-        eprintln!(
-            "after refresh: {:?}",
-            app.tree.as_ref().unwrap().nodes().iter().map(|n| (n.name.clone(), n.depth, n.expanded)).collect::<Vec<_>>()
-        );
         assert!(
             app.tree.as_ref().unwrap().nodes().iter().any(|node| node.path == fixtures && node.expanded),
             "the directory stays open after the explorer refreshes itself"
