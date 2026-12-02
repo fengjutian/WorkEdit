@@ -5,9 +5,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+/// What is remembered about a folder.
+///
+/// The time the folder was changed, the time the listing was taken, and the
+/// listing itself.
+type Listing = (SystemTime, SystemTime, Arc<[Entry]>);
+
 /// A shared index of directory entries. File contents are read on demand.
 #[derive(Clone, Debug, Default)]
-pub struct Worktree(Arc<Mutex<HashMap<PathBuf, (SystemTime, SystemTime, Arc<[Entry]>)>>>);
+pub struct Worktree(Arc<Mutex<HashMap<PathBuf, Listing>>>);
 
 #[derive(Debug)]
 pub struct Entry {

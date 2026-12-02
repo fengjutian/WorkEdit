@@ -3400,7 +3400,7 @@ impl NativeApplication {
                 Key::Named(NamedKey::ArrowDown) => page.move_in_choices(1),
                 Key::Named(NamedKey::Enter) => {
                     if let Some((id, value)) = page.pick_choice() {
-                        self.put_the_setting(&id, &value);
+                        self.put_the_setting(id, &value);
                     }
                 }
                 _ => {}
@@ -3415,12 +3415,12 @@ impl NativeApplication {
             Key::Named(NamedKey::ArrowDown) => page.move_selection(1),
             Key::Named(NamedKey::ArrowLeft) => {
                 if let Some((id, value)) = page.change_number(-1) {
-                    self.put_the_setting(&id, &value);
+                    self.put_the_setting(id, &value);
                 }
             }
             Key::Named(NamedKey::ArrowRight) => {
                 if let Some((id, value)) = page.change_number(1) {
-                    self.put_the_setting(&id, &value);
+                    self.put_the_setting(id, &value);
                 }
             }
             Key::Named(NamedKey::Enter) => {
@@ -3428,7 +3428,7 @@ impl NativeApplication {
             }
             Key::Named(NamedKey::Space) => {
                 if let Some((id, value)) = page.toggle_selected() {
-                    self.put_the_setting(&id, &value);
+                    self.put_the_setting(id, &value);
                 }
             }
             _ => {
@@ -5105,7 +5105,7 @@ impl NativeApplication {
                         );
                         if is_a_switch {
                             if let Some((id, value)) = page.toggle_selected() {
-                                self.put_the_setting(&id, &value);
+                                self.put_the_setting(id, &value);
                             }
                         } else {
                             page.open_choices();
@@ -5115,7 +5115,7 @@ impl NativeApplication {
                         if let Some(open) = page.open() {
                             page.move_in_choices(choice as isize - open.choice as isize);
                             if let Some((id, value)) = page.pick_choice() {
-                                self.put_the_setting(&id, &value);
+                                self.put_the_setting(id, &value);
                             }
                         }
                     }

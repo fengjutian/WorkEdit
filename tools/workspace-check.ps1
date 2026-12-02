@@ -160,7 +160,7 @@ New-Item -ItemType Directory -Force -Path $logs | Out-Null
 # The editor reads them from APPDATA, and the check points that at a folder of
 # its own: the size of the text has to be the one the check decides, and not
 # the one of the person who runs the check.
-$appData = Join-Path $run 'appdata'
+$appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSCommandPath))
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 [System.IO.File]::WriteAllText(

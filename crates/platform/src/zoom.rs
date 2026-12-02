@@ -217,20 +217,6 @@ mod tests {
         assert!(zoom.gutter_font_size() < zoom.font_size());
     }
 
-    /// A folder the test may write in.
-    ///
-    /// The folder of the system is not one: the test binary of the workspace
-    /// runs with a low label and the folder of the system belongs to the
-    /// medium one, so writing there is refused. The folder the test binary
-    /// sits in is inside the workspace, where writing works.
-    fn a_folder_to_write_in() -> PathBuf {
-        let binary = std::env::current_exe().expect("the test binary has a place");
-        binary
-            .parent()
-            .expect("the test binary is in a folder")
-            .join("zoom-write-test")
-    }
-
     #[test]
     fn the_panel_offers_the_step_that_is_the_nearest_to_the_size() {
         assert_eq!(Zoom::default().nearest_step(), 2);

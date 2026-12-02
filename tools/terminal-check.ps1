@@ -28,6 +28,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+# The settings of the person who runs the check are not the ones of the
+# check: the theme the editor is drawn with has to be the one the check
+# decides, or its colours are the ones of another theme.
+$appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSCommandPath))
+$env:APPDATA = $appData
+New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
+
 $project = Join-Path $run 'terminal-project'
 $source = Join-Path $project 'notes.txt'
 $shotOpen = Join-Path $logs 'terminal-open.png'

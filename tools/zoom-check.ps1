@@ -141,7 +141,7 @@ New-Item -ItemType Directory -Force -Path $logs | Out-Null
 
 # The settings of the editor are written in a folder of the check, so that the
 # size of the text of the person who runs the check is left alone.
-$appData = Join-Path $run 'appdata'
+$appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSCommandPath))
 $settingsFolder = Join-Path $appData 'CodeWeaver'
 $settingsFile = Join-Path $settingsFolder 'settings.json'
 if (Test-Path $settingsFolder) { Remove-Item -Recurse -Force $settingsFolder }

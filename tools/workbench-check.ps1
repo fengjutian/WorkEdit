@@ -36,6 +36,14 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
+# The settings of the person who runs the check are not the ones of the
+# check: the theme the editor is drawn with has to be the one the check
+# decides, or its colours are the ones of another theme. The folder is
+# the one of this check, so that one check does not leave its settings
+# behind for the next one.
+$appData = Join-Path $logs ([System.IO.Path]::GetFileNameWithoutExtension($PSCommandPath))
+$env:APPDATA = $appData
+New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 $fixture = Join-Path $PSScriptRoot 'fixtures\workbench'
 $work = Join-Path $logs 'workbench'
 $first = Join-Path $work 'a-first.txt'

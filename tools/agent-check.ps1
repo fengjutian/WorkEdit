@@ -165,6 +165,13 @@ if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
 # rights a program normally has, and the check is about the editor, not
 # about the label of the folder it was built in.
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+# The settings of the person who runs the check are not the ones of the
+# check: the theme the editor is drawn with has to be the one the check
+# decides, or its colours are the ones of another theme.
+$appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSCommandPath))
+$env:APPDATA = $appData
+New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
+
 New-Item -ItemType Directory -Force -Path $run | Out-Null
 $runExe = Join-Path $run 'codeweaver-editor.exe'
 Copy-Item $exe $runExe -Force
