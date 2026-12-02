@@ -114,6 +114,7 @@ impl MeasuredText {
 pub struct TextShaper {
     font_system: FontSystem,
     shapes: ShapeCache,
+    han_family: Option<&'static str>,
 }
 
 /// How many shaped runs are kept at the same time.
@@ -265,9 +266,15 @@ impl TextShaper {
         font_system
             .db_mut()
             .load_font_data(ICON_FONT.to_vec());
+        let han_family = ["Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC"]
+            .into_iter()
+            .find(|name| font_system.db().faces().any(|face| {
+                face.families.iter().any(|(family, _)| family == name)
+            }));
         TextShaper {
             font_system,
             shapes: ShapeCache::new(),
+            han_family,
         }
     }
 
@@ -290,6 +297,7 @@ impl TextShaper {
         let TextShaper {
             font_system,
             shapes,
+            han_family,
         } = self;
         let id = shapes.get_or_shape(key, || {
             shape_text(
@@ -298,6 +306,7 @@ impl TextShaper {
                 font_size,
                 line_height,
                 family,
+                *han_family,
                 None,
                 None,
             )
@@ -341,6 +350,7 @@ impl TextShaper {
         let TextShaper {
             font_system,
             shapes,
+            han_family,
         } = self;
         shapes.get_or_shape(key, || {
             shape_text(
@@ -349,11 +359,17 @@ impl TextShaper {
                 font_size,
                 line_height,
                 family,
+                *han_family,
                 width,
                 height,
             )
         })
     }
+}
+
+fn is_han(ch: char) -> bool {
+    matches!(ch as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF
+        | 0x20000..=0x2EE5F | 0x2F800..=0x2FA1F | 0x30000..=0x323AF)
 }
 
 /// Shapes a run of text and works out where its byte boundaries are.
@@ -363,6 +379,7 @@ fn shape_text(
     font_size: f32,
     line_height: f32,
     family: TextFamily,
+    han_family: Option<&str>,
     width: Option<f32>,
     height: Option<f32>,
 ) -> ShapedText {
@@ -370,16 +387,30 @@ fn shape_text(
     if let Some(width) = width {
         buffer.set_size(font_system, Some(width), height);
     }
-    buffer.set_text(
-        font_system,
-        text,
-        &Attrs::new().family(match family {
-            TextFamily::SansSerif => Family::SansSerif,
-            TextFamily::Monospace => Family::Monospace,
-            TextFamily::Icon => Family::Name(ICON_FAMILY),
-        }),
-        Shaping::Advanced,
-    );
+    let attrs = Attrs::new().family(match family {
+        TextFamily::SansSerif => Family::SansSerif,
+        TextFamily::Monospace => Family::Monospace,
+        TextFamily::Icon => Family::Name(ICON_FAMILY),
+    });
+    if let Some(name) = han_family.filter(|_| family == TextFamily::Monospace && text.chars().any(is_han)) {
+        let mut start = 0;
+        let mut han = text.chars().next().is_some_and(is_han);
+        let mut spans = Vec::new();
+        let style = |han| {
+            if han { attrs.clone().family(Family::Name(name)) } else { attrs.clone() }
+        };
+        for (offset, ch) in text.char_indices() {
+            if is_han(ch) != han {
+                spans.push((&text[start..offset], style(han)));
+                start = offset;
+                han = !han;
+            }
+        }
+        spans.push((&text[start..], style(han)));
+        buffer.set_rich_text(font_system, spans, &attrs, Shaping::Advanced, None);
+    } else {
+        buffer.set_text(font_system, text, &attrs, Shaping::Advanced);
+    }
     buffer.shape_until_scroll(font_system, false);
 
     // The x offset of the start of every character cluster.
@@ -620,6 +651,7 @@ impl Renderer {
         let TextShaper {
             font_system,
             shapes,
+            ..
         } = shaper;
         let areas: Vec<_> = scene
             .glyph_runs
