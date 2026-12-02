@@ -205,6 +205,20 @@ enum PanelEdge {
     Bottom,
 }
 
+struct ReplaceFileReview {
+    path: PathBuf,
+    original: String,
+    edits: Vec<(Range<usize>, String)>,
+    accepted: Vec<usize>,
+}
+
+struct ReplaceReview {
+    files: Vec<ReplaceFileReview>,
+    file: usize,
+    edit: usize,
+    skipped: usize,
+}
+
 fn panel_edge_at(layout: &WindowLayout, point: Point) -> Option<PanelEdge> {
     if point.y >= layout.status_bar.origin.y {
         return None;
@@ -319,6 +333,9 @@ pub struct NativeApplication {
     source_control: Option<GitStatus>,
     /// The path most recently picked in the Explorer.
     explorer_selection: Option<PathBuf>,
+    explorer_clipboard: Option<(PathBuf, bool)>,
+    explorer_drag: Option<(PathBuf, Point)>,
+    explorer_refresh_at: Option<Instant>,
     /// The pending create, rename, or delete operation in the Explorer.
     explorer_edit: Option<(ExplorerEdit, RenameBox)>,
     /// The context menu opened over a file or folder in the Explorer.
@@ -553,6 +570,8 @@ pub struct NativeApplication {
     /// the side bar shows them, and the badge on the activity bar counts
     /// them.
     search_hits: Vec<SearchHit>,
+    collapsed_search_files: std::collections::HashSet<PathBuf>,
+    replace_review: Option<ReplaceReview>,
     /// The rename request that is on its way.
     ///
     /// The request is about one place in one document, and it is only good
@@ -989,6 +1008,9 @@ impl NativeApplication {
             current_branch: None,
             source_control: None,
             explorer_selection: None,
+            explorer_clipboard: None,
+            explorer_drag: None,
+            explorer_refresh_at: None,
             explorer_edit: None,
             explorer_menu: None,
             tab_menu: None,
@@ -1057,6 +1079,8 @@ impl NativeApplication {
             quick_open: None,
             search_needle: String::new(),
             search_hits: Vec::new(),
+            collapsed_search_files: Default::default(),
+            replace_review: None,
             renaming: None,
             pending_diff: None,
             selected_hunk: 0,
@@ -2103,9 +2127,10 @@ impl NativeApplication {
     /// file that is overwritten without asking is a file somebody's work is
     /// lost in.
     fn poll_disk(&mut self) -> bool {
+        let tree_changed = self.poll_explorer_tree();
         let changes = self.detector.poll();
         if changes.is_empty() {
-            return false;
+            return tree_changed;
         }
         for change in changes {
             let (path, removed) = match change {
@@ -3493,6 +3518,12 @@ impl NativeApplication {
     /// The buttons of the title bar are checked **first**: a click on a button
     /// is not a click on a row.
     fn press_side_bar(&mut self, point: Point, sidebar: Rect, content: Rect) {
+        if self.sidebar.section == Section::Builtin(Activity::Files)
+            && let Some(row) = sidebar::hit(&self.sidebar_rows(content), point)
+            && let SideBarAction::OpenFile(path) | SideBarAction::ToggleDirectory(path) = &row.action
+        {
+            self.explorer_drag = Some((path.clone(), point));
+        }
         let actions = self.the_actions_of_the_title_bar();
         let title = self.sidebar_title();
         let buttons = {
@@ -3538,6 +3569,11 @@ impl NativeApplication {
             }
             SideBarAction::OpenFolder(path) => {
                 self.open_project_folder(path);
+            }
+            SideBarAction::ToggleSearchGroup(path) => {
+                if !self.collapsed_search_files.remove(path) {
+                    self.collapsed_search_files.insert(path.clone());
+                }
             }
             SideBarAction::OpenFileAt { path, line } => {
                 self.jump_to_place(NavigationPlace { path: path.clone(), line: *line }, true);
@@ -4620,6 +4656,7 @@ impl NativeApplication {
     ///
     /// Ctrl+click adds a caret instead of moving the one that is there.
     fn press_body(&mut self, scale_factor: f64) {
+        if self.replace_review.is_some() { return; }
         let Some(cursor) = self.cursor else {
             return;
         };
@@ -4881,6 +4918,10 @@ impl NativeApplication {
     fn run_explorer_menu_action(&mut self, menu: &ExplorerMenu, action: ExplorerMenuAction) {
         self.explorer_selection = Some(menu.path.clone());
         let command = match action {
+            ExplorerMenuAction::Copy => return self.remember_explorer_clipboard(false),
+            ExplorerMenuAction::Cut => return self.remember_explorer_clipboard(true),
+            ExplorerMenuAction::Paste => return self.paste_explorer_clipboard(),
+            ExplorerMenuAction::CopyPath => return self.copy_explorer_path(),
             ExplorerMenuAction::Preview => {
                 self.open_file_with_preview(&menu.path, true);
                 return;
@@ -6833,10 +6874,16 @@ impl NativeApplication {
                     groups.entry(&hit.path).or_default().push(hit);
                 }
                 for (path, hits) in groups {
-                    rows.push(sidebar::Row::text(
+                    let collapsed = self.collapsed_search_files.contains(path);
+                    let mut header = sidebar::Row::text(
                         path.file_name().and_then(|name| name.to_str()).unwrap_or("?"),
                         hits.len().to_string(),
-                    ));
+                    );
+                    header.directory = true;
+                    header.expanded = !collapsed;
+                    header.action = SideBarAction::ToggleSearchGroup(path.to_path_buf());
+                    rows.push(header);
+                    if collapsed { continue; }
                     rows.extend(hits.into_iter().map(|hit| sidebar::Row {
                         title: hit.text.trim().to_owned(),
                         detail: format!("第 {} 行", hit.line),
@@ -7265,6 +7312,7 @@ impl NativeApplication {
         let attributes = WindowAttributes::default()
             .with_title(WINDOW_TITLE)
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
+            .with_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)))
             .with_min_inner_size(LogicalSize::new(640.0, 480.0));
         let window = Arc::new(
             event_loop
@@ -7392,6 +7440,148 @@ impl NativeApplication {
         self.tree.as_ref()?.roots().first().map(|path| path.to_path_buf())
     }
 
+    fn poll_explorer_tree(&mut self) -> bool {
+        if self.explorer_refresh_at.is_some_and(|time| time.elapsed() < Duration::from_secs(1))
+            || !self.sidebar.is_open()
+            || self.sidebar.section != Section::Builtin(Activity::Files)
+        {
+            return false;
+        }
+        let Some(tree) = self.tree.as_mut() else { return false; };
+        self.explorer_refresh_at = Some(Instant::now());
+        let before = tree.nodes().to_vec();
+        let _ = tree.refresh();
+        if self.explorer_selection.as_ref().is_some_and(|path| !path.exists()) {
+            self.explorer_selection = None;
+        }
+        before != tree.nodes()
+    }
+
+    fn reveal_current_file(&mut self) {
+        let Some(path) = self.panes[front_tab(&self.groups)].document.as_ref()
+            .map(|document| document.path().to_path_buf())
+        else {
+            self.status = Some("当前标签页没有文件".to_owned());
+            return;
+        };
+        let Some(tree) = self.tree.as_mut() else { return; };
+        let mut folders: Vec<_> = path.ancestors().skip(1).collect();
+        folders.reverse();
+        for folder in folders {
+            if tree.nodes().iter().any(|node| node.path == folder && !node.expanded) {
+                tree.toggle(folder);
+            }
+        }
+        if !tree.nodes().iter().any(|node| node.path == path) {
+            self.status = Some("当前文件不在可见的项目树中".to_owned());
+            return;
+        }
+        self.sidebar.show(Section::Builtin(Activity::Files));
+        self.explorer_selection = Some(path.clone());
+        self.status = Some(format!("已定位 {}", path.display()));
+    }
+
+    fn remember_explorer_clipboard(&mut self, cut: bool) {
+        if let Some(path) = self.explorer_selection.clone() {
+            self.status = Some(format!("已{} {}，请选择目标文件夹后粘贴", if cut { "剪切" } else { "复制" }, path.display()));
+            self.explorer_clipboard = Some((path, cut));
+        } else {
+            self.status = Some("请先选择文件或文件夹".to_owned());
+        }
+    }
+
+    fn paste_explorer_clipboard(&mut self) {
+        let Some((source, cut)) = self.explorer_clipboard.clone() else {
+            self.status = Some("请先复制或剪切文件".to_owned());
+            return;
+        };
+        let Some(folder) = self.explorer_target_directory() else { return; };
+        if self.transfer_explorer_entry(&source, &folder, cut) && cut {
+            self.explorer_clipboard = None;
+        }
+    }
+
+    fn copy_explorer_path(&mut self) {
+        let Some(path) = &self.explorer_selection else {
+            self.status = Some("请先选择文件或文件夹".to_owned());
+            return;
+        };
+        let text = path.to_string_lossy().into_owned();
+        #[cfg(windows)]
+        let result = write_windows_clipboard(&text);
+        #[cfg(not(windows))]
+        let result: Result<(), String> = Err("当前平台没有剪贴板后端".to_owned());
+        self.status = Some(match result {
+            Ok(()) => format!("已复制路径：{text}"),
+            Err(error) => format!("无法复制路径：{error}"),
+        });
+    }
+
+    fn transfer_explorer_entry(&mut self, source: &Path, folder: &Path, moving: bool) -> bool {
+        let result = (|| -> Result<PathBuf, String> {
+            let tree = self.tree.as_ref().ok_or("没有打开项目")?;
+            let roots = tree.roots();
+            let source_real = source.canonicalize().map_err(|error| error.to_string())?;
+            let folder_real = folder.canonicalize().map_err(|error| error.to_string())?;
+            if !roots.iter().filter_map(|root| root.canonicalize().ok())
+                .any(|root| source_real.starts_with(&root) && folder_real.starts_with(root))
+            {
+                return Err("源文件和目标必须位于同一个项目根目录内".to_owned());
+            }
+            if roots.contains(&source) || folder_real.starts_with(&source_real) {
+                return Err("不能移动项目根目录或将文件夹放进自身".to_owned());
+            }
+            let target = folder.join(source.file_name().ok_or("找不到源文件名")?);
+            if target.symlink_metadata().is_ok() {
+                return Err(format!("目标已存在：{}", target.display()));
+            }
+            if moving {
+                let affected: Vec<_> = self.panes.iter().filter_map(|pane| {
+                    let document = pane.document.as_ref()?;
+                    let relative = document.path().strip_prefix(source).ok()?;
+                    let path = if relative.as_os_str().is_empty() { target.clone() } else { target.join(relative) };
+                    Some((pane.tab, path, pane.is_dirty()))
+                }).collect();
+                if affected.iter().any(|(_, _, dirty)| *dirty) {
+                    return Err("目标包含未保存文件，请先保存再移动".to_owned());
+                }
+                std::fs::rename(source, &target).map_err(|error| error.to_string())?;
+                for (tab, path, _) in affected {
+                    self.close_tab_by_id(tab);
+                    self.open_file(&path);
+                }
+            } else {
+                copy_explorer_entry(source, &target).map_err(|error| error.to_string())?;
+            }
+            Ok(target)
+        })();
+        match result {
+            Ok(target) => {
+                if let Some(tree) = self.tree.as_mut() { let _ = tree.refresh(); }
+                self.explorer_selection = Some(target.clone());
+                self.status = Some(format!("已{}到 {}", if moving { "移动" } else { "复制" }, target.display()));
+                true
+            }
+            Err(error) => {
+                self.status = Some(format!("文件操作失败：{error}"));
+                false
+            }
+        }
+    }
+
+    fn finish_explorer_drag(&mut self, scale_factor: f64) {
+        let Some((source, start)) = self.explorer_drag.take() else { return; };
+        let Some(point) = self.cursor else { return; };
+        if (point.x - start.x).hypot(point.y - start.y) < 6.0 { return; }
+        let layout = self.window_layout(self.window_size(scale_factor));
+        let rows = self.sidebar_rows(layout.sidebar_content());
+        if let Some(row) = sidebar::hit(&rows, point)
+            && let SideBarAction::ToggleDirectory(folder) = &row.action
+        {
+            self.transfer_explorer_entry(&source, folder, true);
+        }
+    }
+
     fn open_explorer_edit(&mut self, kind: &str) {
         let edit = match kind {
             "newFile" => self.explorer_target_directory().map(ExplorerEdit::NewFile),
@@ -7445,20 +7635,20 @@ impl NativeApplication {
         };
         let changed = match edit {
             ExplorerEdit::NewFile(parent) => {
-                if trimmed.is_empty() { return Err("文件名称不能为空".to_owned()); }
+                validate_explorer_name(trimmed)?;
                 let path = parent.join(trimmed);
                 std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
                     .map_err(|error| format!("新建文件失败：{error}"))?;
                 Some(path)
             }
             ExplorerEdit::NewFolder(parent) => {
-                if trimmed.is_empty() { return Err("文件夹名称不能为空".to_owned()); }
+                validate_explorer_name(trimmed)?;
                 let path = parent.join(trimmed);
                 std::fs::create_dir(&path).map_err(|error| format!("新建文件夹失败：{error}"))?;
                 Some(path)
             }
             ExplorerEdit::Rename(path) => {
-                if trimmed.is_empty() { return Err("新名称不能为空".to_owned()); }
+                validate_explorer_name(trimmed)?;
                 let target = path.parent().ok_or("找不到目标所在文件夹")?.join(trimmed);
                 if target.exists() { return Err(format!("{} 已经存在", target.display())); }
                 std::fs::rename(&path, &target).map_err(|error| format!("重命名失败：{error}"))?;
@@ -9387,6 +9577,11 @@ impl NativeApplication {
             "explorer.collapseAll" => self.collapse_explorer(),
             "explorer.newFile" => self.open_explorer_edit("newFile"),
             "explorer.newFolder" => self.open_explorer_edit("newFolder"),
+            "explorer.copy" => self.remember_explorer_clipboard(false),
+            "explorer.cut" => self.remember_explorer_clipboard(true),
+            "explorer.paste" => self.paste_explorer_clipboard(),
+            "explorer.reveal" => self.reveal_current_file(),
+            "explorer.copyPath" => self.copy_explorer_path(),
             "explorer.rename" => self.open_explorer_edit("rename"),
             "explorer.delete" => self.open_explorer_edit("delete"),
             "editor.format" => self.request_format(),
@@ -9805,6 +10000,7 @@ impl NativeApplication {
     /// key: a word that is typed into the document behind it is not a word
     /// the person is looking for.
     fn handle_search_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
+        if self.replace_review.is_some() { return self.handle_replace_review(key); }
         let Some(mut panel) = self.search.take() else {
             // The panel is not open: Ctrl+Shift+F opens it, and Ctrl+Shift+H
             // opens it to replace as well as to find.
@@ -9847,22 +10043,7 @@ impl NativeApplication {
                 return true;
             }
             SearchCommand::ReplaceAll { needle, replacement } => {
-                let (files, places, skipped) =
-                    self.replace_in_the_files(&panel, &needle, &replacement);
-                // The files that are open are dirty now, and the server has to
-                // hear about the new text.
-                self.sync_dirty_flags();
-                for index in 0..self.panes.len() {
-                    self.tell_server_about_the_change_of(index);
-                }
-                let mut said = format!("改了 {files} 个文件里的 {places} 处");
-                if skipped > 0 {
-                    said.push_str(&format!("（{skipped} 个文件没有改）"));
-                }
-                self.status = Some(said);
-                // The places that were found are the old ones: the search runs
-                // again, so that the list is the list of what is there now.
-                panel.start_search();
+                self.begin_replace_review(&panel, &needle, &replacement);
                 self.search = Some(panel);
                 return true;
             }
@@ -10731,6 +10912,7 @@ impl ApplicationHandler for NativeApplication {
                 if !focused {
                     self.resizing_panel = None;
                     self.tab_drag = None;
+                    self.explorer_drag = None;
                     self.panes[front_tab(&self.groups)].view.release();
                 }
                 window.request_redraw();
@@ -10746,6 +10928,7 @@ impl ApplicationHandler for NativeApplication {
                                 self.save_session();
                             }
                             self.finish_tab_drag(scale_factor);
+                            self.finish_explorer_drag(scale_factor);
                             self.panes[front_tab(&self.groups)].view.release();
                         }
                     }
@@ -13146,6 +13329,50 @@ fn push_task_panel(
             );
         }
     }
+}
+
+fn validate_explorer_name(name: &str) -> Result<(), String> {
+    let mut components = Path::new(name).components();
+    if matches!(components.next(), Some(std::path::Component::Normal(part)) if part == name)
+        && components.next().is_none() && !name.contains(['/', '\\', ':'])
+    {
+        Ok(())
+    } else {
+        Err("请输入单个文件名或文件夹名".to_owned())
+    }
+}
+
+fn copy_explorer_entry(source: &Path, target: &Path) -> std::io::Result<()> {
+    let metadata = source.symlink_metadata()?;
+    if metadata.is_symlink() {
+        return Err(std::io::Error::other("不复制符号链接"));
+    }
+    if metadata.is_dir() {
+        std::fs::create_dir(target)?;
+        for entry in std::fs::read_dir(source)? {
+            let entry = entry?;
+            copy_explorer_entry(&entry.path(), &target.join(entry.file_name()))?;
+        }
+    } else {
+        let mut input = std::fs::File::open(source)?;
+        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+        std::io::copy(&mut input, &mut output)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn write_windows_clipboard(value: &str) -> Result<(), String> {
+    use std::{io::Write, os::windows::process::CommandExt, process::{Command, Stdio}};
+    let mut child = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-STA", "-Command",
+            "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); Set-Clipboard -Value ([Console]::In.ReadToEnd())"])
+        .creation_flags(0x0800_0000).stdin(Stdio::piped()).spawn()
+        .map_err(|error| error.to_string())?;
+    child.stdin.take().ok_or("剪贴板进程没有输入管道")?.write_all(value.as_bytes())
+        .map_err(|error| error.to_string())?;
+    let status = child.wait().map_err(|error| error.to_string())?;
+    if status.success() { Ok(()) } else { Err(status.to_string()) }
 }
 
 #[cfg(windows)]

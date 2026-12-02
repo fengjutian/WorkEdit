@@ -174,7 +174,16 @@ fn walk(root: &Path, needle: &str, options: SearchOptions) -> SearchResults {
     } else {
         None
     };
-    let path_filter = options.path_filter.replace('\\', "/");
+    let paths = options.path_filter.replace('\\', "/");
+    let (exclude, include): (Vec<_>, Vec<_>) = paths.split(',')
+        .map(str::trim).filter(|pattern| !pattern.is_empty())
+        .partition(|pattern| pattern.starts_with('!'));
+    let include: Vec<_> = include.into_iter().map(path_pattern).collect();
+    let exclude: Vec<_> = exclude.into_iter().filter_map(|pattern| {
+        let pattern = pattern.trim_start_matches('!').trim();
+        (!pattern.is_empty()).then(|| path_pattern(pattern))
+    }).collect();
+    let git_ignored = ignored_by_git(root);
     let ignored = tree::ignored_directories();
 
     let mut directories = vec![root.to_path_buf()];
@@ -187,6 +196,7 @@ fn walk(root: &Path, needle: &str, options: SearchOptions) -> SearchResults {
             let Ok(metadata) = entry.metadata() else {
                 continue;
             };
+            if metadata.is_symlink() { continue; }
             if metadata.is_dir() {
                 if !tree::is_ignored_directory(&name, &ignored) {
                     directories.push(entry.path());
@@ -197,10 +207,10 @@ fn walk(root: &Path, needle: &str, options: SearchOptions) -> SearchResults {
                 continue;
             }
             let path = entry.path();
-            if !path_filter.is_empty()
-                && !path.strip_prefix(root).unwrap_or(&path).to_string_lossy()
-                    .replace('\\', "/").contains(&path_filter)
-            {
+            let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            if git_ignored.contains(relative.as_str())
+                || (!include.is_empty() && !include.iter().any(|pattern| pattern.is_match(&relative)))
+                || exclude.iter().any(|pattern| pattern.is_match(&relative)) {
                 continue;
             }
             let Ok(bytes) = fs::read(&path) else {
@@ -323,6 +333,75 @@ fn is_whole_word(text: &str, start: usize, end: usize) -> bool {
 /// places: the places in the lower case would not be the places in the text,
 /// and a change in the wrong place is worse than no change at all. That is
 /// what the `None` says.
+fn path_pattern(pattern: &str) -> regex::Regex {
+    if !pattern.contains(['*', '?']) {
+        return regex::Regex::new(&regex::escape(pattern)).expect("escaped path");
+    }
+    let mut expression = String::from("^(?:.*/)?");
+    let mut chars = pattern.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '*' if chars.peek() == Some(&'*') => {
+                chars.next();
+                if chars.peek() == Some(&'/') {
+                    chars.next();
+                    expression.push_str("(?:.*/)?");
+                } else {
+                    expression.push_str(".*");
+                }
+            }
+            '*' => expression.push_str("[^/]*"),
+            '?' => expression.push_str("[^/]"),
+            literal => expression.push_str(&regex::escape(&literal.to_string())),
+        }
+    }
+    expression.push('$');
+    regex::Regex::new(&expression).expect("escaped glob")
+}
+
+fn ignored_by_git(root: &Path) -> std::collections::HashSet<String> {
+    if !root.ancestors().any(|path| path.join(".git").exists()) {
+        return Default::default();
+    }
+    let mut git = std::process::Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        git.creation_flags(0x0800_0000);
+    }
+    match git.current_dir(root).args(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]).output() {
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect(),
+        _ => Default::default(),
+    }
+}
+
+pub fn replacement_edits(
+    text: &str, needle: &str, replacement: &str, case_sensitive: bool, whole_word: bool, regex: bool,
+) -> Result<Vec<(std::ops::Range<usize>, String)>, String> {
+    if !regex {
+        return places_of(text, needle, case_sensitive, whole_word)
+            .map(|places| places.into_iter().map(|(start, end)| (start..end, replacement.to_owned())).collect())
+            .ok_or_else(|| "大小写转换后的位置无法安全映射".to_owned());
+    }
+    let regex = regex::RegexBuilder::new(needle).case_insensitive(!case_sensitive)
+        .build().map_err(|error| error.to_string())?;
+    let mut edits = Vec::new();
+    let mut start = 0;
+    for raw_line in text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        for captures in regex.captures_iter(line) {
+            let matched = captures.get(0).expect("entire match");
+            if whole_word && !is_whole_word(line, matched.start(), matched.end()) { continue; }
+            let mut content = String::new();
+            captures.expand(replacement, &mut content);
+            edits.push((start + matched.start()..start + matched.end(), content));
+        }
+        start += raw_line.len();
+    }
+    Ok(edits)
+}
+
 pub fn places_of(
     text: &str,
     needle: &str,

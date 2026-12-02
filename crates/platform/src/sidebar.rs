@@ -53,6 +53,7 @@ pub enum Action {
     /// The file is opened.
     OpenFile(PathBuf),
     OpenFolder(PathBuf),
+    ToggleSearchGroup(PathBuf),
     /// The file is opened at a line.
     OpenFileAt { path: PathBuf, line: usize },
     /// A frame of the active debug session is selected.
@@ -258,6 +259,7 @@ fn kind_of(action: &Action) -> Option<file_icons::Kind> {
         Action::OpenFileAt { path, .. } => Some(file_icons::Kind::of(path)),
         Action::None
         | Action::OpenFolder(_)
+        | Action::ToggleSearchGroup(_)
         | Action::SelectDebugFrame(_)
         | Action::ToggleBreakpoint(_)
         | Action::StageGitPath(_)

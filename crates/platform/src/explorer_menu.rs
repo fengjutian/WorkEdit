@@ -5,6 +5,10 @@ use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Preview,
+    Copy,
+    Cut,
+    Paste,
+    CopyPath,
     NewFile,
     NewFolder,
     Rename,
@@ -15,6 +19,10 @@ impl Action {
     fn label(self) -> &'static str {
         match self {
             Self::Preview => "预览文件",
+            Self::Copy => "复制",
+            Self::Cut => "剪切",
+            Self::Paste => "粘贴",
+            Self::CopyPath => "复制路径",
             Self::NewFile => "新建文件",
             Self::NewFolder => "新建文件夹",
             Self::Rename => "重命名",
@@ -40,6 +48,7 @@ impl ExplorerMenu {
             actions.push(Action::Preview);
         }
         actions.extend([Action::Rename, Action::Delete]);
+        actions.extend([Action::Copy, Action::Cut, Action::Paste, Action::CopyPath]);
         Self { path, origin, actions, selected: 0 }
     }
 

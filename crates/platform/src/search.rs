@@ -199,6 +199,10 @@ impl SearchPanel {
         self.whole_word
     }
 
+    pub fn is_regex(&self) -> bool {
+        self.regex
+    }
+
     /// Turns the case sensitivity on or off, and looks for the text again.
     ///
     /// The search runs again: the places that were found with the other rule
@@ -445,10 +449,10 @@ impl SearchPanel {
                     self.toggle_case_sensitive();
                 } else if letter.eq_ignore_ascii_case(&'w') {
                     self.toggle_whole_word();
-                } else if !self.replacing && letter.eq_ignore_ascii_case(&'r') {
+                } else if letter.eq_ignore_ascii_case(&'r') {
                     self.regex = !self.regex;
                     self.look_again();
-                } else if !self.replacing && letter.eq_ignore_ascii_case(&'p') {
+                } else if letter.eq_ignore_ascii_case(&'p') {
                     self.show_path = !self.show_path;
                     self.focus = if self.show_path { SearchFocus::Path } else { SearchFocus::Input };
                     if !self.show_path {
