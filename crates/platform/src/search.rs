@@ -52,7 +52,7 @@ pub const HINT: &str =
 
 /// The keys the panel takes, when it replaces as well as finds.
 pub const REPLACE_HINT: &str =
-    "↑↓ 挑结果 · Enter 打开 · Tab 换地方 · Alt+C 大小写 · Alt+W 全字 · 替换那一栏回车全换 · Esc 关掉";
+    "↑↓ 选结果 · Tab 切换 · Alt+C 大小写 · Alt+W 全词 · Alt+R 正则 · Alt+P 路径 · 在替换栏按 Enter 预览";
 
 /// Where the focus of the panel is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

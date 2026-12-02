@@ -519,6 +519,24 @@ fn holds_no_text(bytes: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn include_exclude_and_ignore_rules_limit_workspace_results() {
+        let root = scratch("include-exclude-ignore");
+        write_file(&root.join(".gitignore"), "ignored/\n*.log\n!keep.log\n");
+        write_file(&root.join("src").join("main.rs"), "needle");
+        write_file(&root.join("src").join("other_test.rs"), "needle");
+        write_file(&root.join("ignored").join("hidden.rs"), "needle");
+        write_file(&root.join("miss.log"), "needle");
+        write_file(&root.join("keep.log"), "needle");
+        let results = search(&root, "needle", SearchOptions {
+            path_filter: "**/*.rs,**/*.log,!**/*_test.rs".to_owned(),
+            ..SearchOptions::default()
+        });
+        assert_eq!(results.hits.len(), 2);
+        assert!(results.hits.iter().any(|hit| hit.path.ends_with("main.rs")));
+        assert!(results.hits.iter().any(|hit| hit.path.ends_with("keep.log")));
+    }
+
     /// A directory of scratch files, empty and unique per check.
     fn scratch(name: &str) -> PathBuf {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

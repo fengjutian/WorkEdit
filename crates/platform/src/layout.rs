@@ -382,6 +382,15 @@ pub const TITLE_HEIGHT: f32 = 28.0;
 mod tests {
     use super::*;
 
+    #[test]
+    fn custom_split_ratio_changes_the_two_column_widths() {
+        let layout = WindowLayout::custom(size(), 0.0, false, &row(2), false,
+            SIDEBAR_WIDTH, None, &[Some(0.7)], false, false);
+        assert!(layout.columns[0].tab_bar.size.width > layout.columns[1].tab_bar.size.width);
+        assert!(layout.columns[0].tab_bar.max_x() <= layout.columns[1].tab_bar.origin.x);
+        assert_eq!(layout.split_bounds.len(), 1);
+    }
+
     /// A window of the size a window usually has.
     fn size() -> Size {
         Size {

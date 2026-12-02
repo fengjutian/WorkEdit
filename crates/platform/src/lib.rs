@@ -3573,6 +3573,9 @@ impl NativeApplication {
         }
         let rows = self.sidebar_rows(content);
         let Some(row) = sidebar::hit(&rows, point) else {
+            if content.contains(point) && self.sidebar.section == Section::Builtin(Activity::Files) {
+                self.explorer_selection = None;
+            }
             return;
         };
         if matches!(self.sidebar.section, Section::Builtin(Activity::Files)) {
@@ -7621,11 +7624,19 @@ impl NativeApplication {
         let Some(point) = self.cursor else { return; };
         if (point.x - start.x).hypot(point.y - start.y) < 6.0 { return; }
         let layout = self.window_layout(self.window_size(scale_factor));
-        let rows = self.sidebar_rows(layout.sidebar_content());
-        if let Some(row) = sidebar::hit(&rows, point)
-            && let SideBarAction::ToggleDirectory(folder) = &row.action
-        {
-            self.transfer_explorer_entry(&source, folder, true);
+        let content = layout.sidebar_content();
+        if !content.contains(point) || self.sidebar.section != Section::Builtin(Activity::Files) {
+            return;
+        }
+        let rows = self.sidebar_rows(content);
+        let destination = match sidebar::hit(&rows, point).map(|row| &row.action) {
+            Some(SideBarAction::ToggleDirectory(folder)) => Some(folder.clone()),
+            Some(SideBarAction::OpenFile(file)) => file.parent().map(Path::to_path_buf),
+            None => self.tree.as_ref().and_then(|tree| tree.roots().first().map(|root| root.to_path_buf())),
+            _ => None,
+        };
+        if let Some(folder) = destination {
+            self.transfer_explorer_entry(&source, &folder, true);
         }
     }
 
@@ -10436,102 +10447,6 @@ impl NativeApplication {
                 document.path().canonicalize().is_ok_and(|opened| &opened == absolute)
             })
         }))
-    }
-
-    #[cfg(test)]
-    fn replace_in_the_files(
-        &mut self,
-        panel: &SearchPanel,
-        needle: &str,
-        replacement: &str,
-    ) -> (usize, usize, usize) {
-        // The panel is given, not looked for: the one that asks for the
-        // replacement holds the panel in its own hands while it does so.
-        let case_sensitive = panel.is_case_sensitive();
-        let whole_word = panel.is_whole_word();
-        // The files that were found, in the order they were found.
-        let mut files: Vec<PathBuf> = Vec::new();
-        for hit in panel.hits() {
-            if !files.contains(&hit.path) {
-                files.push(hit.path.clone());
-            }
-        }
-        let mut changed_files = 0;
-        let mut changed_places = 0;
-        let mut skipped = 0;
-        for path in files {
-            let uri = codeweaver_lsp::protocol::file_uri(&path);
-            match self.replace_in_a_file(&uri, needle, replacement, case_sensitive, whole_word) {
-                Ok(places) if places > 0 => {
-                    changed_files += 1;
-                    changed_places += places;
-                }
-                Ok(_) => skipped += 1,
-                Err(error) => {
-                    eprintln!("could not replace the text in {}: {error}", path.display());
-                    skipped += 1;
-                }
-            }
-        }
-        (changed_files, changed_places, skipped)
-    }
-
-    /// Replaces the text in one file.
-    ///
-    /// The file that is open in the editor changes in its buffer, as one
-    /// transaction: the undo takes it back. The file that is not open goes to
-    /// disk.
-    #[cfg(test)]
-    fn replace_in_a_file(
-        &mut self,
-        uri: &str,
-        needle: &str,
-        replacement: &str,
-        case_sensitive: bool,
-        whole_word: bool,
-    ) -> Result<usize, String> {
-        // The places are found in the text as it is now.
-        let (text, index): (String, Option<usize>) = match self.pane_of_a_file(uri) {
-            Some(index) => (self.panes[index].editor.buffer().text(), Some(index)),
-            None => {
-                let path = codeweaver_lsp::protocol::uri_to_path(uri)
-                    .ok_or_else(|| "不是编辑器能改的文件".to_owned())?;
-                let document = self
-                    .workspace
-                    .open(&path)
-                    .map_err(|error| format!("读不了：{error}"))?;
-                (document.saved_text().to_owned(), None)
-            }
-        };
-        let Some(places) =
-            codeweaver_workspace::search::places_of(&text, needle, case_sensitive, whole_word)
-        else {
-            return Err("这个文件里有折叠后长度不一样的大小写字母，没敢改".to_owned());
-        };
-        if places.is_empty() {
-            // The file does not hold the text any more: it changed since the
-            // search.
-            return Ok(0);
-        }
-        let changes: Vec<(std::ops::Range<TextOffset>, String)> = places
-            .iter()
-            .map(|(start, end)| {
-                (
-                    TextOffset(*start)..TextOffset(*end),
-                    replacement.to_owned(),
-                )
-            })
-            .collect();
-        match index {
-            Some(index) => {
-                self.panes[index]
-                    .editor
-                    .replace_edits(changes)
-                    .map_err(|error| format!("写不进去：{error}"))?;
-            }
-            None => self.write_a_file(uri, &changes)?,
-        }
-        Ok(places.len())
     }
 
     /// Opens the file of a place the search found, and puts the caret there.
@@ -13631,7 +13546,7 @@ fn write_windows_clipboard(value: &str) -> Result<(), String> {
     use std::{io::Write, os::windows::process::CommandExt, process::{Command, Stdio}};
     let mut child = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-STA", "-Command",
-            "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); Set-Clipboard -Value ([Console]::In.ReadToEnd())"])
+            "$ErrorActionPreference = 'Stop'; [Console]::InputEncoding = [Text.UTF8Encoding]::new($false); Set-Clipboard -Value ([Console]::In.ReadToEnd())"])
         .creation_flags(0x0800_0000).stdin(Stdio::piped()).spawn()
         .map_err(|error| error.to_string())?;
     child.stdin.take().ok_or("剪贴板进程没有输入管道")?.write_all(value.as_bytes())
@@ -15286,6 +15201,12 @@ mod tests {
             app.handle_search_key(&character(letter), Some(letter));
         }
         app.handle_search_key(&named(NamedKey::Enter), None);
+        assert!(app.replace_review.is_some());
+        assert_eq!(fs::read_to_string(&other).unwrap(), "a needle here\n");
+        for _ in 0..4 {
+            app.handle_search_key(&named(NamedKey::Enter), None);
+        }
+        assert!(app.replace_review.is_none());
 
         // The file that is open changes in its buffer.
         assert_eq!(
@@ -15335,12 +15256,13 @@ mod tests {
         // The file changes after the search: it does not hold the text any
         // more, and the replacement leaves it alone rather than change it in
         // the wrong place.
-        app.editor_mut().load_text("something else\n");
         let panel = app.search.take().expect("the panel is open");
-        let (files, places, skipped) = app.replace_in_the_files(&panel, "needle", "pin");
-        assert_eq!(files, 0, "the file that changed was not changed");
-        assert_eq!(places, 0);
-        assert_eq!(skipped, 1, "the file that changed was left alone");
+        app.begin_replace_review(&panel, "needle", "pin");
+        assert!(app.replace_review.is_some());
+        app.editor_mut().load_text("something else\n");
+        app.handle_replace_review(&named(NamedKey::Enter));
+        app.handle_replace_review(&named(NamedKey::Enter));
+        assert!(app.status.as_deref().is_some_and(|status| status.contains("跳过 1")));
         assert_eq!(app.editor().text(), "something else\n");
     }
 
@@ -20669,6 +20591,57 @@ mod tests {
         let extensions = app.the_actions_of_the_title_bar();
         assert!(extensions.iter().any(|action| action.command == "extension.install"));
         assert!(extensions.iter().any(|action| action.command == "extension.reload"));
+    }
+
+    #[test]
+    fn explorer_copy_move_and_refresh_preserve_open_dirty_files() {
+        let root = scratch_dir("explorer-copy-move-sync");
+        let source = root.join("from.txt");
+        let dest = root.join("destination");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(&source, "original").unwrap();
+        let mut app = NativeApplication::new(None).unwrap();
+        assert!(app.open_project_folder(&root));
+        assert!(app.open_file(&source));
+        assert!(app.transfer_explorer_entry(&source, &dest, false));
+        assert!(!app.transfer_explorer_entry(&source, &dest, false));
+        assert_eq!(fs::read_to_string(dest.join("from.txt")).unwrap(), "original");
+        let moving = root.join("movable.txt");
+        fs::write(&moving, "disk").unwrap();
+        assert!(app.open_file(&moving));
+        app.editor_mut().insert("dirty").unwrap();
+        assert!(!app.transfer_explorer_entry(&moving, &dest, true));
+        assert!(moving.exists());
+        let external = root.join("external.txt");
+        fs::write(&external, "new from outside").unwrap();
+        app.explorer_refresh_at = None;
+        assert!(app.poll_explorer_tree());
+        assert!(app.tree.as_ref().unwrap().contains(&external));
+        assert!(app.transfer_explorer_entry(&external, &dest, true));
+        assert!(!external.exists());
+        assert!(dest.join("external.txt").exists());
+    }
+
+    #[test]
+    fn panel_dimensions_centering_and_file_pins_are_restored() {
+        let root = scratch_dir("workbench-layout-roundtrip");
+        let file = root.join("notes.txt");
+        fs::write(&file, "notes").unwrap();
+        let session = root.join("session.json");
+        let mut app = NativeApplication::new(Some(file.clone())).unwrap();
+        app.set_session_path(session.clone());
+        app.sidebar_width = 280.0;
+        app.agent_width = Some(350.0);
+        app.centered_layout = true;
+        let id = app.pane_mut().tab;
+        app.run_tab_menu_action(&TabMenu::new(id, 0, Point { x: 0.0, y: 0.0 }), TabMenuAction::TogglePinned);
+        let mut restored = NativeApplication::new(Some(file)).unwrap();
+        restored.set_session_path(session);
+        assert_eq!(restored.sidebar_width, 280.0);
+        assert_eq!(restored.agent_width, Some(350.0));
+        assert!(restored.centered_layout);
+        let restored_id = restored.pane_mut().tab;
+        assert!(restored.pinned_tabs.contains(&restored_id));
     }
 
     #[test]
