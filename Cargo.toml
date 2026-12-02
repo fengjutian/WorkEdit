@@ -12,6 +12,7 @@ members = [
     "crates/lsp",
     "crates/platform",
     "crates/render",
+    "crates/sum_tree",
     "crates/syntax",
     "crates/text",
     "crates/ui",
