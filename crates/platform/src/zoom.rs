@@ -117,7 +117,11 @@ impl Zoom {
     /// `15.4` and not `15.399999618530273`: a file that nobody can read is a
     /// file that nobody edits.
     pub fn pixels(self) -> f64 {
-        ((self.font_size() * 100.0).round() / 100.0) as f64
+        // The size is turned into a number that can be read **after** it is
+        // widened: a `f32` cannot hold 15.4 exactly, and the file would say
+        // `15.399999618530273`.
+        let size = self.font_size() as f64;
+        (size * 100.0).round() / 100.0
     }
 }
 

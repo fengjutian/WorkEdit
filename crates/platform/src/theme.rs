@@ -66,15 +66,6 @@ impl Kind {
             Kind::Dark
         }
     }
-
-    /// The name of the kind, for a person.
-    pub fn label(self) -> &'static str {
-        match self {
-            Kind::Dark => "深色",
-            Kind::Light => "浅色",
-            Kind::HighContrast => "高对比度",
-        }
-    }
 }
 
 /// The colors of the window and of the text of the document.

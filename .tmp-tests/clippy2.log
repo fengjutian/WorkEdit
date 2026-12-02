@@ -77,3 +77,207 @@ warning: very complex type used. Consider factoring parts into `type` definition
 
 warning: `codeweaver-workspace` (lib) generated 1 warning
     Checking codeweaver-platform v0.12.0 (D:\github\DocuFlowAI\editor\crates\platform)
+warning: method `status_line` is never used
+    --> crates\platform\src\lib.rs:7086:8
+     |
+ 826 | impl NativeApplication {
+     | ---------------------- method in this implementation
+...
+7086 |     fn status_line(&self) -> String {
+     |        ^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `is_empty` and `len` are never used
+   --> crates\platform\src\folding.rs:141:12
+    |
+ 54 | impl Folds {
+    | ---------- methods in this implementation
+...
+141 |     pub fn is_empty(&self) -> bool {
+    |            ^^^^^^^^
+...
+146 |     pub fn len(&self) -> usize {
+    |            ^^^
+
+warning: associated functions `of`, `with_agent`, and `with_panel_widths` are never used
+   --> crates\platform\src\layout.rs:174:12
+    |
+162 | impl WindowLayout {
+    | ----------------- associated functions in this implementation
+...
+174 |     pub fn of(size: Size, bottom: f32, sidebar_open: bool, shape: &Shape) -> Self {
+    |            ^^
+...
+184 |     pub fn with_agent(
+    |            ^^^^^^^^^^
+...
+202 |     pub fn with_panel_widths(
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: method `label` is never used
+  --> crates\platform\src\theme.rs:71:12
+   |
+53 | impl Kind {
+   | --------- method in this implementation
+...
+71 |     pub fn label(self) -> &'static str {
+   |            ^^^^^
+
+warning: this function has too many arguments (10/7)
+   --> crates\platform\src\layout.rs:225:5
+    |
+225 | /     pub fn custom(
+226 | |         size: Size,
+227 | |         bottom: f32,
+228 | |         sidebar_open: bool,
+...   |
+235 | |         centered: bool,
+236 | |     ) -> Self {
+    | |_____________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#too_many_argum
+ents
+    = note: `#[warn(clippy::too_many_arguments)]` on by default
+
+warning: manually reimplementing `div_ceil`
+   --> crates\platform\src\menu_bar.rs:380:22
+    |
+380 |         let middle = (low + high + 1) / 2;
+    |                      ^^^^^^^^^^^^^^^^^^^^ help: consider using `.div_ceil()`: `(low + high).div_ceil(2)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#manual_div_cei
+l
+    = note: `#[warn(clippy::manual_div_ceil)]` on by default
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+    --> crates\platform\src\lib.rs:3403:46
+     |
+3403 |                         self.put_the_setting(&id, &value);
+     |                                              ^^^ help: change this to: `id`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#needless_borr
+ow
+     = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+    --> crates\platform\src\lib.rs:3418:42
+     |
+3418 |                     self.put_the_setting(&id, &value);
+     |                                          ^^^ help: change this to: `id`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#needless_borr
+ow
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+    --> crates\platform\src\lib.rs:3423:42
+     |
+3423 |                     self.put_the_setting(&id, &value);
+     |                                          ^^^ help: change this to: `id`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#needless_borr
+ow
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+    --> crates\platform\src\lib.rs:3431:42
+     |
+3431 |                     self.put_the_setting(&id, &value);
+     |                                          ^^^ help: change this to: `id`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#needless_borr
+ow
+
+warning: this boolean expression can be simplified
+    --> crates\platform\src\lib.rs:4793:16
+     |
+4793 |             if !self.completion_request.as_ref().is_some_and(|(pending, _)| *pending == id) {
+     |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: try: `self.com
+pletion_request.as_ref().is_none_or(|(pending, _)| *pending != id)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#nonminimal_bo
+ol
+     = note: `#[warn(clippy::nonminimal_bool)]` on by default
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+    --> crates\platform\src\lib.rs:5108:54
+     |
+5108 | ...                   self.put_the_setting(&id, &value);
+     |                                            ^^^ help: change this to: `id`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#needless_borr
+ow
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+    --> crates\platform\src\lib.rs:5118:54
+     |
+5118 | ...                   self.put_the_setting(&id, &value);
+     |                                            ^^^ help: change this to: `id`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#needless_borr
+ow
+
+warning: consider using `sort_by_key`
+    --> crates\platform\src\lib.rs:7660:9
+     |
+7660 |         groups.sort_by(|(left, _), (right, _)| left.cmp(right));
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#unnecessary_s
+ort_by
+     = note: `#[warn(clippy::unnecessary_sort_by)]` on by default
+help: try
+     |
+7660 -         groups.sort_by(|(left, _), (right, _)| left.cmp(right));
+7660 +         groups.sort_by_key(|(left, _)| *left);
+     |
+
+warning: unnecessary closure used with `bool::then`
+    --> crates\platform\src\lib.rs:7858:30
+     |
+7858 |             .with_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)))
+     |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#unnecessary_l
+azy_evaluations
+     = note: `#[warn(clippy::unnecessary_lazy_evaluations)]` on by default
+help: use `then_some` instead
+     |
+7858 -             .with_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)))
+7858 +             .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)))
+     |
+
+warning: unnecessary closure used with `bool::then`
+     --> crates\platform\src\lib.rs:10274:43
+      |
+10274 |                     window.set_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)));
+      |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#unnecessary_
+lazy_evaluations
+help: use `then_some` instead
+      |
+10274 -                     window.set_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)));
+10274 +                     window.set_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)));
+      |
+
+warning: `codeweaver-platform` (lib) generated 16 warnings (run `cargo clippy --fix --lib -p codeweaver-platform -- ` t
+o apply 11 suggestions)
+warning: method `label` is never used
+  --> crates\platform\src\theme.rs:71:12
+   |
+53 | impl Kind {
+   | --------- method in this implementation
+...
+71 |     pub fn label(self) -> &'static str {
+   |            ^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `a_folder_to_write_in` is never used
+   --> crates\platform\src\zoom.rs:222:8
+    |
+222 |     fn a_folder_to_write_in() -> PathBuf {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: `codeweaver-platform` (lib test) generated 14 warnings (12 duplicates)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.73s
