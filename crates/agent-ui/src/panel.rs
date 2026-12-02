@@ -219,6 +219,8 @@ pub struct AgentPanel {
     pub context: Vec<ContextItem>,
     /// The changes waiting for the user's decision, in the order they came.
     pub pending_diffs: Vec<DiffProposal>,
+    /// Latest read-only text preview for each tool and file in this turn.
+    pub diff_previews: BTreeMap<(String, String), Vec<HunkEntry>>,
     /// The unified diffs the agent sent, by path.
     ///
     /// The patch is kept as it arrived: it is what the blocks were read from,
@@ -282,9 +284,25 @@ impl AgentPanel {
                 // A change the agent proposes comes with the tool call that
                 // proposes it.
                 for item in content {
-                    if let ToolCallContent::Diff { path, patch } = item {
-                        self.offer_diff(path, &patch);
+                    match item {
+                        ToolCallContent::Diff { path, patch } => {
+                            self.diff_previews.remove(&(tool_call_id.clone(), path.clone()));
+                            self.offer_diff(path, &patch);
+                        }
+                        ToolCallContent::DiffSnapshot { path, old_text, new_text } => {
+                            let key = (tool_call_id.clone(), path);
+                            let changes = preview_hunks(&old_text, &new_text);
+                            if changes.is_empty() {
+                                self.diff_previews.remove(&key);
+                            } else {
+                                self.diff_previews.insert(key, changes);
+                            }
+                        }
+                        ToolCallContent::Text { .. } => {}
                     }
+                }
+                if status == ToolStatus::Failed {
+                    self.diff_previews.retain(|(id, _), _| id != &tool_call_id);
                 }
             }
             SessionEvent::PermissionRequested {
@@ -323,6 +341,7 @@ impl AgentPanel {
         self.archive_current_turn();
         self.transcript.clear();
         self.tools.clear();
+        self.diff_previews.clear();
         self.pending_permission = None;
         self.last_stop_reason = None;
         self.error = None;
@@ -554,10 +573,85 @@ fn parse_hunks(patch: &str) -> Vec<HunkEntry> {
         .collect()
 }
 
+fn preview_hunks(old: &str, new: &str) -> Vec<HunkEntry> {
+    if old == new {
+        return Vec::new();
+    }
+    let old: Vec<_> = old.split_inclusive('\n').collect();
+    let new: Vec<_> = new.split_inclusive('\n').collect();
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let old_end = old.len() - suffix;
+    let new_end = new.len() - suffix;
+    let matches = if old_end - prefix + new_end - prefix <= 2_000 {
+        codeweaver_diff::diff_lines(&old[prefix..old_end], &new[prefix..new_end])
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let (mut old_start, mut new_start) = (prefix, prefix);
+    let mut changes = Vec::new();
+    for (old_index, new_index) in matches
+        .into_iter()
+        .map(|(a, b)| (a + prefix, b + prefix))
+        .chain(std::iter::once((old_end, new_end)))
+    {
+        if old_start != old_index || new_start != new_index {
+            let display_lines = |lines: &[&str]| {
+                lines
+                    .iter()
+                    .map(|line| line.trim_end_matches(['\r', '\n']).to_owned())
+                    .collect()
+            };
+            changes.push(HunkEntry {
+                line: old_start + 1,
+                added: display_lines(&new[new_start..new_index]),
+                removed: display_lines(&old[old_start..old_index]),
+                decision: HunkDecision::Pending,
+            });
+        }
+        old_start = old_index + 1;
+        new_start = new_index + 1;
+    }
+    changes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use codeweaver_agent_acp::{PermissionOption, PermissionRequest};
+
+    #[test]
+    fn tool_snapshots_refresh_the_read_only_preview() {
+        let mut panel = AgentPanel::new();
+        panel.begin_turn();
+        let update = |new_text: &str, status| SessionEvent::ToolCall {
+            tool_call_id: "edit-1".into(),
+            title: "edit".into(),
+            kind: "edit".into(),
+            status,
+            content: vec![ToolCallContent::DiffSnapshot {
+                path: "demo.rs".into(),
+                old_text: "keep\n旧内容\nend\n".into(),
+                new_text: new_text.into(),
+            }],
+        };
+        panel.apply(update("keep\n新\nend\n", ToolStatus::InProgress));
+        panel.apply(update("keep\n新内容 🚀\nend\n", ToolStatus::InProgress));
+        let changes = panel.diff_previews.values().next().unwrap();
+        assert_eq!(panel.diff_previews.len(), 1);
+        assert_eq!(changes[0].line, 2);
+        assert_eq!(changes[0].added, ["新内容 🚀"]);
+        assert_eq!(changes[0].removed, ["旧内容"]);
+        assert!(panel.pending_diffs.is_empty());
+        panel.apply(update("keep\n新内容 🚀\nend\n", ToolStatus::Failed));
+        assert!(panel.diff_previews.is_empty());
+    }
 
     #[test]
     fn collects_the_transcript_and_the_tools() {

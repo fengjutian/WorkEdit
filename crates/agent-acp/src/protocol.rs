@@ -132,6 +132,12 @@ pub enum ToolCallContent {
         /// The unified diff.
         patch: String,
     },
+    /// Before and after text reported by an ACP tool update.
+    DiffSnapshot {
+        path: String,
+        old_text: String,
+        new_text: String,
+    },
     /// Plain text the tool produced.
     Text {
         /// The text.
@@ -280,12 +286,16 @@ fn parse_tool_content(value: Option<&Value>) -> Vec<ToolCallContent> {
                         .and_then(|path| path.as_str())
                         .unwrap_or_default()
                         .to_owned();
-                    let patch = item
-                        .get("patch")
-                        .and_then(|patch| patch.as_str())
-                        .unwrap_or_default()
-                        .to_owned();
-                    Some(ToolCallContent::Diff { path, patch })
+                    if let Some(patch) = item.get("patch").and_then(Value::as_str) {
+                        Some(ToolCallContent::Diff { path, patch: patch.to_owned() })
+                    } else {
+                        let new_text = item.get("newText")?.as_str()?.to_owned();
+                        let old_text = match item.get("oldText") {
+                            None | Some(Value::Null) => String::new(),
+                            Some(text) => text.as_str()?.to_owned(),
+                        };
+                        Some(ToolCallContent::DiffSnapshot { path, old_text, new_text })
+                    }
                 }
                 "text" => {
                     let text = item
@@ -299,6 +309,29 @@ fn parse_tool_content(value: Option<&Value>) -> Vec<ToolCallContent> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_a_tool_update_with_an_added_file() {
+        let update = SessionUpdate::parse(&serde_json::json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "edit-1",
+            "content": [{"type": "diff", "path": "demo.rs", "oldText": null, "newText": "new\n"}]
+        }));
+        let Some(SessionUpdate::ToolCall(call)) = update else {
+            panic!("expected a tool call update");
+        };
+        assert_eq!(call.status, ToolStatus::InProgress);
+        assert_eq!(call.content, [ToolCallContent::DiffSnapshot {
+            path: "demo.rs".into(),
+            old_text: String::new(),
+            new_text: "new\n".into(),
+        }]);
+    }
 }
 
 /// The outcome of a permission request, as the editor answers it.

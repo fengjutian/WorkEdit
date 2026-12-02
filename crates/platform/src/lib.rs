@@ -13663,6 +13663,20 @@ fn push_agent_panel(
                 body.push('\n');
             }
 
+            for ((_, path), changes) in &panel.diff_previews {
+                body.push_str(&format!("\n变更预览 {path}\n"));
+                for change in changes.iter().take(12) {
+                    body.push_str(&format!("\n第 {} 行 {}", change.line, change.summary()));
+                    for (mark, lines) in [('-', &change.removed), ('+', &change.added)] {
+                        for line in lines.iter().take(4) {
+                            let text: String = line.chars().take(180).collect();
+                            body.push_str(&format!("\n{mark} {text}"));
+                        }
+                    }
+                }
+                body.push('\n');
+            }
+
             // A change the agent proposes, block by block.
             for proposal in &panel.pending_diffs {
                 body.push_str(&format!(
@@ -13682,6 +13696,12 @@ fn push_agent_panel(
                         line = hunk.line,
                         summary = hunk.summary(),
                     ));
+                    for (mark, lines) in [('-', &hunk.removed), ('+', &hunk.added)] {
+                        for line in lines.iter().take(4) {
+                            let text: String = line.chars().take(180).collect();
+                            body.push_str(&format!("\n{mark} {text}"));
+                        }
+                    }
                     let _ = index;
                 }
             }
