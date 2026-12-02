@@ -4,3 +4,5 @@ target/
 
 # Scratch files of the local checks: screenshots, logs, sample documents.
 .dev-logs/
+
+zed/*
