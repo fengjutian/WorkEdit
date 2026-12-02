@@ -1012,7 +1012,7 @@ mod tests {
             .filter(|quad| quad.color == CURRENT_LINE_COLOR)
             .collect();
         assert_eq!(lit.len(), 1, "one line is lit, not two");
-        assert_eq!(lit[0].bounds.origin.y, 22.0, "the second line is the lit one");
+        assert_eq!(lit[0].bounds.origin.y, 20.0, "the second line is the lit one");
     }
 
     #[test]

@@ -46,16 +46,19 @@ pub enum Activity {
     Debug,
     /// The extensions of the editor.
     Extensions,
+    /// The AI conversation on the right of the editor.
+    Agent,
 }
 
 impl Activity {
     /// All of them, in the order they are drawn.
-    pub const ALL: [Activity; 5] = [
+    pub const ALL: [Activity; 6] = [
         Activity::Files,
         Activity::Search,
         Activity::SourceControl,
         Activity::Debug,
         Activity::Extensions,
+        Activity::Agent,
     ];
 
     /// The name of it, for the person.
@@ -66,6 +69,7 @@ impl Activity {
             Activity::SourceControl => "源代码管理",
             Activity::Debug => "调试",
             Activity::Extensions => "扩展",
+            Activity::Agent => "AI 助手",
         }
     }
 
@@ -77,6 +81,7 @@ impl Activity {
             Activity::SourceControl => "sourceControl",
             Activity::Debug => "debug",
             Activity::Extensions => "extensions",
+            Activity::Agent => "agent",
         }
     }
 
@@ -164,7 +169,9 @@ impl Badges {
             Section::Builtin(Activity::Search) => self.search,
             Section::Builtin(Activity::SourceControl) => self.source_control,
             Section::Builtin(Activity::Debug) => self.debug,
-            Section::Builtin(Activity::Files) | Section::Builtin(Activity::Extensions) => 0,
+            Section::Builtin(Activity::Files)
+            | Section::Builtin(Activity::Extensions)
+            | Section::Builtin(Activity::Agent) => 0,
             // A view of an extension has no number of its own yet.
             Section::View { .. } => 0,
         };
@@ -385,6 +392,7 @@ fn icon_of(section: &Section) -> icons::Icon {
         Section::Builtin(Activity::SourceControl) => icons::Icon::SourceControl,
         Section::Builtin(Activity::Debug) => icons::Icon::Debug,
         Section::Builtin(Activity::Extensions) | Section::View { .. } => icons::Icon::Extensions,
+        Section::Builtin(Activity::Agent) => icons::Icon::Chat,
     }
 }
 
@@ -437,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_has_five_activities_in_the_order_they_are_drawn() {
+    fn the_bar_has_six_activities_in_the_order_they_are_drawn() {
         let items = the_bar();
         let sections: Vec<Section> = items.items.iter().map(|item| item.section.clone()).collect();
         assert_eq!(sections, vec![
@@ -446,6 +454,7 @@ mod tests {
             Section::Builtin(Activity::SourceControl),
             Section::Builtin(Activity::Debug),
             Section::Builtin(Activity::Extensions),
+            Section::Builtin(Activity::Agent),
         ]);
     }
 
@@ -522,7 +531,7 @@ mod tests {
             Section::Builtin(Activity::SourceControl)
         );
         side.show(Section::Builtin(Activity::Extensions));
-        assert_eq!(side.next(&sections), Section::Builtin(Activity::Files));
+        assert_eq!(side.next(&sections), Section::Builtin(Activity::Agent));
         assert_eq!(
             side.previous(&sections),
             Section::Builtin(Activity::Debug)
@@ -583,17 +592,17 @@ mod tests {
     fn the_view_of_an_extension_is_on_the_bar_after_the_own_ones() {
         let view = a_view("one.panel", "我的面板");
         let items = ActivityBar::layout(bar(), None, &Badges::default(), std::slice::from_ref(&view));
-        assert_eq!(items.items.len(), 6);
-        assert_eq!(items.items[5].section, view);
-        // It is drawn below the five of the editor.
-        assert_eq!(items.items[5].rect.origin.y, 5.0 * ITEM_HEIGHT);
+        assert_eq!(items.items.len(), 7);
+        assert_eq!(items.items[6].section, view);
+        // It is drawn below the six of the editor.
+        assert_eq!(items.items[6].rect.origin.y, 6.0 * ITEM_HEIGHT);
     }
 
     #[test]
     fn the_view_of_an_extension_can_be_clicked() {
         let view = a_view("one.panel", "我的面板");
         let items = ActivityBar::layout(bar(), None, &Badges::default(), std::slice::from_ref(&view));
-        assert_eq!(items.hit(Point { x: 24.0, y: 5.0 * ITEM_HEIGHT + 10.0 }), Some(view));
+        assert_eq!(items.hit(Point { x: 24.0, y: 6.0 * ITEM_HEIGHT + 10.0 }), Some(view));
     }
 
     #[test]
@@ -613,6 +622,8 @@ mod tests {
         sections.push(view.clone());
         let mut side = SideBar::default();
         side.show(Section::Builtin(Activity::Extensions));
+        assert_eq!(side.next(&sections), Section::Builtin(Activity::Agent));
+        side.show(Section::Builtin(Activity::Agent));
         assert_eq!(side.next(&sections), view);
         side.show(view);
         assert_eq!(side.next(&sections), Section::Builtin(Activity::Files));

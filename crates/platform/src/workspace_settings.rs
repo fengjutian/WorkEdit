@@ -142,20 +142,19 @@ mod tests {
 
     #[test]
     fn the_size_of_the_workspace_is_read_in_pixels() {
-        // 16 pixels is the usual size, which is 100 percent.
+        // Workspace settings are pixels; the editor's usual size is 14px.
         let layer = settings(&[(FONT_SIZE, "16")]);
         let size = layer
             .font_size()
             .expect("the size is read")
             .expect("the layer says what the size is");
-        assert_eq!(size.percent, 100.0);
-        // 20 pixels is a quarter bigger.
+        assert_eq!(size.percent, 16.0 / 14.0 * 100.0);
         let layer = settings(&[(FONT_SIZE, "20")]);
         let size = layer
             .font_size()
             .expect("the size is read")
             .expect("the layer says what the size is");
-        assert_eq!(size.percent, 125.0);
+        assert_eq!(size.percent, 20.0 / 14.0 * 100.0);
     }
 
     #[test]
@@ -188,7 +187,7 @@ mod tests {
         let user = Zoom::of(120.0);
         let workspace = settings(&[(FONT_SIZE, "20")]);
         let resolved = resolve(user, Some(&workspace));
-        assert_eq!(resolved.zoom.percent, 125.0, "the workspace says what the size is");
+        assert_eq!(resolved.zoom.percent, 20.0 / 14.0 * 100.0, "the workspace says what the size is");
         assert!(resolved.from_the_workspace);
         assert!(resolved.errors.is_empty());
     }

@@ -177,6 +177,10 @@ pub struct NativeApplication {
     agent: Option<AgentSession>,
     /// Why the agent session could not be started, if that happened.
     agent_error: Option<String>,
+    /// The question being written in the AI conversation panel.
+    agent_input: RenameBox,
+    /// Whether the AI conversation input owns the keyboard.
+    agent_input_focused: bool,
     /// The workspace services. The UI never touches the file system itself.
     workspace: Workspace,
     /// The last save or load error, shown in the status line.
@@ -837,6 +841,8 @@ impl NativeApplication {
             modifiers: ModifiersState::default(),
             agent: None,
             agent_error: None,
+            agent_input: RenameBox::message("询问 AI"),
+            agent_input_focused: false,
             workspace,
             status,
             endpoint: None,
@@ -3173,7 +3179,14 @@ impl NativeApplication {
         let Some(section) = bar.hit(point) else {
             return;
         };
+        if section == Section::Builtin(Activity::Agent) {
+            self.focus_agent_input();
+            return;
+        }
         self.sidebar.pick(section.clone());
+        if section == Section::Builtin(Activity::Search) && self.sidebar.is_open() {
+            self.open_search_panel(false);
+        }
         if let Section::View { id, .. } = section {
             self.load_the_extension_of_the_view(&id);
         }
@@ -4788,6 +4801,11 @@ impl NativeApplication {
             }
             Key::Named(NamedKey::Enter) => {
                 let section = self.sidebar.section.clone();
+                if section == Section::Builtin(Activity::Agent) {
+                    self.activity_focus = false;
+                    self.focus_agent_input();
+                    return true;
+                }
                 self.sidebar.pick(section.clone());
                 if let Section::View { id, .. } = &section {
                     self.load_the_extension_of_the_view(id);
@@ -5856,13 +5874,34 @@ impl NativeApplication {
                 )]),
             },
             Section::Builtin(Activity::Search) => {
-                if self.search_hits.is_empty() {
-                    return sidebar::list_rows(panel, vec![sidebar::Row::text(
-                        "还没有搜过",
-                        "Ctrl+Shift+F 搜索整个工程",
-                    )]);
+                let mut rows = Vec::new();
+                if let Some(search) = self.search.as_ref() {
+                    rows.push(sidebar::Row {
+                        title: if search.needle().is_empty() {
+                            "搜索…".to_owned()
+                        } else {
+                            format!("搜索：{}", search.needle())
+                        },
+                        detail: search.status().to_owned(),
+                        depth: 0,
+                        directory: false,
+                        expanded: false,
+                        action: SideBarAction::None,
+                        rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+                    });
                 }
-                let rows = self
+                if self.search_hits.is_empty() && rows.is_empty() {
+                    return sidebar::list_rows(panel, vec![sidebar::Row {
+                        title: "搜索整个工程…".to_owned(),
+                        detail: "点击输入搜索内容".to_owned(),
+                        depth: 0,
+                        directory: false,
+                        expanded: false,
+                        action: SideBarAction::RunCommand("search.findInFiles".to_owned()),
+                        rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+                    }]);
+                }
+                rows.extend(self
                     .search_hits
                     .iter()
                     .map(|hit| sidebar::Row {
@@ -5882,39 +5921,66 @@ impl NativeApplication {
                         },
                         rect: Rect::new(0.0, 0.0, 0.0, 0.0),
                     })
-                    .collect();
+                    .collect::<Vec<_>>());
                 sidebar::list_rows(panel, rows)
             }
             Section::Builtin(Activity::SourceControl) => match self.source_control.as_ref() {
                 Some(status) => {
-                    let rows = status
-                        .entries
-                        .iter()
-                        .map(|entry| sidebar::Row {
+                    let root = self.the_repository_of_the_open_file();
+                    let mut rows = Vec::new();
+                    for (staged, title) in [(true, "暂存的更改"), (false, "更改")] {
+                        let entries: Vec<_> = status
+                            .entries
+                            .iter()
+                            .filter(|entry| entry.staged == staged)
+                            .collect();
+                        if entries.is_empty() {
+                            continue;
+                        }
+                        rows.push(sidebar::Row::text(title, entries.len().to_string()));
+                        rows.extend(entries.into_iter().map(|entry| sidebar::Row {
                             title: entry.path.clone(),
                             detail: entry.label(),
-                            depth: 0,
+                            depth: 1,
                             directory: false,
                             expanded: false,
-                            action: SideBarAction::None,
+                            action: if entry.state == "D" {
+                                SideBarAction::None
+                            } else {
+                                root.as_ref()
+                                    .map(|root| SideBarAction::OpenFile(root.join(&entry.path)))
+                                    .unwrap_or(SideBarAction::None)
+                            },
                             rect: Rect::new(0.0, 0.0, 0.0, 0.0),
-                        })
-                        .collect();
+                        }));
+                    }
                     sidebar::list_rows(panel, rows)
                 }
-                None => sidebar::list_rows(panel, vec![sidebar::Row::text(
-                    "没有改动",
-                    "Ctrl+Shift+G 问 git 要改动",
-                )]),
+                None => sidebar::list_rows(panel, vec![sidebar::Row {
+                    title: "打开源代码管理…".to_owned(),
+                    detail: "读取当前仓库的改动".to_owned(),
+                    depth: 0,
+                    directory: false,
+                    expanded: false,
+                    action: SideBarAction::RunCommand("git.showChanges".to_owned()),
+                    rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+                }]),
             },
             Section::Builtin(Activity::Debug) => {
-                let mut rows = vec![sidebar::Row::text(
-                    self.debug
+                let mut rows = vec![sidebar::Row {
+                    title: self
+                        .debug
                         .as_ref()
                         .map(|debug| debug.state.text())
-                        .unwrap_or("没有调试"),
-                    "",
-                )];
+                        .unwrap_or("开始调试…")
+                        .to_owned(),
+                    detail: "F5".to_owned(),
+                    depth: 0,
+                    directory: false,
+                    expanded: false,
+                    action: SideBarAction::RunCommand("debug.start".to_owned()),
+                    rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+                }];
                 if let Some(uri) = self.uri_of_the_open_file() {
                     for line in self.breakpoints.lines_of(&uri) {
                         // What is said about the breakpoint: the condition it
@@ -5951,7 +6017,15 @@ impl NativeApplication {
                     };
                     return sidebar::list_rows(
                         panel,
-                        vec![sidebar::Row::text("没有装扩展", detail)],
+                        vec![sidebar::Row {
+                            title: "安装扩展…".to_owned(),
+                            detail,
+                            depth: 0,
+                            directory: false,
+                            expanded: false,
+                            action: SideBarAction::RunCommand("extension.install".to_owned()),
+                            rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+                        }],
                     );
                 }
                 let rows = self
@@ -5984,6 +6058,13 @@ impl NativeApplication {
                     .collect();
                 sidebar::list_rows(panel, rows)
             }
+            Section::Builtin(Activity::Agent) => sidebar::list_rows(
+                panel,
+                vec![sidebar::Row::text(
+                    "AI 对话显示在窗口右侧",
+                    "按 Enter 聚焦输入框",
+                )],
+            ),
             Section::View { id, name } => self.rows_of_a_view(id, name, panel),
         }
     }
@@ -6039,8 +6120,9 @@ impl NativeApplication {
     /// it. A turn of the agent opens it on its own.
     fn toggle_agent_panel(&mut self) {
         self.agent_panel_open = !self.agent_panel_open;
+        self.agent_input_focused = self.agent_panel_open;
         self.status = Some(if self.agent_panel_open {
-            "Agent 面板打开了（Ctrl+M 把当前内容交给它）".to_owned()
+            "AI 对话已打开；输入问题后按 Enter 发送".to_owned()
         } else {
             "Agent 面板收起了".to_owned()
         });
@@ -6056,9 +6138,14 @@ impl NativeApplication {
         // that what the agent says is not said to a closed panel.
         self.agent_panel_open = true;
         let prompt = self.panes[front_tab(&self.groups)].editor.text();
+        self.start_agent_turn_with_prompt(prompt);
+    }
+
+    /// Starts an agent turn with a question written by the user.
+    fn start_agent_turn_with_prompt(&mut self, prompt: String) {
+        self.agent_panel_open = true;
         if prompt.trim().is_empty() {
-            self.agent_error =
-                Some("the buffer is empty, so there is nothing to ask about".to_owned());
+            self.agent_error = Some("请输入问题后再发送".to_owned());
             return;
         }
 
@@ -6109,6 +6196,44 @@ impl NativeApplication {
         {
             eprintln!("could not start the turn: {error}");
         }
+    }
+
+    /// Gives the keyboard to the visible AI conversation input.
+    fn focus_agent_input(&mut self) {
+        self.agent_panel_open = true;
+        self.agent_input_focused = true;
+        self.status = Some("AI 对话输入框已聚焦；Enter 发送，Esc 返回编辑器".to_owned());
+    }
+
+    /// Handles text editing and submission in the AI conversation input.
+    fn handle_agent_input_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
+        if !self.agent_panel_open || !self.agent_input_focused {
+            return false;
+        }
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                self.agent_input_focused = false;
+                self.status = Some("键盘已返回编辑器".to_owned());
+            }
+            Key::Named(NamedKey::Enter) => {
+                let prompt = self.agent_input.text().trim().to_owned();
+                if prompt.is_empty() {
+                    self.agent_error = Some("请输入问题后再发送".to_owned());
+                } else {
+                    self.agent_input.set_text("");
+                    self.start_agent_turn_with_prompt(prompt);
+                }
+            }
+            Key::Named(NamedKey::Backspace) => self.agent_input.backspace(),
+            Key::Named(NamedKey::Delete) => self.agent_input.delete(),
+            Key::Named(NamedKey::ArrowLeft) => self.agent_input.left(),
+            Key::Named(NamedKey::ArrowRight) => self.agent_input.right(),
+            _ if !self.modifiers.control_key()
+                && let Some(text) = text
+                && !text.chars().any(char::is_control) => self.agent_input.type_text(text),
+            _ => {}
+        }
+        true
     }
 
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
@@ -8003,7 +8128,7 @@ impl NativeApplication {
             "debug.evaluate" => self.ask_for_an_expression(),
             "debug.console" => self.open_console(),
             "debug.pick" => self.open_launch_picker(),
-            "agent.startTurn" => self.start_agent_turn(),
+            "agent.startTurn" => self.focus_agent_input(),
             "view.agentPanel" => self.toggle_agent_panel(),
             other => {
                 // A command of an extension is run by the host: it is not the
@@ -8443,6 +8568,7 @@ impl NativeApplication {
             String::new()
         };
         self.take_the_keyboard_from_the_terminal();
+        self.sidebar.show(Section::Builtin(Activity::Search));
         self.search = Some(if replacing {
             SearchPanel::with_replace(roots, &needle)
         } else {
@@ -9165,6 +9291,8 @@ impl ApplicationHandler for NativeApplication {
                         let mut into_the_document = false;
                         if let Some(find) = self.find.as_mut() {
                             find.type_text(&self.panes[front_tab(&self.groups)].editor, &text);
+                        } else if self.agent_panel_open && self.agent_input_focused {
+                            self.agent_input.type_text(&text);
                         } else if let Some(rename) = self.rename_box.as_mut() {
                             rename.type_text(&text);
                         } else if let Some(extension) = self.extension_box.as_mut() {
@@ -9410,6 +9538,10 @@ impl ApplicationHandler for NativeApplication {
                 // While the box that asks for the new name is open, the keys
                 // go to it.
                 if self.handle_rename_box_key(&event.logical_key.as_ref(), event.text.as_deref()) {
+                    window.request_redraw();
+                    return;
+                }
+                if self.handle_agent_input_key(&event.logical_key.as_ref(), event.text.as_deref()) {
                     window.request_redraw();
                     return;
                 }
@@ -9677,6 +9809,8 @@ impl ApplicationHandler for NativeApplication {
                     Chrome {
                         agent: self.agent.as_ref(),
                         agent_error: self.agent_error.as_deref(),
+                        agent_input: &self.agent_input,
+                        agent_input_focused: self.agent_input_focused,
                         status,
                         sidebar: self.sidebar.clone(),
                         sidebar_title,
@@ -9843,6 +9977,10 @@ fn keybinding_text<T: AsRef<str>>(modifiers: ModifiersState, key: &Key<T>) -> Op
 struct Chrome<'a> {
     agent: Option<&'a AgentSession>,
     agent_error: Option<&'a str>,
+    /// The question being written in the AI conversation panel.
+    agent_input: &'a RenameBox,
+    /// Whether the AI conversation input owns the keyboard.
+    agent_input_focused: bool,
     /// The status bar at the bottom of the window.
     status: StatusBar,
     /// The section of the side bar that is on screen.
@@ -10290,7 +10428,9 @@ fn build_scene(
 
     // The panel that finds text in the files covers the window, the way the
     // panel of the changes does.
-    if let Some(panel) = chrome.search {
+    if let Some(panel) = chrome.search
+        && chrome.sidebar.section != Section::Builtin(Activity::Search)
+    {
         let mut ui_measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
         search::draw_panel(&mut scene, viewport, size, panel, &mut ui_measurer);
         return scene;
@@ -10395,6 +10535,8 @@ fn build_scene(
             &layout,
             chrome.agent,
             chrome.agent_error,
+            chrome.agent_input,
+            chrome.agent_input_focused,
             chrome.conflicts.as_ref(),
         );
     }
@@ -10405,9 +10547,14 @@ fn build_scene(
 
     // The bar with the activities is on the left of the window, and the
     // section that was picked is on its right.
+    let selected_activity = if layout.agent_panel.size.width > 0.0 {
+        Some(Section::Builtin(Activity::Agent))
+    } else {
+        chrome.sidebar.selected().cloned()
+    };
     let bar = activity_bar::ActivityBar::layout(
         layout.activity_bar,
-        chrome.sidebar.selected(),
+        selected_activity.as_ref(),
         &chrome.badges,
         chrome.extension_views,
     );
@@ -11434,6 +11581,8 @@ fn push_agent_panel(
     layout: &WindowLayout,
     agent: Option<&AgentSession>,
     agent_error: Option<&str>,
+    input: &RenameBox,
+    input_focused: bool,
     conflict: Option<&ConflictView>,
 ) {
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
@@ -11442,7 +11591,7 @@ fn push_agent_panel(
         panel.origin.x + 16.0,
         56.0,
         (panel.size.width - 32.0).max(1.0),
-        (panel.size.height - 72.0).max(1.0),
+        (panel.size.height - 142.0).max(1.0),
     );
 
     scene.push_quad(panel, Color::rgb(0.055, 0.063, 0.082), viewport);
@@ -11454,9 +11603,9 @@ fn push_agent_panel(
 
     let heading = agent::session_summary(agent);
     let heading = if agent.is_some_and(|session| session.is_running()) {
-        format!("{heading} · working")
+        format!("AI 助手 · {heading} · 正在回答")
     } else {
-        heading
+        format!("AI 助手 · {heading}")
     };
     scene.push_text(
         heading,
@@ -11559,14 +11708,14 @@ fn push_agent_panel(
                 }
             }
             if body.is_empty() {
-                "Ctrl+M 把当前内容交给 Agent；Ctrl+. 取消本轮".to_owned()
+                "在下方输入问题并按 Enter 发送；Ctrl+. 取消本轮".to_owned()
             } else {
                 body
             }
         }
         None => match agent_error {
             Some(error) => format!("Agent 不可用：{error}"),
-            None => "Agent 未启动。Ctrl+M 把当前内容交给 Agent".to_owned(),
+            None => "AI 尚未开始对话。请在下方输入问题。".to_owned(),
         },
     };
 
@@ -11577,6 +11726,46 @@ fn push_agent_panel(
             clip: content,
             color: Color::rgb(0.84, 0.87, 0.92),
             font_size: 14.0,
+            line_height: 20.0,
+            family: TextFamily::SansSerif,
+        },
+    );
+
+    let input_box = Rect::new(
+        panel.origin.x + 12.0,
+        panel.max_y() - 76.0,
+        (panel.size.width - 24.0).max(1.0),
+        48.0,
+    );
+    scene.push_quad(input_box, Color::rgb(0.075, 0.086, 0.11), panel);
+    scene.push_quad(
+        Rect::new(input_box.origin.x, input_box.origin.y, input_box.size.width, 1.0),
+        if input_focused { Color::rgb(0.30, 0.58, 0.96) } else { Color::rgb(0.22, 0.24, 0.29) },
+        panel,
+    );
+    let question = if input.text().is_empty() {
+        "询问代码、解释错误或要求修改…".to_owned()
+    } else {
+        input.text().to_owned()
+    };
+    scene.push_text(
+        question,
+        Rect::new(input_box.origin.x + 10.0, input_box.origin.y + 8.0, input_box.size.width - 76.0, 24.0),
+        TextStyle {
+            clip: input_box,
+            color: if input.text().is_empty() { Color::rgb(0.46, 0.50, 0.58) } else { Color::rgb(0.88, 0.90, 0.94) },
+            font_size: 13.0,
+            line_height: 20.0,
+            family: TextFamily::SansSerif,
+        },
+    );
+    scene.push_text(
+        "发送 ↵".to_owned(),
+        Rect::new(input_box.max_x() - 62.0, input_box.origin.y + 8.0, 54.0, 24.0),
+        TextStyle {
+            clip: input_box,
+            color: Color::rgb(0.42, 0.68, 1.0),
+            font_size: 12.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
         },
@@ -12109,7 +12298,7 @@ mod tests {
         assert!(app.run_named_command("view.zoomIn"));
         assert_eq!(app.zoom.percent, 110.0);
         let size = app.panes[0].view.zoom().font_size();
-        assert!((size - 17.6).abs() < 0.01, "the text is bigger, got {size}");
+        assert!((size - 15.4).abs() < 0.01, "the text is bigger, got {size}");
         let written = fs::read_to_string(directory.join("settings.json"))
             .expect("the size is remembered in the file");
         assert!(written.contains("110"), "got {written}");
@@ -12144,7 +12333,7 @@ mod tests {
         app.handle_settings_key(&named(NamedKey::ArrowRight));
         assert_eq!(app.zoom.percent, 110.0, "the text is bigger");
         let size = app.panes[0].view.zoom().font_size();
-        assert!((size - 17.6).abs() < 0.01, "the text is drawn bigger, got {size}");
+        assert!((size - 15.4).abs() < 0.01, "the text is drawn bigger, got {size}");
 
         // The limit of the bytes is changed: the size of the text stays where
         // the person put it.
@@ -12282,6 +12471,23 @@ mod tests {
     fn the_search_key_opens_the_panel() {
         let app = app_with_search();
         assert!(app.search.is_some(), "the panel of the search is open");
+        assert_eq!(
+            app.sidebar.selected(),
+            Some(&Section::Builtin(Activity::Search)),
+            "search lives in the side bar"
+        );
+    }
+
+    #[test]
+    fn text_typed_for_search_is_shown_in_the_side_bar() {
+        let mut app = app_with_search();
+        for letter in "needle".chars() {
+            let text = letter.to_string();
+            app.handle_search_key(&character(&text), Some(&text));
+        }
+
+        let rows = app.sidebar_rows(Rect::new(0.0, 28.0, 220.0, 600.0));
+        assert!(rows[0].title.contains("needle"), "got {}", rows[0].title);
     }
 
     #[test]
@@ -13704,7 +13910,7 @@ mod tests {
 
         app.open_file(&file);
 
-        assert_eq!(app.zoom.percent, 125.0, "20 pixels is a quarter bigger");
+        assert_eq!(app.zoom.percent, 20.0 / 14.0 * 100.0, "the workspace size is converted from pixels");
         let said = app.status.clone().expect("the editor says what happened");
         assert!(said.contains("工作区定的"), "got {said}");
         // The state line says it too: the size on the screen is not the size
@@ -13785,7 +13991,7 @@ mod tests {
         assert!(app.run_named_command("view.zoomIn"));
 
         assert_eq!(
-            app.zoom.percent, 125.0,
+            app.zoom.percent, 20.0 / 14.0 * 100.0,
             "the size of the workspace is still the one in force"
         );
         assert_eq!(app.user_zoom.percent, 110.0, "the size of the user did change");
@@ -13803,7 +14009,7 @@ mod tests {
         app.user_zoom = Zoom::of(120.0);
         app.zoom = Zoom::of(120.0);
         app.open_file(&file);
-        assert_eq!(app.zoom.percent, 125.0, "the workspace says what the size is");
+        assert_eq!(app.zoom.percent, 20.0 / 14.0 * 100.0, "the workspace says what the size is");
 
         // The folder of the path is clicked on: the workspace lets go of the
         // tree, and of the settings with it.
@@ -16732,7 +16938,11 @@ mod tests {
 
         let rows = app.sidebar_rows(Rect::new(0.0, 0.0, 220.0, 600.0));
         assert_eq!(rows.len(), 1);
-        assert!(rows[0].title.contains("没有装扩展"), "got {}", rows[0].title);
+        assert!(rows[0].title.contains("安装扩展"), "got {}", rows[0].title);
+        assert_eq!(
+            rows[0].action,
+            SideBarAction::RunCommand("extension.install".to_owned())
+        );
         assert!(
             rows[0].detail.contains("extensions"),
             "got {}",
@@ -17192,6 +17402,96 @@ mod tests {
         assert_eq!(layout.agent_panel.size.width, 0.0, "the panel is closed again");
     }
 
+    #[test]
+    fn opening_the_agent_panel_gives_its_input_the_keyboard() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+
+        app.toggle_agent_panel();
+
+        assert!(app.agent_panel_open);
+        assert!(app.agent_input_focused);
+    }
+
+    #[test]
+    fn clicking_the_ai_activity_opens_and_focuses_the_conversation() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let layout = app.window_layout(Size::new(1280.0, 800.0));
+
+        app.press_activity_bar(
+            Point {
+                x: layout.activity_bar.origin.x + 24.0,
+                y: layout.activity_bar.origin.y + 5.0 * activity_bar::ITEM_HEIGHT + 10.0,
+            },
+            &layout,
+        );
+
+        assert!(app.agent_panel_open);
+        assert!(app.agent_input_focused);
+    }
+
+    #[test]
+    fn empty_tool_sections_offer_real_commands_instead_of_dead_text() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let panel = Rect::new(0.0, 0.0, 220.0, 600.0);
+
+        app.sidebar.section = Section::Builtin(Activity::Search);
+        assert_eq!(
+            app.sidebar_rows(panel)[0].action,
+            SideBarAction::RunCommand("search.findInFiles".to_owned())
+        );
+        app.sidebar.section = Section::Builtin(Activity::SourceControl);
+        assert_eq!(
+            app.sidebar_rows(panel)[0].action,
+            SideBarAction::RunCommand("git.showChanges".to_owned())
+        );
+        app.sidebar.section = Section::Builtin(Activity::Debug);
+        assert_eq!(
+            app.sidebar_rows(panel)[0].action,
+            SideBarAction::RunCommand("debug.start".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_agent_input_edits_text_and_escape_returns_the_keyboard() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.focus_agent_input();
+
+        assert!(app.handle_agent_input_key(&character("h"), Some("hello")));
+        assert_eq!(app.agent_input.text(), "hello");
+        assert!(app.handle_agent_input_key(&named(NamedKey::Backspace), None));
+        assert_eq!(app.agent_input.text(), "hell");
+        assert!(app.handle_agent_input_key(&named(NamedKey::Escape), None));
+        assert!(!app.agent_input_focused);
+    }
+
+    #[test]
+    fn an_empty_agent_question_is_not_sent() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.focus_agent_input();
+
+        assert!(app.handle_agent_input_key(&named(NamedKey::Enter), None));
+
+        assert!(app.agent.is_none());
+        assert_eq!(app.agent_error.as_deref(), Some("请输入问题后再发送"));
+    }
+
+    #[test]
+    fn a_submitted_agent_question_is_cleared_even_when_the_endpoint_cannot_start() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.endpoint = Some(EndpointSettings {
+            program: "codeweaver-endpoint-that-does-not-exist.exe".to_owned(),
+            args: Vec::new(),
+            cwd: scratch_dir("agent-input-endpoint"),
+        });
+        app.focus_agent_input();
+        app.handle_agent_input_key(&character("h"), Some("explain this code"));
+
+        assert!(app.handle_agent_input_key(&named(NamedKey::Enter), None));
+
+        assert_eq!(app.agent_input.text(), "");
+        assert!(app.agent_error.is_some(), "the missing endpoint is reported");
+    }
+
     // ---- DF-1004: the extensions are installed, taken away, and read again.
 
     /// An extension in a folder of its own, ready to be installed.
@@ -17635,11 +17935,11 @@ mod tests {
         assert_eq!(views.len(), 1, "the extension brought one view");
         assert_eq!(views[0].label(), "我的面板");
 
-        // The sections are the editor's own five, and then the views.
+        // The sections are the editor's own six, and then the views.
         let sections = app.the_sections();
-        assert_eq!(sections.len(), 6);
-        assert_eq!(sections[5], views[0]);
-        assert_eq!(sections[5].id(), "one.panel");
+        assert_eq!(sections.len(), 7);
+        assert_eq!(sections[6], views[0]);
+        assert_eq!(sections[6].id(), "one.panel");
     }
 
     #[test]
@@ -17854,7 +18154,7 @@ mod tests {
         app.press_activity_bar(
             Point {
                 x: layout.activity_bar.origin.x + 10.0,
-                y: layout.activity_bar.origin.y + 5.0 * 48.0 + 10.0,
+                y: layout.activity_bar.origin.y + 6.0 * 48.0 + 10.0,
             },
             &layout,
         );

@@ -401,7 +401,7 @@ pub fn default_registry() -> CommandRegistry {
         command("debug.evaluate", "调试表达式求值", "调试", "ctrl+shift+i", When::Always),
         command("debug.console", "调试控制台", "调试", "ctrl+alt+c", When::Always),
         command("debug.pick", "挑一个调试配置", "调试", "ctrl+alt+l", When::Always),
-        command("agent.startTurn", "把当前内容交给 Agent", "Agent", "ctrl+m", When::Always),
+        command("agent.startTurn", "聚焦 AI 对话输入框", "AI", "ctrl+m", When::Always),
         command("view.agentPanel", "显示或收起 Agent 面板", "视图", "ctrl+shift+m", When::Always),
         // The three commands of the extensions: install one, take one away,
         // and read the folders of the extensions again.

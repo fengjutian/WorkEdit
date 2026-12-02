@@ -34,7 +34,7 @@ pub const SIDEBAR_WIDTH: f32 = 220.0;
 /// The height of the strip the tabs are drawn in.
 pub const TAB_BAR_HEIGHT: f32 = 34.0;
 /// The height of the status bar at the bottom of the window.
-pub const STATUS_BAR_HEIGHT: f32 = 24.0;
+pub const STATUS_BAR_HEIGHT: f32 = 22.0;
 /// The width of the strip the line numbers are drawn in.
 pub const GUTTER_WIDTH: f32 = 56.0;
 /// Whether the map of the document is shown.
@@ -46,7 +46,7 @@ pub const GUTTER_WIDTH: f32 = 56.0;
 const MINIMAP_SHOWN: bool = false;
 
 /// The space between the side bar and the text of the document.
-const GAP: f32 = 16.0;
+const GAP: f32 = 4.0;
 
 /// The line between two columns.
 pub const SEPARATOR: f32 = 1.0;

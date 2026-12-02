@@ -18,9 +18,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 /// The size the text is drawn at when nothing says otherwise.
-pub const DEFAULT_FONT_SIZE: f32 = 16.0;
+pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 /// The height of one line when the text is drawn at its usual size.
-pub const DEFAULT_LINE_HEIGHT: f32 = 22.0;
+pub const DEFAULT_LINE_HEIGHT: f32 = 20.0;
 /// The smallest the text may be, in percent.
 pub const MIN: f32 = 80.0;
 /// The largest the text may be, in percent.
@@ -72,7 +72,7 @@ impl Zoom {
     /// They are smaller than the text of the document, so that the text stays
     /// the thing the eye goes to.
     pub fn gutter_font_size(self) -> f32 {
-        self.font_size() * 13.0 / DEFAULT_FONT_SIZE
+        self.font_size() * 12.0 / DEFAULT_FONT_SIZE
     }
 
     /// How big the text is, the way a person reads it.
@@ -212,16 +212,16 @@ mod tests {
     #[test]
     fn the_usual_size_is_the_size_the_editor_has_always_had() {
         let zoom = Zoom::default();
-        assert_eq!(zoom.font_size(), 16.0);
-        assert_eq!(zoom.line_height(), 22.0);
+        assert_eq!(zoom.font_size(), 14.0);
+        assert_eq!(zoom.line_height(), 20.0);
         assert_eq!(zoom.label(), "100%");
     }
 
     #[test]
     fn a_bigger_size_makes_the_text_and_the_line_bigger() {
         let zoom = Zoom::of(120.0);
-        assert_eq!(zoom.font_size(), 19.2);
-        assert_eq!(zoom.line_height(), 26.4);
+        assert_eq!(zoom.font_size(), 16.8);
+        assert_eq!(zoom.line_height(), 24.0);
     }
 
     #[test]
