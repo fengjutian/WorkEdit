@@ -3190,6 +3190,8 @@ impl NativeApplication {
                 self.jump_to_the_frame(*index);
             }
             SideBarAction::ToggleBreakpoint(line) => self.toggle_breakpoint_at(*line),
+            SideBarAction::StageGitPath(path) => self.stage_one_from_source_control_sidebar(path),
+            SideBarAction::UnstageGitPath(path) => self.unstage_one_from_source_control_sidebar(path),
             SideBarAction::ToggleDirectory(path) => {
                 if let Some(tree) = self.tree.as_mut() {
                     tree.toggle(path);
@@ -5967,18 +5969,19 @@ impl NativeApplication {
                         rect: Rect::new(0.0, 0.0, 0.0, 0.0),
                     }]);
                 }
-                rows.extend(self
-                    .search_hits
-                    .iter()
-                    .map(|hit| sidebar::Row {
-                        title: hit
-                            .path
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("?")
-                            .to_owned(),
+                let mut groups = std::collections::BTreeMap::<&Path, Vec<_>>::new();
+                for hit in &self.search_hits {
+                    groups.entry(&hit.path).or_default().push(hit);
+                }
+                for (path, hits) in groups {
+                    rows.push(sidebar::Row::text(
+                        path.file_name().and_then(|name| name.to_str()).unwrap_or("?"),
+                        hits.len().to_string(),
+                    ));
+                    rows.extend(hits.into_iter().map(|hit| sidebar::Row {
+                        title: hit.text.trim().to_owned(),
                         detail: format!("第 {} 行", hit.line),
-                        depth: 0,
+                        depth: 1,
                         directory: false,
                         expanded: false,
                         action: SideBarAction::OpenFileAt {
@@ -5986,8 +5989,8 @@ impl NativeApplication {
                             line: hit.line,
                         },
                         rect: Rect::new(0.0, 0.0, 0.0, 0.0),
-                    })
-                    .collect::<Vec<_>>());
+                    }));
+                }
                 sidebar::list_rows(panel, rows)
             }
             Section::Builtin(Activity::SourceControl) => match self.source_control.as_ref() {
@@ -6004,21 +6007,36 @@ impl NativeApplication {
                             continue;
                         }
                         rows.push(sidebar::Row::text(title, entries.len().to_string()));
-                        rows.extend(entries.into_iter().map(|entry| sidebar::Row {
-                            title: entry.path.clone(),
-                            detail: entry.label(),
-                            depth: 1,
-                            directory: false,
-                            expanded: false,
-                            action: if entry.state == "D" {
-                                SideBarAction::None
-                            } else {
-                                root.as_ref()
-                                    .map(|root| SideBarAction::OpenFile(root.join(&entry.path)))
-                                    .unwrap_or(SideBarAction::None)
-                            },
-                            rect: Rect::new(0.0, 0.0, 0.0, 0.0),
-                        }));
+                        for entry in entries {
+                            rows.push(sidebar::Row {
+                                title: entry.path.clone(),
+                                detail: entry.label(),
+                                depth: 1,
+                                directory: false,
+                                expanded: false,
+                                action: if entry.state == "D" {
+                                    SideBarAction::None
+                                } else {
+                                    root.as_ref()
+                                        .map(|root| SideBarAction::OpenFile(root.join(&entry.path)))
+                                        .unwrap_or(SideBarAction::None)
+                                },
+                                rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+                            });
+                            rows.push(sidebar::Row {
+                                title: if staged { "取消暂存" } else { "暂存" }.to_owned(),
+                                detail: entry.path.clone(),
+                                depth: 2,
+                                directory: false,
+                                expanded: false,
+                                action: if staged {
+                                    SideBarAction::UnstageGitPath(entry.path.clone())
+                                } else {
+                                    SideBarAction::StageGitPath(entry.path.clone())
+                                },
+                                rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+                            });
+                        }
                     }
                     sidebar::list_rows(panel, rows)
                 }
@@ -6481,6 +6499,36 @@ impl NativeApplication {
         }
         self.refresh_source_control_sidebar();
         self.status = Some(format!("已暂存 {} 个文件", paths.len()));
+    }
+
+    /// Stages one path selected in the source-control side bar.
+    fn stage_one_from_source_control_sidebar(&mut self, path: &str) {
+        let Some(root) = self.the_repository_of_the_open_file() else {
+            self.status = Some("这个文件不在 git 仓库里".to_owned());
+            return;
+        };
+        match git::stage(&root, path) {
+            Ok(()) => {
+                self.refresh_source_control_sidebar();
+                self.status = Some(format!("已暂存 {path}"));
+            }
+            Err(error) => self.status = Some(format!("{path} 暂存失败：{error}")),
+        }
+    }
+
+    /// Unstages one path selected in the source-control side bar.
+    fn unstage_one_from_source_control_sidebar(&mut self, path: &str) {
+        let Some(root) = self.the_repository_of_the_open_file() else {
+            self.status = Some("这个文件不在 git 仓库里".to_owned());
+            return;
+        };
+        match git::unstage(&root, path) {
+            Ok(()) => {
+                self.refresh_source_control_sidebar();
+                self.status = Some(format!("已取消暂存 {path}"));
+            }
+            Err(error) => self.status = Some(format!("{path} 取消暂存失败：{error}")),
+        }
     }
 
     /// Unstages every staged entry currently shown in the source-control side bar.
@@ -12689,6 +12737,33 @@ mod tests {
     }
 
     #[test]
+    fn search_results_are_grouped_by_file() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let path = PathBuf::from("src/main.rs");
+        app.sidebar.section = Section::Builtin(Activity::Search);
+        app.search_hits = vec![
+            codeweaver_workspace::search::SearchHit {
+                path: path.clone(),
+                line: 3,
+                text: "first needle".to_owned(),
+            },
+            codeweaver_workspace::search::SearchHit {
+                path,
+                line: 8,
+                text: "second needle".to_owned(),
+            },
+        ];
+
+        let rows = app.sidebar_rows(Rect::new(0.0, 28.0, 260.0, 600.0));
+
+        assert_eq!(rows[0].title, "main.rs");
+        assert_eq!(rows[0].detail, "2");
+        assert_eq!(rows[1].depth, 1);
+        assert_eq!(rows[1].title, "first needle");
+        assert_eq!(rows[2].title, "second needle");
+    }
+
+    #[test]
     fn the_panel_of_the_search_takes_the_keys_while_it_is_open() {
         let mut app = app_with_search();
         assert!(app.handle_search_key(&character("n"), Some("n")));
@@ -17672,8 +17747,14 @@ mod tests {
 
         assert_eq!(rows[0].title, "暂存的更改");
         assert_eq!(rows[1].title, "staged.rs");
-        assert_eq!(rows[2].title, "更改");
-        assert_eq!(rows[3].title, "working.rs");
+        assert_eq!(rows[2].title, "取消暂存");
+        assert_eq!(rows[3].title, "更改");
+        assert_eq!(rows[4].title, "working.rs");
+        assert_eq!(rows[5].title, "暂存");
+        assert_eq!(
+            rows[5].action,
+            SideBarAction::StageGitPath("working.rs".to_owned())
+        );
     }
 
     #[test]

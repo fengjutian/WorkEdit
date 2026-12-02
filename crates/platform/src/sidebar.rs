@@ -58,6 +58,10 @@ pub enum Action {
     SelectDebugFrame(usize),
     /// The breakpoint of a line is put in, or taken out.
     ToggleBreakpoint(u32),
+    /// One changed path is put in the Git staging area.
+    StageGitPath(String),
+    /// One changed path is taken out of the Git staging area.
+    UnstageGitPath(String),
     /// A directory of the tree is opened, or closed.
     ToggleDirectory(PathBuf),
     /// An extension is switched on, or off.
@@ -234,6 +238,8 @@ fn kind_of(action: &Action) -> Option<file_icons::Kind> {
         Action::None
         | Action::SelectDebugFrame(_)
         | Action::ToggleBreakpoint(_)
+        | Action::StageGitPath(_)
+        | Action::UnstageGitPath(_)
         | Action::ToggleDirectory(_)
         | Action::ToggleExtension(_)
         | Action::RunCommand(_)
