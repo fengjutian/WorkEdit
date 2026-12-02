@@ -9,6 +9,7 @@ members = [
     "crates/editor-core",
     "crates/extension-host",
     "crates/extensions",
+    "crates/html-to-markdown",
     "crates/lsp",
     "crates/platform",
     "crates/render",
