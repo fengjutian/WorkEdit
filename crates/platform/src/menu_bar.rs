@@ -85,6 +85,7 @@ pub const MENUS: [Menu; 7] = [
             Entry::run("刷新资源管理器", "explorer.refresh"),
             Entry::separator(),
             Entry::run("打开设置…", "workbench.settings"),
+            Entry::run("打开键盘快捷方式…", "workbench.keybindings"),
         ],
     },
     Menu {

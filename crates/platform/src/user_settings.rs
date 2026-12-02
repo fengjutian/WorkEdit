@@ -183,14 +183,26 @@ impl UserSettings {
 mod tests {
     use super::*;
 
-    fn a_file_with(text: &str) -> (PathBuf, UserSettings) {
+    /// A folder of its own, for a test that needs one.
+    ///
+    /// Every test has a folder of its own: tests that share one folder take
+    /// the files of each other away, and a test that reads a file another test
+    /// has just removed fails for a reason that has nothing to do with the
+    /// code.
+    fn a_folder(name: &str) -> PathBuf {
         let folder = std::env::current_exe()
             .expect("the test binary has a place")
             .parent()
             .expect("the test binary is in a folder")
-            .join("user-settings-test");
+            .join(format!("user-settings-test-{name}"));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).expect("the folder is made");
+        folder
+    }
+
+    /// A file of its own, with a text in it.
+    fn a_file_with(name: &str, text: &str) -> (PathBuf, UserSettings) {
+        let folder = a_folder(name);
         let path = folder.join(FILE_NAME);
         fs::write(&path, text).expect("the file is written");
         let settings = UserSettings::read(Some(path.clone()));
@@ -199,7 +211,7 @@ mod tests {
 
     #[test]
     fn the_settings_of_the_user_are_read_from_the_file() {
-        let (path, settings) = a_file_with("{ \"editor.fontSize\": 18 }");
+        let (path, settings) = a_file_with("read", "{ \"editor.fontSize\": 18 }");
         assert_eq!(settings.number("editor.fontSize"), Some(18.0));
         assert!(settings.errors().is_empty());
         let _ = fs::remove_dir_all(path.parent().unwrap());
@@ -207,21 +219,24 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_there_leaves_the_settings_alone() {
-        let settings = UserSettings::read(None);
+        // The file of the person who runs the tests is not read: the settings
+        // of the editor are the ones of the test, or there are none.
+        let path = a_folder("not-there").join(FILE_NAME);
+        let settings = UserSettings::read(Some(path));
         assert!(settings.errors().is_empty());
         assert_eq!(settings.number("editor.fontSize"), None);
     }
 
     #[test]
     fn a_file_that_cannot_be_read_is_named() {
-        let (path, settings) = a_file_with("{ not a file");
+        let (path, settings) = a_file_with("broken", "{ not a file");
         assert_eq!(settings.errors().len(), 1);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
     fn a_setting_that_is_written_can_be_read_again() {
-        let (path, mut settings) = a_file_with("{}");
+        let (path, mut settings) = a_file_with("written", "{}");
         settings
             .set("editor.fontSize", Value::from(20))
             .expect("the setting is written");
@@ -232,7 +247,7 @@ mod tests {
 
     #[test]
     fn a_setting_the_editor_does_not_know_is_kept() {
-        let (path, mut settings) = a_file_with("{ \"editor.tabSize\": 4 }");
+        let (path, mut settings) = a_file_with("unknown", "{ \"editor.tabSize\": 4 }");
         settings
             .set("editor.fontSize", Value::from(20))
             .expect("the setting is written");

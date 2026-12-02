@@ -201,17 +201,26 @@ pub fn parse_color(text: &str) -> Option<Color> {
 
 /// The colors of the text of the document, out of the rules of a theme.
 ///
-/// The rule that says the most about a kind of text is the one that wins:
-/// a theme that says a color for `variable` and another one for
-/// `variable.other.enummember` gives the second one the last word, because
-/// it is the more specific of the two.
+/// The rule that says the most about a kind of text is the one that wins: a
+/// theme that says a color for `constant` and another one for
+/// `constant.numeric` gives the second one the last word, because it is the
+/// more specific of the two.
+///
+/// A rule colors a kind only when the scope of the rule is the beginning of
+/// the scope that stands for the kind. The rules of one language — the Java
+/// wildcard import, the CSS class — are not the beginning of the scope of the
+/// kind, so they do not color it: a theme that is written for many languages
+/// must not let the rule of one of them color every word of that kind.
 pub fn token_colors(rules: &[Rule]) -> HashMap<HighlightKind, Color> {
     let mut best: HashMap<HighlightKind, (usize, Color)> = HashMap::new();
     for rule in rules {
         let Some(kind) = scopes::kind_of(&rule.scope) else {
             continue;
         };
-        let score = scopes::specificity(&rule.scope);
+        if !scopes::is_prefix_of(&rule.scope, scopes::canonical(kind)) {
+            continue;
+        }
+        let score = rule.scope.len();
         let entry = best.entry(kind).or_insert((score, rule.color));
         if score >= entry.0 {
             *entry = (score, rule.color);
@@ -454,7 +463,7 @@ mod tests {
                 color: Color::rgb(1.0, 0.0, 0.0),
             },
             Rule {
-                scope: "variable.other.enummember".to_owned(),
+                scope: "variable.other".to_owned(),
                 color: Color::rgb(0.0, 1.0, 0.0),
             },
         ];
@@ -462,6 +471,27 @@ mod tests {
         assert_eq!(
             colors.get(&HighlightKind::Variable),
             Some(&Color::rgb(0.0, 1.0, 0.0))
+        );
+    }
+
+    #[test]
+    fn a_rule_of_one_language_does_not_color_the_whole_kind() {
+        // The rule of the Java wildcard import says nothing about the
+        // keywords of every language, so it does not color them.
+        let rules = vec![
+            Rule {
+                scope: "keyword".to_owned(),
+                color: Color::rgb(0.0, 0.0, 1.0),
+            },
+            Rule {
+                scope: "variable.language.wildcard.java".to_owned(),
+                color: Color::rgb(1.0, 0.0, 0.0),
+            },
+        ];
+        let colors = token_colors(&rules);
+        assert_eq!(
+            colors.get(&HighlightKind::Keyword),
+            Some(&Color::rgb(0.0, 0.0, 1.0))
         );
     }
 

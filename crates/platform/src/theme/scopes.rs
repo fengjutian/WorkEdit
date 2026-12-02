@@ -82,14 +82,55 @@ pub fn kind_of(scope: &str) -> Option<HighlightKind> {
         .map(|(_, kind)| *kind)
 }
 
-/// How specific a scope is.
+/// The scope that stands for each kind of text.
 ///
-/// The longer the scope, the more specific it is: `keyword.control` says
-/// more about a text than `keyword` does. A theme that says a color for
-/// both of them gives the more specific one the last word, the way VS Code
-/// does.
-pub fn specificity(scope: &str) -> usize {
-    scope.len()
+/// The editor has sixteen kinds of text; a theme of VS Code has hundreds of
+/// scopes. One scope has to stand for each kind: the scope that says what the
+/// kind is. A rule of the theme colors a kind when the scope of the rule is a
+/// prefix of the scope that stands for the kind — the way VS Code colors a
+/// token by the longest prefix of the scope of the token that the theme has a
+/// rule for.
+///
+/// The scope of a kind is the **root of its family** and not the scope of one
+/// language: `keyword` and not `keyword.control.flow`, `variable` and not
+/// `variable.language.wildcard.java`. A rule that names one language — the
+/// Java wildcard import, the CSS class — says nothing about the kind as a
+/// whole, and a theme that is written for many languages would otherwise let
+/// the rule of one language color every word of that kind.
+const CANONICAL: &[(HighlightKind, &str)] = &[
+    (HighlightKind::Keyword, "keyword"),
+    (HighlightKind::Operator, "keyword.operator"),
+    (HighlightKind::Number, "constant.numeric"),
+    (HighlightKind::String, "string"),
+    (HighlightKind::Comment, "comment"),
+    (HighlightKind::Variable, "variable.other"),
+    (HighlightKind::Property, "variable.other.property"),
+    (HighlightKind::Constant, "variable.other.constant"),
+    (HighlightKind::Type, "support.type"),
+    (HighlightKind::Function, "entity.name.function"),
+    (HighlightKind::Constructor, "entity.name.class"),
+    (HighlightKind::Module, "entity.name.namespace"),
+    (HighlightKind::Attribute, "storage.modifier"),
+    (HighlightKind::Label, "entity.name.label"),
+    (HighlightKind::Escape, "constant.character.escape"),
+    (HighlightKind::Punctuation, "punctuation"),
+];
+
+/// The scope that stands for a kind of text.
+pub fn canonical(kind: HighlightKind) -> &'static str {
+    CANONICAL
+        .iter()
+        .find(|(name, _)| *name == kind)
+        .map(|(_, scope)| *scope)
+        .unwrap_or("text")
+}
+
+/// Whether a scope is the beginning of another one.
+///
+/// The parts of a scope are separated by dots, so `keyword` is the beginning
+/// of `keyword.control` and `keywordish` is not the beginning of anything.
+pub fn is_prefix_of(scope: &str, whole: &str) -> bool {
+    whole == scope || whole.starts_with(&format!("{scope}."))
 }
 
 #[cfg(test)]
