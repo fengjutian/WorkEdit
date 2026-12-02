@@ -19213,16 +19213,16 @@ mod tests {
         app.sidebar.section = Section::Builtin(activity_bar::Activity::Extensions);
 
         let rows = app.sidebar_rows(Rect::new(0.0, 0.0, 220.0, 600.0));
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), 2);
         assert!(rows[0].title.contains("安装扩展"), "got {}", rows[0].title);
         assert_eq!(
             rows[0].action,
             SideBarAction::RunCommand("extension.install".to_owned())
         );
         assert!(
-            rows[0].detail.contains("extensions"),
+            rows[1].title.contains("extensions"),
             "got {}",
-            rows[0].detail
+            rows[1].title
         );
     }
 
@@ -19238,11 +19238,11 @@ mod tests {
         app.sidebar.section = Section::Builtin(activity_bar::Activity::Extensions);
 
         let rows = app.sidebar_rows(Rect::new(0.0, 0.0, 220.0, 600.0));
-        assert_eq!(rows.len(), 1, "the empty list is one row");
+        assert_eq!(rows.len(), 2, "the error has a row of its own");
         assert!(
-            rows[0].detail.contains("读不出来"),
+            rows[1].title.contains("读不出来"),
             "the reason is in the row: {}",
-            rows[0].detail
+            rows[1].title
         );
     }
 
