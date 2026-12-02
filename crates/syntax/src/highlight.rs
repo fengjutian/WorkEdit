@@ -7,7 +7,7 @@ use std::ops::Range;
 /// The kinds are what a theme gives a colour to. They are deliberately few:
 /// a theme that has a colour for every kind of token is a theme nobody can
 /// read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HighlightKind {
     /// A word that the language gives a meaning to, like `fn` or `if`.
     Keyword,

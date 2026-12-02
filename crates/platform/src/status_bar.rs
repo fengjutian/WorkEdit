@@ -8,19 +8,11 @@
 //! text of the document is the thing the person looks at, and a bar above it
 //! pushes the text down.
 
-use codeweaver_render::{Color, FrameScene, Rect, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 
-/// The color of the bar.
-const BAR_COLOR: Color = Color::rgb(0.015, 0.017, 0.021);
-/// The color of the line above the bar.
-const BORDER_COLOR: Color = Color::rgb(0.037, 0.040, 0.047);
-/// The color of the text on the left.
-const LEFT_COLOR: Color = Color::rgb(0.78, 0.82, 0.90);
-/// The color of the text in the middle.
-const MIDDLE_COLOR: Color = Color::rgb(0.45, 0.49, 0.57);
-/// The color of the text on the right.
-const RIGHT_COLOR: Color = Color::rgb(0.62, 0.66, 0.74);
+use crate::theme::Palette;
+
 /// The space on the left of the text.
 const PADDING: f32 = 12.0;
 
@@ -42,8 +34,11 @@ pub fn draw(
     rect: Rect,
     bar: &StatusBar,
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
-    scene.push_quad(rect, BAR_COLOR, viewport);
+    // The color of the bar.
+    scene.push_quad(rect, theme.window.status_bar_background, viewport);
+    // The color of the line above the bar.
     scene.push_quad(
         Rect::new(
             rect.origin.x,
@@ -51,7 +46,7 @@ pub fn draw(
             rect.size.width,
             1.0,
         ),
-        BORDER_COLOR,
+        theme.window.status_bar_border,
         viewport,
     );
 
@@ -64,7 +59,8 @@ pub fn draw(
             Rect::new(x, rect.origin.y + 4.0, width + 2.0, height - 4.0),
             TextStyle {
                 clip: viewport,
-                color: LEFT_COLOR,
+                // The color of the text on the left.
+                color: theme.window.status_bar_foreground,
                 font_size: 12.0,
                 line_height: height - 6.0,
                 family: TextFamily::SansSerif,
@@ -79,7 +75,8 @@ pub fn draw(
             Rect::new(x, rect.origin.y + 4.0, width + 2.0, height - 4.0),
             TextStyle {
                 clip: viewport,
-                color: MIDDLE_COLOR,
+                // The color of the text in the middle.
+                color: theme.window.text_faint,
                 font_size: 12.0,
                 line_height: height - 6.0,
                 family: TextFamily::SansSerif,
@@ -98,7 +95,8 @@ pub fn draw(
             ),
             TextStyle {
                 clip: viewport,
-                color: RIGHT_COLOR,
+                // The color of the text on the right.
+                color: theme.window.status_bar_item_foreground,
                 font_size: 12.0,
                 line_height: height - 6.0,
                 family: TextFamily::SansSerif,
@@ -111,6 +109,15 @@ pub fn draw(
 mod tests {
     use super::*;
     use codeweaver_ui::MonospaceMeasurer;
+
+    /// The colors of the window, as the default theme gives them.
+    fn theme() -> Palette {
+        let window = crate::theme::Window::from_colors(&std::collections::BTreeMap::new());
+        Palette {
+            text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+            window,
+        }
+    }
 
     #[test]
     fn the_bar_is_drawn_at_the_bottom_of_the_window() {
@@ -128,6 +135,7 @@ mod tests {
             rect,
             &bar,
             &mut measurer,
+            &theme(),
         );
         assert_eq!(scene.quads[0].bounds, rect);
         assert_eq!(scene.glyph_runs.len(), 3);
@@ -144,6 +152,7 @@ mod tests {
             Rect::new(0.0, 776.0, 1280.0, 24.0),
             &bar,
             &mut measurer,
+            &theme(),
         );
         assert!(scene.glyph_runs.is_empty());
     }

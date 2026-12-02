@@ -10,6 +10,7 @@
 use codeweaver_render::{Color, FrameScene, Point, Rect};
 
 use crate::icons;
+use crate::theme::Palette;
 
 /// The height of one activity on the bar.
 pub const ITEM_HEIGHT: f32 = 48.0;
@@ -17,21 +18,6 @@ pub const ITEM_HEIGHT: f32 = 48.0;
 const ICON_SIZE: f32 = icons::ACTIVITY_SIZE;
 /// The size of the badge that tells how much there is.
 const BADGE_HEIGHT: f32 = 14.0;
-
-/// The color of the bar.
-const BAR_COLOR: Color = Color::rgb(0.015, 0.017, 0.021);
-/// The color of the border on the right of the bar.
-const BORDER_COLOR: Color = Color::rgb(0.037, 0.040, 0.047);
-/// The color of an icon that is not picked.
-const ICON_COLOR: Color = Color::rgb(0.58, 0.62, 0.70);
-/// The color of the icon of the activity that is on screen.
-const ICON_ACTIVE_COLOR: Color = Color::rgb(0.92, 0.94, 0.97);
-/// The color of the bar that is drawn on the left of the picked activity.
-const MARK_COLOR: Color = Color::rgb(0.30, 0.58, 0.96);
-/// The color of the badge.
-const BADGE_COLOR: Color = Color::rgb(0.30, 0.58, 0.96);
-/// The color of the text of the badge.
-const BADGE_TEXT_COLOR: Color = Color::rgb(1.0, 1.0, 1.0);
 
 /// One of the things the side bar can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -341,11 +327,19 @@ impl ActivityBar {
 /// The icons are made of shapes, not of pictures: the editor has no images of
 /// its own, and a shape that fits the theme is worth more than a picture
 /// that does not.
-pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, items: &[ActivityItem]) {
-    scene.push_quad(bar, BAR_COLOR, viewport);
+pub fn draw(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    bar: Rect,
+    items: &[ActivityItem],
+    theme: &Palette,
+) {
+    // The bar of the activities.
+    scene.push_quad(bar, theme.window.activity_bar_background, viewport);
+    // The border on the right of the bar.
     scene.push_quad(
         Rect::new(bar.max_x() - 1.0, bar.origin.y, 1.0, bar.size.height),
-        BORDER_COLOR,
+        theme.window.activity_bar_border,
         viewport,
     );
 
@@ -355,14 +349,16 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, items: &[Activity
             // person has to see which one it is without reading.
             scene.push_quad(
                 Rect::new(bar.origin.x, item.rect.origin.y, 2.0, item.rect.size.height),
-                MARK_COLOR,
+                theme.window.activity_bar_active_border,
                 viewport,
             );
         }
+        // The icon of the activity that is on screen is brighter than the
+        // icons of the ones that are not.
         let color = if item.selected {
-            ICON_ACTIVE_COLOR
+            theme.window.activity_bar_active_foreground
         } else {
-            ICON_COLOR
+            theme.window.activity_bar_foreground
         };
         let icon = Rect::new(
             item.rect.origin.x + (item.rect.size.width - ICON_SIZE) / 2.0,
@@ -372,7 +368,7 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, items: &[Activity
         );
         draw_icon(scene, viewport, &item.section, icon, color);
         if let Some(count) = item.badge {
-            draw_badge(scene, viewport, item.rect, count);
+            draw_badge(scene, viewport, item.rect, count, theme);
         }
     }
 }
@@ -387,7 +383,7 @@ pub fn settings_rect(bar: Rect) -> Rect {
     )
 }
 
-pub fn draw_settings(scene: &mut FrameScene, viewport: Rect, bar: Rect) {
+pub fn draw_settings(scene: &mut FrameScene, viewport: Rect, bar: Rect, theme: &Palette) {
     let item = settings_rect(bar);
     let icon = Rect::new(
         item.origin.x + (item.size.width - ICON_SIZE) / 2.0,
@@ -395,7 +391,14 @@ pub fn draw_settings(scene: &mut FrameScene, viewport: Rect, bar: Rect) {
         ICON_SIZE,
         ICON_SIZE,
     );
-    icons::draw(scene, viewport, icon, icons::Icon::Settings, ICON_COLOR);
+    // The settings button is drawn like an icon that is not picked.
+    icons::draw(
+        scene,
+        viewport,
+        icon,
+        icons::Icon::Settings,
+        theme.window.activity_bar_foreground,
+    );
 }
 
 /// Draws the icon of one activity.
@@ -424,7 +427,13 @@ fn icon_of(section: &Section) -> icons::Icon {
 }
 
 /// Draws the number that tells how much there is.
-fn draw_badge(scene: &mut FrameScene, viewport: Rect, item: Rect, count: usize) {
+fn draw_badge(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    item: Rect,
+    count: usize,
+    theme: &Palette,
+) {
     let text = count.to_string();
     // The badge is as wide as its number: a badge that is too wide covers the
     // icon next to it.
@@ -435,7 +444,8 @@ fn draw_badge(scene: &mut FrameScene, viewport: Rect, item: Rect, count: usize) 
         width,
         BADGE_HEIGHT,
     );
-    scene.push_quad(badge, BADGE_COLOR, viewport);
+    // The color of the badge.
+    scene.push_quad(badge, theme.window.activity_bar_badge_background, viewport);
     scene.push_text(
         text,
         Rect::new(
@@ -446,7 +456,8 @@ fn draw_badge(scene: &mut FrameScene, viewport: Rect, item: Rect, count: usize) 
         ),
         codeweaver_render::TextStyle {
             clip: viewport,
-            color: BADGE_TEXT_COLOR,
+            // The color of the text of the badge.
+            color: theme.window.activity_bar_badge_foreground,
             font_size: 10.0,
             line_height: 12.0,
             family: codeweaver_render::TextFamily::SansSerif,

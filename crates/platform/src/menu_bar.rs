@@ -11,7 +11,7 @@ use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 
 use crate::commands::{CommandRegistry, Context};
-use crate::theme;
+use crate::theme::Palette;
 
 const LEFT: f32 = 12.0;
 const GAP: f32 = 8.0;
@@ -394,11 +394,17 @@ fn fitted(measurer: &mut dyn TextMeasurer, label: &str, size: f32, room: f32) ->
 ///
 /// The title of the menu that is open is framed in the color of the focus:
 /// the person has to see which menu is open.
-pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, open: Option<usize>) {
-    scene.push_quad(bar, theme::TITLE_BAR_BACKGROUND, viewport);
+pub fn draw(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    bar: Rect,
+    open: Option<usize>,
+    theme: &Palette,
+) {
+    scene.push_quad(bar, theme.window.title_bar_background, viewport);
     scene.push_quad(
         Rect::new(bar.origin.x, bar.max_y() - 1.0, bar.size.width, 1.0),
-        theme::TITLE_BAR_BORDER,
+        theme.window.title_bar_border,
         viewport,
     );
     for (index, (label, rect)) in items(bar).into_iter().enumerate() {
@@ -412,7 +418,7 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, open: Option<usiz
                     rect.size.width - 8.0,
                     rect.size.height - 8.0,
                 ),
-                theme::FOCUS_BORDER,
+                theme.window.focus_border,
             );
         }
         scene.push_text(
@@ -425,7 +431,7 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, open: Option<usiz
             ),
             TextStyle {
                 clip: viewport,
-                color: theme::TITLE_BAR_FOREGROUND,
+                color: theme.window.title_bar_foreground,
                 font_size: 13.0,
                 line_height: 20.0,
                 family: TextFamily::SansSerif,
@@ -468,11 +474,12 @@ pub fn draw_menu(
     bar: Rect,
     menu: &MenuState,
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
     let rect = menu_rect(bar, menu, viewport);
-    scene.push_overlay_quad(rect, theme::MENU_BACKGROUND, viewport);
+    scene.push_overlay_quad(rect, theme.window.menu_background, viewport);
     // The menu has a line around it, the way VS Code's menu has.
-    overlay_frame(scene, viewport, rect, theme::MENU_BORDER);
+    overlay_frame(scene, viewport, rect, theme.window.menu_border);
     let heights = heights(menu);
     let mut y = rect.origin.y + PADDING;
     for (index, item) in menu.items().iter().enumerate() {
@@ -487,7 +494,7 @@ pub fn draw_menu(
                     rect.size.width - PADDING * 2.0,
                     1.0,
                 ),
-                theme::MENU_SEPARATOR,
+                theme.window.menu_separator_background,
                 viewport,
             );
             y += height;
@@ -495,16 +502,16 @@ pub fn draw_menu(
         }
         let picked = index == menu.selected();
         if picked {
-            scene.push_overlay_quad(row, theme::MENU_SELECTION_BACKGROUND, viewport);
+            scene.push_overlay_quad(row, theme.window.menu_selection_background, viewport);
         }
         // A thing that cannot be used now is written dim: it is there, but it
         // is not for now.
         let color = if !item.enabled {
-            theme::MENU_DISABLED_FOREGROUND
+            theme.window.disabled_foreground
         } else if picked {
-            theme::MENU_SELECTION_FOREGROUND
+            theme.window.menu_selection_foreground
         } else {
-            theme::MENU_FOREGROUND
+            theme.window.menu_foreground
         };
         let keys_width = item
             .keys
@@ -544,11 +551,11 @@ pub fn draw_menu(
                 TextStyle {
                     clip: rect,
                     color: if picked && item.enabled {
-                        theme::MENU_SELECTION_FOREGROUND
+                        theme.window.menu_selection_foreground
                     } else if !item.enabled {
-                        theme::MENU_DISABLED_FOREGROUND
+                        theme.window.disabled_foreground
                     } else {
-                        theme::MENU_KEY_FOREGROUND
+                        theme.window.menu_key_foreground
                     },
                     font_size: 12.0,
                     line_height: 16.0,

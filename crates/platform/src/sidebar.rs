@@ -11,10 +11,11 @@
 
 use std::path::PathBuf;
 
-use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Point, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 use codeweaver_workspace::{NodeKind, TreeNode};
 
+use crate::theme::Palette;
 use crate::{file_icons, icons};
 
 /// The height of the title of a section.
@@ -31,19 +32,6 @@ const PADDING: f32 = 8.0;
 /// room, so that the names of the files and of the folders stand in one
 /// column.
 pub const MARK_WIDTH: f32 = file_icons::SIZE + file_icons::GAP;
-
-/// The color of the panel.
-const PANEL_COLOR: Color = Color::rgb(0.019, 0.021, 0.025);
-/// The color of the border on the right of the panel.
-const BORDER_COLOR: Color = Color::rgb(0.037, 0.040, 0.047);
-/// The color of the title of the section.
-const TITLE_COLOR: Color = Color::rgb(0.72, 0.76, 0.84);
-/// The color of the name of a directory.
-const DIRECTORY_COLOR: Color = Color::rgb(0.76, 0.80, 0.88);
-/// The color of the name of a file.
-const FILE_COLOR: Color = Color::rgb(0.60, 0.64, 0.72);
-/// The color of the text on the right of a row.
-const DETAIL_COLOR: Color = Color::rgb(0.45, 0.49, 0.57);
 
 /// What happens when a row is clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -280,8 +268,11 @@ pub fn draw(
     buttons: &[TitleButton],
     rows: &[Row],
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
-    scene.push_quad(panel, PANEL_COLOR, viewport);
+    // The color of the panel.
+    scene.push_quad(panel, theme.window.side_bar_background, viewport);
+    // The color of the border on the right of the panel.
     scene.push_quad(
         Rect::new(
             panel.max_x() - 1.0,
@@ -289,12 +280,13 @@ pub fn draw(
             1.0,
             panel.size.height,
         ),
-        BORDER_COLOR,
+        theme.window.side_bar_border,
         viewport,
     );
+    // The ground of the title bar: it is a shade of the panel of its own.
     scene.push_quad(
         Rect::new(panel.origin.x, panel.origin.y, panel.size.width, TITLE_HEIGHT),
-        Color::rgb(0.023, 0.025, 0.029),
+        theme.window.side_bar_background,
         viewport,
     );
     let title_x = panel.origin.x + PADDING;
@@ -306,7 +298,8 @@ pub fn draw(
             title_bounds,
             TextStyle {
                 clip: title_bounds,
-                color: TITLE_COLOR,
+                // The color of the title of the section.
+                color: theme.window.side_bar_title_foreground,
                 font_size: 12.0,
                 line_height: 16.0,
                 family: TextFamily::SansSerif,
@@ -317,7 +310,8 @@ pub fn draw(
     // The buttons of the title bar are on the right of the title: they are
     // what the person can do with the section that is on screen.
     for button in buttons {
-        scene.push_quad(button.rect, Color::rgb(0.039, 0.043, 0.051), viewport);
+        // The ground of a button: it is a shade of the panel of its own.
+        scene.push_quad(button.rect, theme.window.side_bar_border, viewport);
         scene.push_text(
             button.title.clone(),
             Rect::new(
@@ -328,7 +322,8 @@ pub fn draw(
             ),
             TextStyle {
                 clip: viewport,
-                color: TITLE_COLOR,
+                // The color of the title of the section.
+                color: theme.window.side_bar_title_foreground,
                 font_size: 12.0,
                 line_height: 16.0,
                 family: TextFamily::SansSerif,
@@ -336,7 +331,7 @@ pub fn draw(
         );
     }
 
-    draw_rows(scene, viewport, panel, rows, measurer);
+    draw_rows(scene, viewport, panel, rows, measurer, theme);
 }
 
 pub fn draw_rows(
@@ -345,6 +340,7 @@ pub fn draw_rows(
     panel: Rect,
     rows: &[Row],
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
     for row in rows {
         let indent = panel.origin.x + PADDING + row.depth as f32 * INDENT;
@@ -365,7 +361,8 @@ pub fn draw_rows(
                 viewport,
                 Rect::new(indent, row.rect.origin.y + 3.0, MARK_WIDTH, 18.0),
                 marker,
-                DIRECTORY_COLOR,
+                // The color of the name of a directory.
+                theme.window.side_bar_directory_foreground,
             );
         } else if let Some(kind) = kind {
             // The mark of the file says what kind of file it is.
@@ -391,10 +388,12 @@ pub fn draw_rows(
             ),
             TextStyle {
                 clip: panel,
+                // The name of a directory and the name of a file are told
+                // apart by their color.
                 color: if row.directory {
-                    DIRECTORY_COLOR
+                    theme.window.side_bar_directory_foreground
                 } else {
-                    FILE_COLOR
+                    theme.window.side_bar_file_foreground
                 },
                 font_size: 13.0,
                 line_height: 18.0,
@@ -413,7 +412,8 @@ pub fn draw_rows(
                 ),
                 TextStyle {
                     clip: viewport,
-                    color: DETAIL_COLOR,
+                    // The color of the text on the right of a row.
+                    color: theme.window.side_bar_detail_foreground,
                     font_size: 12.0,
                     line_height: 16.0,
                     family: TextFamily::SansSerif,
@@ -427,6 +427,15 @@ pub fn draw_rows(
 mod tests {
     use super::*;
     use codeweaver_ui::MonospaceMeasurer;
+
+    /// The colors of the window, as the default theme gives them.
+    fn theme() -> Palette {
+        let window = crate::theme::Window::from_colors(&std::collections::BTreeMap::new());
+        Palette {
+            text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+            window,
+        }
+    }
 
     /// The panel of a side bar.
     fn panel() -> Rect {
@@ -509,6 +518,7 @@ mod tests {
             &[],
             &rows,
             &mut measurer,
+            &theme(),
         );
         // The mark of the file is drawn in the colour of its kind, as a glyph
         // of the icon font.

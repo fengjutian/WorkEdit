@@ -326,6 +326,19 @@ impl FileForest {
         self.trees.iter().any(|tree| tree.contains(path))
     }
 
+    /// Whether the path is inside one of the folders of the forest, read or
+    /// not.
+    ///
+    /// [`FileForest::contains`] answers what the tree knows; this answers what
+    /// the tree is about. The explorer uses it to tell a file that belongs to
+    /// the folder it shows from a file somewhere else: the tree must not move
+    /// to another folder because a file inside the one it shows was opened.
+    pub fn covers(&self, path: &Path) -> bool {
+        self.trees
+            .iter()
+            .any(|tree| same_path(tree.root(), path) || is_inside(tree.root(), path))
+    }
+
     /// Opens a folder of the forest or closes it, and opens or closes a
     /// directory inside one of them. Returns true when the forest changed.
     ///
@@ -1037,6 +1050,26 @@ mod tests {
         assert_eq!(forest.roots(), vec![first.as_path(), second.as_path()]);
         assert!(forest.contains(&first));
         assert!(!forest.contains(&root_that_is_not_in_the_forest()));
+    }
+
+    #[test]
+    fn a_forest_covers_the_files_below_its_folders_even_before_it_reads_them() {
+        let root = folder_with_a_file("covers");
+        let deep = root.join("vendor").join("fuzzy");
+        fs::create_dir_all(&deep).unwrap();
+        let file = deep.join("charCode.ts");
+        write_file(&file, "export {}\n");
+        let outside = scratch("covers-outside");
+
+        let forest = FileForest::single(&root);
+
+        assert!(forest.covers(&root), "the folder itself is covered");
+        assert!(forest.covers(&file), "a file the tree never read is covered");
+        // The tree does not know the file yet: the two questions are not the
+        // same one.
+        assert!(!forest.contains(&file));
+        assert!(!forest.covers(&outside));
+        assert!(!forest.covers(&outside.join("notes.txt")));
     }
 
     /// A folder that is not in any forest.

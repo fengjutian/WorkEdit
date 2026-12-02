@@ -2194,10 +2194,13 @@ impl NativeApplication {
 
     /// Makes the file tree show the directory of a file.
     ///
-    /// The tree follows the file that was opened: a tree of the folder of the
-    /// file in front of the user is the tree they are working in. A workspace
-    /// that is open holds the tree instead: the folders it names do not change
-    /// because another file was opened.
+    /// The tree follows the file that was opened **when the file is outside
+    /// it**: a tree of the folder of the file in front of the user is the tree
+    /// they are working in. A file inside a folder the tree already shows
+    /// leaves the tree alone: the folders the person opened to reach the file
+    /// are the folders they are working in, and a tree that jumped to the
+    /// folder of the file would take them away. A workspace that is open holds
+    /// the tree instead, as does a folder that was opened by hand.
     fn show_tree_of(&mut self, path: &Path) {
         if self.open_workspace.is_some() || self.folder_opened_explicitly {
             return;
@@ -2205,14 +2208,10 @@ impl NativeApplication {
         let Some(root) = path.parent() else {
             return;
         };
-        let follows = self
-            .tree
-            .as_ref()
-            .and_then(|tree| tree.roots().first().copied())
-            == Some(root);
-        if !follows {
-            self.tree = Some(FileForest::single(root.to_path_buf()));
+        if self.tree.as_ref().is_some_and(|tree| tree.covers(path)) {
+            return;
         }
+        self.tree = Some(FileForest::single(root.to_path_buf()));
     }
 
     /// Opens a workspace file.
@@ -21070,6 +21069,61 @@ mod tests {
         assert!(
             app.tree.as_ref().unwrap().nodes().iter().any(|node| node.path == fixtures && node.expanded),
             "the directory stays open after the explorer refreshes itself"
+        );
+    }
+
+    /// Presses the row of the tree that stands for `path`, whether the row
+    /// opens or closes a directory or opens a file.
+    fn press_tree_row(app: &mut NativeApplication, panel: Rect, path: &Path) {
+        let rows = app.sidebar_rows(panel);
+        let row = rows
+            .iter()
+            .find(|row| match &row.action {
+                SideBarAction::OpenFile(open) | SideBarAction::ToggleDirectory(open) => open == path,
+                _ => false,
+            })
+            .unwrap_or_else(|| panic!("the row of {} is not there", path.display()));
+        let point = Point {
+            x: row.rect.origin.x + 30.0,
+            y: row.rect.origin.y + row.rect.size.height / 2.0,
+        };
+        app.press_the_side_bar(point, panel, &[]);
+    }
+
+    #[test]
+    fn opening_a_file_inside_the_tree_keeps_the_folders_above_it() {
+        let root = scratch_dir("explorer-open-inside-tree");
+        let vendor = root.join("vendor");
+        let fuzzy = vendor.join("vscode-fuzzy");
+        fs::create_dir_all(&fuzzy).unwrap();
+        let file = fuzzy.join("charCode.ts");
+        fs::write(&file, "export const enum CharCode {}\n").unwrap();
+        fs::write(root.join("README.md"), "#").unwrap();
+        let mut app = NativeApplication::new(None).unwrap();
+        assert!(app.open_file(&root.join("README.md")));
+        assert_eq!(app.tree.as_ref().unwrap().roots()[0], root);
+        let panel = app.window_layout(Size::new(1280.0, 800.0)).sidebar_content();
+
+        // The person clicks down the tree to the file: the folders they
+        // opened to get there stay in the tree.
+        press_tree_row(&mut app, panel, &vendor);
+        press_tree_row(&mut app, panel, &fuzzy);
+        press_tree_row(&mut app, panel, &file);
+        assert_eq!(app.pane_mut().document.as_ref().unwrap().path(), file);
+
+        assert_eq!(
+            app.tree.as_ref().unwrap().roots()[0],
+            root,
+            "opening the file does not move the tree to the folder of the file"
+        );
+        let rows = app.sidebar_rows(panel);
+        assert!(
+            rows.iter().any(|row| row.action == SideBarAction::ToggleDirectory(vendor.clone())),
+            "the folder that was opened to reach the file is still a row"
+        );
+        assert!(
+            rows.iter().any(|row| row.action == SideBarAction::ToggleDirectory(fuzzy.clone())),
+            "the folder of the file is still a row"
         );
     }
 
