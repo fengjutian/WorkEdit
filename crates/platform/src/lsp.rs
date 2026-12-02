@@ -16,6 +16,95 @@ use codeweaver_text::{Buffer, BufferChange, TextOffset};
 
 use crate::editor_view::{DiagnosticAnnotation, Mark, MarkSeverity};
 
+#[derive(Clone, PartialEq, Eq)]
+struct HintRequest {
+    uri: String,
+    version: u64,
+    first_line: usize,
+}
+
+type HintAnswer = std::sync::mpsc::Receiver<Result<serde_json::Value, codeweaver_lsp::LspError>>;
+
+#[derive(Default)]
+pub(crate) struct InlayHints {
+    last_request: Option<HintRequest>,
+    pending: Option<HintAnswer>,
+}
+
+impl InlayHints {
+    pub(crate) fn poll(
+        &mut self, server: Option<&codeweaver_lsp::Client>, uri: Option<&str>,
+        buffer: &Buffer, view: &mut crate::editor_view::EditorView,
+    ) -> bool {
+        let (Some(server), Some(uri)) = (server.filter(|server| server.is_ready() && server.supports_inlay_hints()), uri) else {
+            self.last_request = None;
+            self.pending = None;
+            return view.set_inline_hints(buffer.version(), Vec::new());
+        };
+        let current = HintRequest {
+            uri: uri.to_owned(), version: buffer.version(), first_line: view.view.first_line / 64 * 64,
+        };
+        let mut changed = false;
+        if let Some(pending) = &self.pending {
+            match pending.try_recv() {
+                Ok(Ok(value)) if self.last_request.as_ref() == Some(&current) => {
+                    changed = view.set_inline_hints(current.version, parse_inlay_hints(buffer, &value));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                _ => {}
+            }
+            self.pending = None;
+        }
+        if self.last_request.as_ref() != Some(&current) {
+            let start = buffer.line_range(current.first_line).start.0;
+            let last_line = (current.first_line + 256).min(buffer.line_count() - 1);
+            let end = buffer.line_range(last_line).end.0;
+            let range = Range { start: positions::position_at(buffer, start), end: positions::position_at(buffer, end) };
+            self.pending = server.request_inlay_hints(uri, range).ok();
+            self.last_request = Some(current);
+        }
+        changed
+    }
+}
+
+fn parse_inlay_hints(buffer: &Buffer, answer: &serde_json::Value) -> Vec<codeweaver_ui::InlineHint> {
+    let Some(items) = answer.as_array() else { return Vec::new() };
+    let mut hints = Vec::new();
+    for item in items.iter().take(4096) {
+        let Some(position) = item.get("position").and_then(|value| serde_json::from_value::<Position>(value.clone()).ok()) else { continue };
+        if position.line as usize >= buffer.line_count() { continue; }
+        let Some(offset) = positions::offset_at(buffer, position) else { continue };
+        let Some(label) = item.get("label") else { continue };
+        let mut text: String = if let Some(label) = label.as_str() {
+            label.chars().take(160).collect()
+        } else if let Some(parts) = label.as_array() {
+            parts.iter().filter_map(|part| part.get("value").and_then(|value| value.as_str()))
+                .flat_map(str::chars).take(160).collect()
+        } else { continue };
+        if text.trim().is_empty() || text.contains(['\n', '\r']) { continue; }
+        if item["paddingLeft"].as_bool() == Some(true) { text.insert(0, ' '); }
+        if item["paddingRight"].as_bool() == Some(true) { text.push(' '); }
+        hints.push(codeweaver_ui::InlineHint { offset, text });
+    }
+    hints.sort_by_key(|hint| hint.offset);
+    hints
+}
+
+#[cfg(test)]
+#[test]
+fn parses_inlay_labels_and_utf16_offsets() {
+    let buffer = Buffer::new("🚀value\n");
+    let answer = serde_json::json!([
+        { "position": { "line": 0, "character": 2 }, "label": [{ "value": "value" }, { "value": ":" }], "paddingRight": true },
+        { "position": { "line": 0, "character": 7 }, "label": ": String" },
+        { "position": { "line": 9, "character": 0 }, "label": "outside" }
+    ]);
+    let hints = parse_inlay_hints(&buffer, &answer);
+    assert_eq!(hints.len(), 2);
+    assert_eq!((hints[0].offset, hints[0].text.as_str()), (4, "value: "));
+    assert_eq!((hints[1].offset, hints[1].text.as_str()), (9, ": String"));
+}
+
 /// The language server of a language, if the machine has one.
 pub fn server_for(language: Language) -> Option<ServerConfig> {
     match language {

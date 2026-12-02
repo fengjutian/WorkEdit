@@ -281,6 +281,7 @@ pub struct NativeApplication {
     find: Option<FindBar>,
     /// The language server of the open document, if there is one.
     server: Option<LspClient>,
+    inlay_hints: lsp::InlayHints,
     /// Diagnostics kept by document URI for the Problems view.
     diagnostics: std::collections::HashMap<String, Vec<codeweaver_lsp::protocol::Diagnostic>>,
     /// The kind of location answer currently expected from the server.
@@ -988,6 +989,7 @@ impl NativeApplication {
             console_has_focus: false,
             find: None,
             server,
+            inlay_hints: Default::default(),
             diagnostics: std::collections::HashMap::new(),
             navigation_request: None,
             hover_pending: false,
@@ -4354,9 +4356,13 @@ impl NativeApplication {
     /// per frame - the same way the agent's output is. Returns whether
     /// something the user can see changed.
     fn pump_lsp(&mut self) -> bool {
+        let pane = &mut self.panes[front_tab(&self.groups)];
+        let hints_changed = self.inlay_hints.poll(
+            self.server.as_ref(), pane.document_uri.as_deref(), pane.editor.buffer(), &mut pane.view,
+        );
         let events = match self.server.as_ref() {
             Some(server) => server.drain_events(),
-            None => return false,
+            None => return hints_changed,
         };
         let lists = match self.server.as_ref() {
             Some(server) => server.drain_completions(),
@@ -4366,7 +4372,7 @@ impl NativeApplication {
             Some(server) => server.drain_responses(),
             None => Vec::new(),
         };
-        let mut changed = false;
+        let mut changed = hints_changed;
         for event in events {
             match event {
                 LspEvent::Diagnostics { uri, diagnostics } => {

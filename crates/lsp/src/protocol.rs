@@ -440,6 +440,8 @@ pub struct RenameProviderOptions {
 /// What the server says about renaming.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerCapabilities {
+    #[serde(default, rename = "inlayHintProvider")]
+    pub inlay_hint_provider: Option<serde_json::Value>,
     /// Whether the server can complete code.
     #[serde(default, rename = "completionProvider")]
     pub completion_provider: Option<serde_json::Value>,

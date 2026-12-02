@@ -401,6 +401,21 @@ mod tests {
     }
 
     #[test]
+    fn inline_hints_take_space_and_click_back_to_the_document_offset() {
+        let buffer = Buffer::new("abcd\n");
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        let hints = [InlineHint { offset: 2, text: ":T".into() }];
+        let layout = TextLayout::build_with_hints(&buffer, 0, 8, 40.0, 16.0, 20.0, &[], &hints, &mut measurer);
+        assert_eq!(layout.lines[0].text, "ab");
+        assert_eq!(layout.lines[1].text, "cd");
+        assert_eq!(layout.lines[1].text_offset_at(2), 20.0);
+        let hit = layout.hit_position(15.0, 20.0).unwrap();
+        assert_eq!(hit.offset, 2);
+        assert_eq!(layout.point_of(hit), Some((0.0, 20.0)));
+        assert_eq!(layout.hit_test(30.0, 20.0), Some(3));
+    }
+
+    #[test]
     fn a_short_document_is_one_line_per_logical_line() {
         let layout = layout_of("first\nsecond\n", 1000.0, 10);
         assert_eq!(layout.lines.len(), 3);

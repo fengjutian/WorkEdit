@@ -134,6 +134,7 @@ struct Waiting {
 /// do a thing should not be troubled with it.
 #[derive(Clone, Debug)]
 struct Abilities {
+    inlay_hints: bool,
     /// How the server wants to be told about changes.
     sync_kind: TextDocumentSyncKind,
     /// The characters the server wants to hear about when a character is typed.
@@ -145,6 +146,7 @@ struct Abilities {
 impl Default for Abilities {
     fn default() -> Self {
         Abilities {
+            inlay_hints: false,
             sync_kind: TextDocumentSyncKind::Full,
             on_type_triggers: Vec::new(),
             prepare_rename: false,
@@ -660,6 +662,29 @@ impl Client {
         self.write(&message)
     }
 
+    pub fn supports_inlay_hints(&self) -> bool {
+        self.abilities.lock().expect("the abilities lock is not poisoned").inlay_hints
+    }
+
+    pub fn request_inlay_hints(
+        &self,
+        uri: &str,
+        range: Range,
+    ) -> Result<Receiver<Result<Value, LspError>>, LspError> {
+        let id = self.next_id();
+        let (sender, receiver) = channel();
+        self.pending.lock().expect("the pending lock is not poisoned")
+            .insert(id, Pending::Answer(sender));
+        if let Err(error) = self.write(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "textDocument/inlayHint",
+            "params": { "textDocument": { "uri": uri }, "range": range },
+        })) {
+            self.pending.lock().expect("the pending lock is not poisoned").remove(&id);
+            return Err(error);
+        }
+        Ok(receiver)
+    }
+
     /// Returns every event that arrived since the last call.
     pub fn drain_events(&self) -> Vec<LspEvent> {
         self.events.try_iter().collect()
@@ -814,7 +839,8 @@ fn handshake(
             "capabilities": {
                 "textDocument": {
                     "publishDiagnostics": { "relatedInformation": true },
-                    "completion": { "completionItem": { "snippetSupport": false } }
+                    "completion": { "completionItem": { "snippetSupport": false } },
+                    "inlayHint": { "dynamicRegistration": false }
                 },
                 "workspace": { "workspaceFolders": true }
             }
@@ -838,6 +864,10 @@ fn handshake(
             .lock()
             .expect("the abilities lock is not poisoned");
         abilities.sync_kind = result.capabilities.text_document_sync;
+        abilities.inlay_hints = matches!(
+            result.capabilities.inlay_hint_provider,
+            Some(Value::Bool(true) | Value::Object(_))
+        );
         if let Some(options) = result.capabilities.document_on_type_formatting_provider {
             abilities.on_type_triggers = options.triggers();
         }
