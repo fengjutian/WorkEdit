@@ -14,6 +14,7 @@ mod devlog;
 mod diff_review;
 pub mod editor_view;
 mod extension_box;
+mod explorer_menu;
 pub mod extension_host;
 pub mod file_icons;
 pub mod find;
@@ -42,6 +43,7 @@ mod sidebar;
 mod status_bar;
 mod symbol_panel;
 mod task;
+mod tab_menu;
 #[cfg(test)]
 mod testing;
 mod workspace_box;
@@ -85,6 +87,7 @@ use editor_view::{
     BodyOverlay, EditorView, FindOverlay, MarkSeverity, RendererMeasurer,
 };
 use extension_box::ExtensionBox;
+use explorer_menu::{Action as ExplorerMenuAction, ExplorerMenu};
 use activity_bar::{Activity, Badges, Section, SideBar};
 use find::{FindBar, FindField};
 use git::{GitAsking, GitBox, GitPanel, GitStatus, GitView};
@@ -122,6 +125,7 @@ use sidebar::{Action as SideBarAction, Row as SideBarRow};
 use status_bar::StatusBar;
 use symbol_panel::{SymbolCommand, SymbolPanel};
 use task::{Task, TaskOutput, TaskPanel, TaskState};
+use tab_menu::{Action as TabMenuAction, TabMenu};
 use workspace_box::{RootBox, RootItem};
 use zoom::Zoom;
 use winit::{
@@ -267,6 +271,10 @@ pub struct NativeApplication {
     explorer_selection: Option<PathBuf>,
     /// The pending create, rename, or delete operation in the Explorer.
     explorer_edit: Option<(ExplorerEdit, RenameBox)>,
+    /// The context menu opened over a file or folder in the Explorer.
+    explorer_menu: Option<ExplorerMenu>,
+    /// The context menu opened over an editor tab.
+    tab_menu: Option<TabMenu>,
     /// The box that asks for the message of a commit, when it is open.
     commit_box: Option<RenameBox>,
     /// The debug adapter, when one is named.
@@ -909,6 +917,8 @@ impl NativeApplication {
             source_control: None,
             explorer_selection: None,
             explorer_edit: None,
+            explorer_menu: None,
+            tab_menu: None,
             commit_box: None,
             debug_adapter: None,
             debug: None,
@@ -4306,6 +4316,20 @@ impl NativeApplication {
             return;
         };
         let size = self.window_size(scale_factor);
+        if let Some(menu) = self.tab_menu.take() {
+            let viewport = Rect::new(0.0, 0.0, size.width, size.height);
+            if let Some(action) = menu.hit(cursor, viewport) {
+                self.run_tab_menu_action(&menu, action);
+            }
+            return;
+        }
+        if let Some(menu) = self.explorer_menu.take() {
+            let viewport = Rect::new(0.0, 0.0, size.width, size.height);
+            if let Some(action) = menu.hit(cursor, viewport) {
+                self.run_explorer_menu_action(&menu, action);
+            }
+            return;
+        }
         let layout = self.window_layout(size);
         // The bar with the activities is on the left of the window: a click
         // there picks the section of the side bar. The status bar is drawn
@@ -4386,6 +4410,121 @@ impl NativeApplication {
         if follow_definition {
             self.request_navigation(NavigationRequest::Definition);
         }
+    }
+
+    /// Opens the context menu of the Explorer row under the pointer.
+    fn press_explorer_context_menu(&mut self, scale_factor: f64) {
+        let Some(cursor) = self.cursor else { return; };
+        let size = self.window_size(scale_factor);
+        let layout = self.window_layout(size);
+        if !matches!(self.sidebar.section, Section::Builtin(Activity::Files))
+            || !layout.sidebar_content().contains(cursor)
+        {
+            self.explorer_menu = None;
+            return;
+        }
+        let rows = self.sidebar_rows(layout.sidebar_content());
+        let Some(row) = sidebar::hit(&rows, cursor) else {
+            self.explorer_menu = None;
+            return;
+        };
+        let path = match &row.action {
+            SideBarAction::OpenFile(path) | SideBarAction::ToggleDirectory(path) => path.clone(),
+            _ => return,
+        };
+        self.explorer_selection = Some(path.clone());
+        self.explorer_menu = Some(ExplorerMenu::new(path, cursor));
+    }
+
+    /// Opens a context menu when the pointer is over an editor tab.
+    fn press_tab_context_menu(&mut self, scale_factor: f64) -> bool {
+        let Some(cursor) = self.cursor else { return false; };
+        let size = self.window_size(scale_factor);
+        let layout = self.window_layout(size);
+        let Some(column) = layout.columns.iter().position(|place| place.tab_bar.contains(cursor)) else {
+            self.tab_menu = None;
+            return false;
+        };
+        let strip = {
+            let Some(renderer) = self.renderer.as_mut() else { return false; };
+            let mut measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
+            let tabs = tabs_of_a_column(&self.tabs, &self.groups, column);
+            let active = front_of_a_column(&self.groups, column);
+            shell::TabStrip::layout(&tabs, active, layout.columns[column].tab_bar, &mut measurer)
+        };
+        let Some(tab) = strip.hit(cursor) else { return false; };
+        self.tab_menu = Some(TabMenu::new(tab, column, cursor));
+        self.explorer_menu = None;
+        true
+    }
+
+    fn run_tab_menu_action(&mut self, menu: &TabMenu, action: TabMenuAction) {
+        let Some(target) = self.tabs.index_of(menu.tab) else { return; };
+        if action == TabMenuAction::Close {
+            self.request_close(target);
+            return;
+        }
+        let held = self.groups.tabs_of(menu.column);
+        let Some(place) = held.iter().position(|index| *index == target) else { return; };
+        let candidates: Vec<TabId> = held.iter().enumerate().filter_map(|(index, tab)| {
+            let close = match action {
+                TabMenuAction::CloseOthers => index != place,
+                TabMenuAction::CloseRight => index > place,
+                TabMenuAction::Close => false,
+            };
+            close.then(|| self.tabs.tabs().get(*tab).map(|tab| tab.id)).flatten()
+        }).collect();
+        self.sync_dirty_flags();
+        if let Some(dirty) = candidates.iter().find(|id| self.tabs.tab(**id).is_some_and(|tab| tab.dirty)) {
+            self.status = Some("有未保存的标签页，请先确认是否保存".to_owned());
+            if let Some(index) = self.tabs.index_of(*dirty) { self.request_close(index); }
+            return;
+        }
+        for tab in candidates { self.close_tab_by_id(tab); }
+    }
+
+    fn handle_tab_menu_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
+        let Some(mut menu) = self.tab_menu.take() else { return false; };
+        match key {
+            Key::Named(NamedKey::Escape) => {}
+            Key::Named(NamedKey::ArrowDown) => { menu.select_next(); self.tab_menu = Some(menu); }
+            Key::Named(NamedKey::ArrowUp) => { menu.select_previous(); self.tab_menu = Some(menu); }
+            Key::Named(NamedKey::Enter) => {
+                let action = menu.selected();
+                self.run_tab_menu_action(&menu, action);
+            }
+            _ => self.tab_menu = Some(menu),
+        }
+        true
+    }
+
+    fn run_explorer_menu_action(&mut self, menu: &ExplorerMenu, action: ExplorerMenuAction) {
+        self.explorer_selection = Some(match action {
+            ExplorerMenuAction::NewFile | ExplorerMenuAction::NewFolder => menu.target_directory().to_path_buf(),
+            ExplorerMenuAction::Rename | ExplorerMenuAction::Delete => menu.path.clone(),
+        });
+        let command = match action {
+            ExplorerMenuAction::NewFile => "newFile",
+            ExplorerMenuAction::NewFolder => "newFolder",
+            ExplorerMenuAction::Rename => "rename",
+            ExplorerMenuAction::Delete => "delete",
+        };
+        self.open_explorer_edit(command);
+    }
+
+    fn handle_explorer_menu_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
+        let Some(mut menu) = self.explorer_menu.take() else { return false; };
+        match key {
+            Key::Named(NamedKey::Escape) => {}
+            Key::Named(NamedKey::ArrowDown) => { menu.select_next(); self.explorer_menu = Some(menu); }
+            Key::Named(NamedKey::ArrowUp) => { menu.select_previous(); self.explorer_menu = Some(menu); }
+            Key::Named(NamedKey::Enter) => {
+                let action = menu.selected();
+                self.run_explorer_menu_action(&menu, action);
+            }
+            _ => self.explorer_menu = Some(menu),
+        }
+        true
     }
 
     /// Handles a click in the strip with the line numbers.
@@ -7057,6 +7196,8 @@ impl NativeApplication {
             || self.git_box.is_some()
             || self.add_folder_box.is_some()
             || self.explorer_edit.is_some()
+            || self.explorer_menu.is_some()
+            || self.tab_menu.is_some()
             || self.remove_root_box.is_some()
             || self.extension_box.is_some()
             || self.extension_pick_box.is_some()
@@ -10052,6 +10193,11 @@ impl ApplicationHandler for NativeApplication {
                         ElementState::Released => self.panes[front_tab(&self.groups)].view.release(),
                     }
                     window.request_redraw();
+                } else if button == MouseButton::Right && state == ElementState::Pressed {
+                    if !self.press_tab_context_menu(window.scale_factor()) {
+                        self.press_explorer_context_menu(window.scale_factor());
+                    }
+                    window.request_redraw();
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -10089,6 +10235,14 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if self.handle_tab_menu_key(&event.logical_key.as_ref()) {
+                    window.request_redraw();
+                    return;
+                }
+                if self.handle_explorer_menu_key(&event.logical_key.as_ref()) {
+                    window.request_redraw();
+                    return;
+                }
                 // While the window is asking a question, it takes every key.
                 if self.handle_prompt_key(&event.logical_key.as_ref()) {
                     window.request_redraw();
@@ -10527,6 +10681,8 @@ impl ApplicationHandler for NativeApplication {
                         expression: self.debug_expression.as_ref().map(|box_| box_.field()),
                         add_folder: self.add_folder_box.as_ref(),
                         explorer_edit: self.explorer_edit.as_ref().map(|(_, box_)| box_),
+                        explorer_menu: self.explorer_menu.as_ref(),
+                        tab_menu: self.tab_menu.as_ref(),
                         remove_root: self.remove_root_box.as_ref(),
                         extension_box: self.extension_box.as_ref(),
                         extension_pick: self.extension_pick_box.as_ref(),
@@ -10756,6 +10912,10 @@ struct Chrome<'a> {
     add_folder: Option<&'a RenameBox>,
     /// The input or confirmation box of an Explorer file operation.
     explorer_edit: Option<&'a RenameBox>,
+    /// The context menu of the selected Explorer entry.
+    explorer_menu: Option<&'a ExplorerMenu>,
+    /// The context menu of an editor tab.
+    tab_menu: Option<&'a TabMenu>,
     /// The box that asks which folder of the workspace is taken out.
     ///
     /// It is a list of the roots of the workspace, and the one that is picked
@@ -11349,6 +11509,13 @@ fn build_scene(
     }
     if let Some(panel) = chrome.quick_open {
         quick_open::draw(&mut scene, viewport, body, panel, &mut ui_measurer);
+    }
+
+    if let Some(menu) = chrome.explorer_menu {
+        explorer_menu::draw(&mut scene, viewport, menu);
+    }
+    if let Some(menu) = chrome.tab_menu {
+        tab_menu::draw(&mut scene, viewport, menu);
     }
 
     // The list of completions floats under the caret. It belongs to the column
