@@ -10897,6 +10897,11 @@ impl ApplicationHandler for NativeApplication {
         {
             window.request_redraw();
         }
+        if self.quick_open.as_mut().is_some_and(|panel| panel.poll_refresh(Instant::now()))
+            && let Some(window) = self.window.as_ref()
+        {
+            window.request_redraw();
+        }
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             std::time::Instant::now() + Duration::from_millis(100),
         ));
