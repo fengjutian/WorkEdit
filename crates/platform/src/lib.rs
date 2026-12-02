@@ -21022,6 +21022,65 @@ mod tests {
     }
 
     #[test]
+    fn a_subdirectory_that_is_clicked_open_stays_open() {
+        let root = scratch_dir("explorer-subdirectory-click");
+        let tools = root.join("tools");
+        let fixtures = tools.join("fixtures");
+        fs::create_dir_all(&fixtures).unwrap();
+        fs::write(fixtures.join("alpha.txt"), "a").unwrap();
+        fs::write(tools.join("run.ps1"), "x").unwrap();
+        fs::write(root.join("README.md"), "#").unwrap();
+        let mut app = NativeApplication::new(None).unwrap();
+        assert!(app.open_project_folder(&root));
+        let panel = app.window_layout(Size::new(1280.0, 800.0)).sidebar_content();
+
+        fn press_row(app: &mut NativeApplication, panel: Rect, path: &Path) {
+            let rows = app.sidebar_rows(panel);
+            let row = rows
+                .iter()
+                .find(|row| row.action == SideBarAction::ToggleDirectory(path.to_path_buf()))
+                .unwrap_or_else(|| panic!("the row of {} is not there", path.display()));
+            let point = Point {
+                x: row.rect.origin.x + 30.0,
+                y: row.rect.origin.y + row.rect.size.height / 2.0,
+            };
+            app.press_the_side_bar(point, panel, &[]);
+        }
+
+        press_row(&mut app, panel, &tools);
+        let rows = app.sidebar_rows(panel);
+        assert!(
+            rows.iter().any(|row| row.action == SideBarAction::ToggleDirectory(fixtures.clone())),
+            "the child directory is shown once its parent is open"
+        );
+
+        press_row(&mut app, panel, &fixtures);
+        assert!(app.tree.as_ref().unwrap().nodes().iter().any(|node| node.path == fixtures && node.expanded));
+        let rows = app.sidebar_rows(panel);
+        assert!(
+            rows.iter().any(|row| row.action == SideBarAction::OpenFile(fixtures.join("alpha.txt"))),
+            "the files of the child directory are shown"
+        );
+
+        // The explorer re-reads the folders it shows about once a second; that
+        // must not close the directory the person just opened.
+        app.explorer_refresh_at = None;
+        eprintln!(
+            "before refresh: {:?}",
+            app.tree.as_ref().unwrap().nodes().iter().map(|n| (n.name.clone(), n.depth, n.expanded)).collect::<Vec<_>>()
+        );
+        app.poll_explorer_tree();
+        eprintln!(
+            "after refresh: {:?}",
+            app.tree.as_ref().unwrap().nodes().iter().map(|n| (n.name.clone(), n.depth, n.expanded)).collect::<Vec<_>>()
+        );
+        assert!(
+            app.tree.as_ref().unwrap().nodes().iter().any(|node| node.path == fixtures && node.expanded),
+            "the directory stays open after the explorer refreshes itself"
+        );
+    }
+
+    #[test]
     fn explorer_copy_move_and_refresh_preserve_open_dirty_files() {
         let root = scratch_dir("explorer-copy-move-sync");
         let source = root.join("from.txt");

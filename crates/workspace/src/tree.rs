@@ -555,27 +555,40 @@ fn find_visible<'a>(
 }
 
 /// Re-reads a node and the expanded directories below it.
+///
+/// The state of the nodes that are still there is carried over: a directory
+/// that was open stays open, and the directories below it keep their state as
+/// well. The state is taken from the children that were there before the
+/// read, **before** they are replaced: a read that replaced the children
+/// first would forget that a directory below the node was open, and the tree
+/// would close itself a moment after it was opened.
 fn refresh_node(worktree: &crate::worktree::Worktree, node: &mut TreeNode, ignored: &[String], first_error: &mut Option<io::Error>) {
+    let mut previous = std::mem::take(&mut node.children);
     match read_children(worktree, &node.path, node.depth + 1, ignored) {
         Ok(mut children) => {
-            // A child that is still there keeps the state it had, so that the
-            // directories the user opened stay open.
             for child in &mut children {
                 if child.kind != NodeKind::Directory {
                     continue;
                 }
-                if let Some(previous) = node
-                    .children
+                let Some(index) = previous
                     .iter()
-                    .find(|previous| previous.name == child.name)
-                    && previous.kind == NodeKind::Directory
-                {
-                    child.expanded = previous.expanded;
+                    .position(|previous| previous.kind == NodeKind::Directory && previous.name == child.name)
+                else {
+                    continue;
+                };
+                let old = previous.swap_remove(index);
+                child.expanded = old.expanded;
+                // The cached children move into the new node so that the
+                // directories below it keep their state when this node is
+                // re-read in the step that follows.
+                if child.expanded {
+                    child.children = old.children;
                 }
             }
             node.children = children;
         }
         Err(error) => {
+            node.children = previous;
             if first_error.is_none() {
                 *first_error = Some(error);
             }
@@ -848,6 +861,26 @@ mod tests {
             names(&tree),
             vec!["src", "later.rs", "new.rs", "old.rs", "top.rs"]
         );
+    }
+
+    #[test]
+    fn refresh_keeps_a_nested_directory_open() {
+        let root = scratch("tree-refresh-nested");
+        let tools = root.join("tools");
+        let fixtures = tools.join("fixtures");
+        fs::create_dir_all(&fixtures).unwrap();
+        write_file(&fixtures.join("alpha.txt"), "a\n");
+
+        let mut tree = FileTree::new(&root);
+        assert!(tree.toggle(&tools));
+        assert!(tree.toggle(&fixtures));
+        assert!(tree.is_expanded(&fixtures));
+
+        tree.refresh().unwrap();
+
+        assert!(tree.is_expanded(&tools), "the parent stays open");
+        assert!(tree.is_expanded(&fixtures), "the child stays open");
+        assert_eq!(names(&tree), vec!["tools", "fixtures", "alpha.txt"]);
     }
 
     #[test]
