@@ -670,6 +670,13 @@ pub struct NativeApplication {
     /// that is told the same title sixty times a second is a window system
     /// that is being wasted.
     last_title: Option<String>,
+    /// When the window was made.
+    ///
+    /// A window that has just been made is drawn again and again for a
+    /// moment: the system throws away the first frames of a window that has
+    /// just been shown, and a window that shows nothing until the mouse
+    /// moves is a window that looks broken.
+    window_made_at: Option<Instant>,
     /// Whether the keyboard is on the activity bar.
     ///
     /// The keyboard is on one thing at a time: the terminal has it, the find
@@ -1147,6 +1154,7 @@ impl NativeApplication {
             settings_path,
             session_path: None,
             last_title: None,
+            window_made_at: None,
             activity_focus: false,
             agent_panel_open: false,
         };
@@ -7887,6 +7895,7 @@ impl NativeApplication {
         window.set_ime_purpose(ImePurpose::Normal);
         window.request_redraw();
 
+        self.window_made_at = Some(Instant::now());
         self.window = Some(window);
         self.renderer = Some(renderer);
         Ok(())
@@ -11438,6 +11447,18 @@ impl ApplicationHandler for NativeApplication {
     /// diagnostics of a file that was opened would only show up when the
     /// user typed something.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // A window that has just been made is drawn again and again for a
+        // moment. The system throws away the frames of a window that is
+        // covered by other windows, and it throws away the first frames of a
+        // window that has just been shown: a window that shows nothing until
+        // the mouse moves over it is a window that looks broken.
+        if self
+            .window_made_at
+            .is_some_and(|made| made.elapsed() < Duration::from_millis(1000))
+            && let Some(window) = self.window.as_ref()
+        {
+            window.request_redraw();
+        }
         // The agent answers on its own thread, so the window has to wake up
         // from time to time to hear what it said. Without this, the panel
         // stays as it was until the user happened to move the mouse.
@@ -11639,6 +11660,16 @@ impl ApplicationHandler for NativeApplication {
                     self.panes[front_tab(&self.groups)].view.release();
                 }
                 window.request_redraw();
+            }
+            WindowEvent::Occluded(occluded) => {
+                // The window is covered by other windows: the system does not
+                // draw it, and what it shows is the picture of the last time
+                // it was in front — or nothing at all, when the frames of
+                // that time were thrown away as well. When the window is in
+                // front again, it is drawn again.
+                if !occluded {
+                    window.request_redraw();
+                }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if button == MouseButton::Left {

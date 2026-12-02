@@ -2,11 +2,12 @@
 //!
 //! There are two kinds of themes here:
 //!
-//! - the theme the editor has always had, **CodeWeaver Dark**, which is a
-//!   very dark window with a blue accent;
 //! - the themes of **VS Code**, which are read from the files of VS Code
 //!   themselves, so that the colors of the editor are the colors VS Code
-//!   has, and a theme file of the world can be used as it is.
+//!   has, and a theme file of the world can be used as it is. The first of
+//!   them, **Dark 2026**, is the theme the editor is drawn with by default;
+//! - the theme the editor has always had, **CodeWeaver Dark**, which is a
+//!   very dark window with a blue accent.
 //!
 //! The files of VS Code are in `vendor/vscode-themes/`, with the license of
 //! VS Code next to them.
@@ -62,9 +63,11 @@ fn vscode(id: &str, label: &str, text: &str) -> Theme {
 /// Every theme the editor knows, in the order they are offered.
 ///
 /// The theme of the editor is the first one: it is the one that is in force
-/// when nothing says otherwise.
+/// when nothing says otherwise. It is the dark theme of VS Code of 2026, the
+/// one the editor is drawn like by default.
 pub fn registry() -> Registry {
     Registry::new(vec![
+        vscode("Dark 2026", "Dark 2026", DARK_2026),
         read_theme(
             "CodeWeaver Dark",
             "CodeWeaver Dark",
@@ -72,10 +75,9 @@ pub fn registry() -> Registry {
             CODEWEAVER_DARK,
             &read_a_file,
         ),
-        vscode("Dark 2026", "Dark 2026", DARK_2026),
-        vscode("Light 2026", "Light 2026", LIGHT_2026),
         vscode("Default Dark Modern", "Dark Modern", DARK_MODERN),
         vscode("Default Dark+", "Dark+", DARK_PLUS),
+        vscode("Light 2026", "Light 2026", LIGHT_2026),
         vscode("Default Light Modern", "Light Modern", LIGHT_MODERN),
         vscode("Default Light+", "Light+", LIGHT_PLUS),
         vscode("Default High Contrast", "Dark High Contrast", HC_BLACK),
@@ -90,7 +92,10 @@ mod tests {
     #[test]
     fn the_theme_of_the_editor_is_the_first_one() {
         let registry = registry();
-        assert_eq!(registry.default_theme().id, "CodeWeaver Dark");
+        assert_eq!(
+            registry.default_theme().id, "Dark 2026",
+            "the editor is drawn like VS Code by default"
+        );
     }
 
     #[test]
@@ -102,7 +107,7 @@ mod tests {
     }
 
     #[test]
-    fn the_theme_of_the_editor_keeps_the_colors_the_editor_has_always_had() {
+    fn codeweaver_dark_keeps_the_colors_the_editor_has_always_had() {
         let registry = registry();
         let theme = registry.by_id("CodeWeaver Dark").expect("the theme is there");
         // The ground of the document is the near black the editor has always
@@ -185,6 +190,6 @@ mod tests {
     #[test]
     fn a_theme_that_is_not_there_is_the_first_one() {
         let registry = registry();
-        assert_eq!(registry.by_id_or_first("No Such Theme").id, "CodeWeaver Dark");
+        assert_eq!(registry.by_id_or_first("No Such Theme").id, "Dark 2026");
     }
 }

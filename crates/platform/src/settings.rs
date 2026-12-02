@@ -1261,7 +1261,7 @@ mod tests {
             max_lines: 50_000,
             max_bytes: 1_000_000,
             trim_trailing_whitespace: false,
-            color_theme: "CodeWeaver Dark".to_owned(),
+            color_theme: "Dark 2026".to_owned(),
         }
     }
 
@@ -1300,15 +1300,18 @@ mod tests {
             panic!("the theme is a list of choices");
         };
         assert_eq!(options.len(), 8);
-        assert_eq!(options[0].value, "CodeWeaver Dark");
         assert_eq!(
-            options[1].value, "Dark 2026",
-            "the dark theme of VS Code of 2026 is offered"
+            options[0].value, "Dark 2026",
+            "the dark theme of VS Code of 2026 is the one the editor is drawn like"
+        );
+        assert_eq!(
+            options[1].value, "CodeWeaver Dark",
+            "the theme of the editor itself is still offered"
         );
         assert_eq!(
             theme.default,
-            Value::Text("CodeWeaver Dark".to_owned()),
-            "the editor keeps its own theme when nothing says otherwise"
+            Value::Text("Dark 2026".to_owned()),
+            "the editor is drawn like VS Code when nothing says otherwise"
         );
     }
 
@@ -1422,7 +1425,7 @@ mod tests {
         page.move_in_choices(1);
         let (id, value) = page.pick_choice().expect("the choice is taken");
         assert_eq!(id, COLOR_THEME);
-        assert_eq!(value, Value::Text("Dark 2026".to_owned()));
+        assert_eq!(value, Value::Text("CodeWeaver Dark".to_owned()));
     }
 
     #[test]

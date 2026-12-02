@@ -25,16 +25,6 @@ const ICON_FONT: &[u8] = include_bytes!("../../../assets/codicons/codicon.ttf");
 /// The name the icon font calls itself by.
 const ICON_FAMILY: &str = "codicon";
 
-/// The time of the day, in milliseconds since the world began.
-///
-/// It is only used by the probes of the startup.
-fn probe_now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.as_secs_f64() * 1000.0)
-        .unwrap_or(0.0)
-}
-
 #[derive(Debug, Error)]
 pub enum RendererError {
     #[error("failed to create the GPU surface: {0}")]
@@ -530,6 +520,10 @@ impl Renderer {
             .await?;
 
         let capabilities = surface.get_capabilities(&adapter);
+        // The surface of the window keeps the sRGB encoding, so the hardware
+        // turns what goes into it into the colour of the screen: the colours
+        // that go in are the linear ones (see `Color::to_linear`), and what
+        // comes out is the colour of the theme, to the bit.
         let format = capabilities
             .formats
             .iter()
@@ -605,11 +599,6 @@ impl Renderer {
         self.config.width = size.width;
         self.config.height = size.height;
         self.surface.configure(&self.device, &self.config);
-        eprintln!(
-            "PROBE resize {:?} at {:.0}ms",
-            size,
-            probe_now()
-        );
     }
 
     pub fn logical_size(&self, scale_factor: f64) -> Size {
@@ -658,12 +647,6 @@ impl Renderer {
         self.prepare_text(scene, scale)?;
 
         let output = self.surface.get_current_texture()?;
-        eprintln!(
-            "PROBE frame texture={:?} config={:?} at {:.0}ms",
-            (output.texture.width(), output.texture.height()),
-            (self.config.width, self.config.height),
-            probe_now()
-        );
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
