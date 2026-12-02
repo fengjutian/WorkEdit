@@ -16,6 +16,8 @@ use codeweaver_dap::protocol::{CompletionItem, LaunchRequest, StackFrame, Variab
 use codeweaver_dap::{AdapterConfig, Client, DapError, DapEvent};
 use codeweaver_text::{Anchor, Buffer};
 
+use crate::theme::Palette;
+
 /// A breakpoint as the adapter is told about it.
 ///
 /// The line the program is to stop at, and what has to be true for it to
@@ -1080,8 +1082,9 @@ pub fn draw_panel(
     size: codeweaver_render::Size,
     height: f32,
     panel: &DebugPanel<'_>,
+    theme: &Palette,
 ) {
-    use codeweaver_render::{Color, Rect, TextFamily, TextStyle};
+    use codeweaver_render::{Rect, TextFamily, TextStyle};
 
     let rect = Rect::new(
         0.0,
@@ -1089,10 +1092,12 @@ pub fn draw_panel(
         size.width,
         height,
     );
-    scene.push_quad(rect, Color::rgb(0.055, 0.063, 0.082), viewport);
+    // The ground of the panel.
+    scene.push_quad(rect, theme.window.panel_background, viewport);
+    // The line of the border at the top of it.
     scene.push_quad(
         Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),
-        Color::rgb(0.16, 0.18, 0.22),
+        theme.window.panel_border,
         viewport,
     );
 
@@ -1108,7 +1113,7 @@ pub fn draw_panel(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.72, 0.78, 0.88),
+            color: theme.window.text_quiet,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::SansSerif,
@@ -1131,7 +1136,7 @@ pub fn draw_panel(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.60, 0.65, 0.74),
+                color: theme.window.text_muted,
                 font_size: 13.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
@@ -1150,7 +1155,7 @@ pub fn draw_panel(
                         3.0,
                         ROW_HEIGHT - 4.0,
                     ),
-                    Color::rgb(0.30, 0.58, 0.96),
+                    theme.window.focus_border,
                     viewport,
                 );
             }
@@ -1164,7 +1169,7 @@ pub fn draw_panel(
                 ),
                 TextStyle {
                     clip: viewport,
-                    color: Color::rgb(0.74, 0.80, 0.70),
+                    color: theme.window.text_soft,
                     font_size: 13.0,
                     line_height: 18.0,
                     family: TextFamily::SansSerif,
@@ -1186,7 +1191,7 @@ pub fn draw_panel(
                 ),
                 TextStyle {
                     clip: viewport,
-                    color: Color::rgb(0.52, 0.57, 0.66),
+                    color: theme.window.description_foreground,
                     font_size: 13.0,
                     line_height: 18.0,
                     family: TextFamily::SansSerif,
@@ -1210,7 +1215,7 @@ pub fn draw_panel(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.60, 0.65, 0.74),
+                color: theme.window.text_muted,
                 font_size: 13.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
@@ -1227,7 +1232,7 @@ pub fn draw_panel(
                 ),
                 TextStyle {
                     clip: viewport,
-                    color: Color::rgb(0.52, 0.57, 0.66),
+                    color: theme.window.description_foreground,
                     font_size: 13.0,
                     line_height: 18.0,
                     family: TextFamily::SansSerif,
@@ -1247,7 +1252,7 @@ pub fn draw_panel(
                     ),
                     TextStyle {
                         clip: viewport,
-                        color: Color::rgb(0.82, 0.86, 0.92),
+                        color: theme.window.text_soft,
                         font_size: 13.0,
                         line_height: 18.0,
                         family: TextFamily::SansSerif,
@@ -1267,7 +1272,7 @@ pub fn draw_panel(
                     ),
                     TextStyle {
                         clip: viewport,
-                        color: Color::rgb(0.52, 0.57, 0.66),
+                        color: theme.window.description_foreground,
                         font_size: 13.0,
                         line_height: 18.0,
                         family: TextFamily::SansSerif,
@@ -1294,7 +1299,7 @@ pub fn draw_panel(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.62, 0.67, 0.76),
+                color: theme.window.text_muted,
                 font_size: 13.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,

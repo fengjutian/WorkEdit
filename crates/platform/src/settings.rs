@@ -35,8 +35,6 @@ const CATEGORY_TITLES: &[(&str, &str)] = &[
 
 /// The name of the setting that says how big the text is.
 pub const FONT_SIZE: &str = "editor.fontSize";
-/// The name of the setting that says how the caret is drawn.
-pub const CURSOR_STYLE: &str = "editor.cursorStyle";
 /// The name of the setting that says how many lines of a file are highlighted.
 pub const MAX_LINES: &str = "editor.maxTokenizationLineLength";
 /// The name of the setting that says how big a file may be to be highlighted.
@@ -44,6 +42,8 @@ pub const MAX_BYTES: &str = "editor.maxTokenizationFileSize";
 /// The name of the setting that says whether the spaces at the end of a line
 /// are taken away when the file is saved.
 pub const TRIM_TRAILING_WHITESPACE: &str = "files.trimTrailingWhitespace";
+/// The name of the setting that says which theme the editor is drawn with.
+pub const COLOR_THEME: &str = "workbench.colorTheme";
 
 /// Where the changes of the settings go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,12 +228,10 @@ impl Setting {
 ///
 /// The catalog is built from these: a setting that is not in the list does
 /// not exist, and a setting that is in the list shows what it is now.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Values {
     /// How big the text is, in pixels.
     pub font_size: f64,
-    /// How the caret is drawn.
-    pub cursor_style: &'static str,
     /// How many lines of a file are still highlighted.
     pub max_lines: usize,
     /// How big a file may be to be highlighted, in bytes.
@@ -241,29 +239,34 @@ pub struct Values {
     /// Whether the spaces at the end of a line are taken away when a file is
     /// saved.
     pub trim_trailing_whitespace: bool,
+    /// The id of the theme the editor is drawn with.
+    pub color_theme: String,
 }
 
-/// The styles the caret can be drawn in.
-///
-/// The names are the names VS Code uses, so that the file of the settings
-/// means the same thing in both editors.
-pub const CURSOR_STYLES: [&str; 3] = ["line", "block", "underline"];
-
-/// The names the styles are shown with.
-pub fn cursor_style_title(style: &str) -> &'static str {
-    match style {
-        "block" => "块",
-        "underline" => "下划线",
-        _ => "线",
-    }
-}
-
-/// The settings the editor has.
-///
+/// The settings the editor has.///
 /// Only the settings that really do something are here: a setting that does
 /// nothing is a lie the editor tells the person.
 pub fn catalog(values: &Values) -> Vec<Setting> {
+    let themes = crate::theme::builtin::registry();
     vec![
+        Setting {
+            id: COLOR_THEME,
+            title: "颜色主题",
+            description: "编辑器窗口和文档文字的颜色。",
+            category: "general",
+            control: Control::Choice {
+                options: themes
+                    .all()
+                    .iter()
+                    .map(|theme| Choice {
+                        value: theme.id.clone(),
+                        title: theme.label.clone(),
+                    })
+                    .collect(),
+                value: values.color_theme.clone(),
+            },
+            default: Value::Text(themes.default_theme().id.clone()),
+        },
         Setting {
             id: TRIM_TRAILING_WHITESPACE,
             title: "保存时删除行尾空格",
@@ -286,23 +289,6 @@ pub fn catalog(values: &Values) -> Vec<Setting> {
                 step: 1.0,
             },
             default: Value::Number(14.0),
-        },
-        Setting {
-            id: CURSOR_STYLE,
-            title: "光标样式",
-            description: "光标的样子：一条线、一个块，或者一条下划线。",
-            category: "text",
-            control: Control::Choice {
-                options: CURSOR_STYLES
-                    .iter()
-                    .map(|style| Choice {
-                        value: (*style).to_owned(),
-                        title: cursor_style_title(style).to_owned(),
-                    })
-                    .collect(),
-                value: values.cursor_style.to_owned(),
-            },
-            default: Value::Text("line".to_owned()),
         },
         Setting {
             id: MAX_LINES,
@@ -503,6 +489,16 @@ impl Page {
         }
         let next = self.selected as isize + delta;
         self.selected = next.clamp(0, count - 1) as usize;
+    }
+
+    /// Puts the pick on the row that is named.
+    pub fn select(&mut self, row: usize) {
+        let count = self.visible().len();
+        if count == 0 {
+            self.selected = 0;
+            return;
+        }
+        self.selected = row.min(count - 1);
     }
 
     /// The list of choices that is open, when one is open.
@@ -1253,10 +1249,10 @@ mod tests {
     fn values() -> Values {
         Values {
             font_size: 14.0,
-            cursor_style: "line",
             max_lines: 50_000,
             max_bytes: 1_000_000,
             trim_trailing_whitespace: false,
+            color_theme: "CodeWeaver Dark".to_owned(),
         }
     }
 
@@ -1264,13 +1260,42 @@ mod tests {
     fn the_catalog_holds_the_settings_the_editor_has() {
         let settings = catalog(&values());
         assert!(settings.iter().any(|setting| setting.id == FONT_SIZE));
-        assert!(settings.iter().any(|setting| setting.id == CURSOR_STYLE));
         assert!(settings.iter().any(|setting| setting.id == MAX_LINES));
         assert!(settings.iter().any(|setting| setting.id == MAX_BYTES));
         assert!(
             settings
                 .iter()
                 .any(|setting| setting.id == TRIM_TRAILING_WHITESPACE)
+        );
+        assert!(settings.iter().any(|setting| setting.id == COLOR_THEME));
+    }
+
+    /// Puts the pick on the setting with this name.
+    fn select(page: &mut Page, id: &str) {
+        let row = page
+            .visible()
+            .iter()
+            .position(|index| page.settings()[*index].id == id)
+            .unwrap_or_else(|| panic!("the setting {id} is not in the list"));
+        page.select(row);
+    }
+
+    #[test]
+    fn the_theme_is_one_of_the_themes_the_editor_has() {
+        let settings = catalog(&values());
+        let theme = settings
+            .iter()
+            .find(|setting| setting.id == COLOR_THEME)
+            .expect("the theme is in the list");
+        let Control::Choice { options, .. } = &theme.control else {
+            panic!("the theme is a list of choices");
+        };
+        assert_eq!(options.len(), 6);
+        assert_eq!(options[0].value, "CodeWeaver Dark");
+        assert_eq!(
+            theme.default,
+            Value::Text("CodeWeaver Dark".to_owned()),
+            "the editor keeps its own theme when nothing says otherwise"
         );
     }
 
@@ -1286,24 +1311,6 @@ mod tests {
             .expect("the size is in the list");
         assert_eq!(font.control.value(), Value::Number(18.0));
         assert!(font.is_changed(), "18 is not the usual size");
-    }
-
-    #[test]
-    fn a_list_of_choices_shows_the_name_and_keeps_the_value() {
-        let settings = catalog(&Values {
-            cursor_style: "block",
-            ..values()
-        });
-        let caret = settings
-            .iter()
-            .find(|setting| setting.id == CURSOR_STYLE)
-            .expect("the style is in the list");
-        assert_eq!(caret.control.value(), Value::Text("block".to_owned()));
-        let Control::Choice { options, .. } = &caret.control else {
-            panic!("the style is a list of choices");
-        };
-        assert_eq!(options[0].value, "line");
-        assert_eq!(options[0].title, "线");
     }
 
     #[test]
@@ -1357,6 +1364,7 @@ mod tests {
     #[test]
     fn a_switch_is_flipped_and_says_what_it_is_now() {
         let mut page = Page::new(catalog(&values()));
+        select(&mut page, TRIM_TRAILING_WHITESPACE);
         let (id, value) = page.toggle_selected().expect("the switch is flipped");
         assert_eq!(id, TRIM_TRAILING_WHITESPACE);
         assert_eq!(value, Value::Flag(true));
@@ -1369,7 +1377,7 @@ mod tests {
     #[test]
     fn a_number_stays_inside_its_range() {
         let mut page = Page::new(catalog(&values()));
-        page.move_selection(1);
+        select(&mut page, FONT_SIZE);
         assert!(page.change_number(-1).is_some());
         assert_eq!(page.value_of(FONT_SIZE), Some(Value::Number(13.0)));
         for _ in 0..50 {
@@ -1389,18 +1397,18 @@ mod tests {
     #[test]
     fn the_list_of_choices_opens_and_the_choice_is_taken() {
         let mut page = Page::new(catalog(&values()));
-        page.move_selection(2);
-        assert!(page.open_choices(), "the style is a list of choices");
+        select(&mut page, COLOR_THEME);
+        assert!(page.open_choices(), "the theme is a list of choices");
         page.move_in_choices(1);
         let (id, value) = page.pick_choice().expect("the choice is taken");
-        assert_eq!(id, CURSOR_STYLE);
-        assert_eq!(value, Value::Text("block".to_owned()));
-        assert_eq!(page.value_of(CURSOR_STYLE), Some(Value::Text("block".to_owned())));
+        assert_eq!(id, COLOR_THEME);
+        assert_eq!(value, Value::Text("Default Dark Modern".to_owned()));
     }
 
     #[test]
     fn a_setting_that_is_not_a_list_has_no_list_to_open() {
         let mut page = Page::new(catalog(&values()));
+        select(&mut page, FONT_SIZE);
         assert!(!page.open_choices());
     }
 

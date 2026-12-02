@@ -9,8 +9,10 @@
 //! The panel is a modal: it covers the window, the way the settings panel
 //! does, and it takes the keys while it is open.
 
-use codeweaver_render::{Color, FrameScene, Rect, Size, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Rect, Size, TextFamily, TextStyle};
 use winit::keyboard::{Key, NamedKey};
+
+use crate::theme::Palette;
 
 /// The height of one line of the panel.
 const ROW_HEIGHT: f32 = 22.0;
@@ -172,8 +174,10 @@ pub fn draw(
     size: Size,
     panel: &DeveloperPanel,
     lines: &[Line],
+    theme: &Palette,
 ) {
-    scene.push_quad(viewport, Color::rgb(0.02, 0.03, 0.05), viewport);
+    // The cover over the window.
+    scene.push_quad(viewport, theme.window.panel_background, viewport);
 
     let visible = visible_rows(size);
     let width = (size.width * 0.72).clamp(520.0, 960.0);
@@ -184,7 +188,9 @@ pub fn draw(
         width,
         height,
     );
-    scene.push_quad(box_rect, Color::rgb(0.13, 0.15, 0.20), viewport);
+    // The ground of the box.
+    scene.push_quad(box_rect, theme.window.widget_background, viewport);
+    // The line of the accent at the top of it.
     scene.push_quad(
         Rect::new(
             box_rect.origin.x,
@@ -192,7 +198,7 @@ pub fn draw(
             box_rect.size.width,
             3.0,
         ),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
     scene.push_text(
@@ -205,7 +211,7 @@ pub fn draw(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.90, 0.92, 0.96),
+            color: theme.window.panel_title_active_foreground,
             font_size: 16.0,
             line_height: 22.0,
             family: TextFamily::SansSerif,
@@ -217,10 +223,10 @@ pub fn draw(
     for (index, line) in lines.iter().skip(start).take(visible).enumerate() {
         let y = box_rect.origin.y + HEADER + index as f32 * ROW_HEIGHT;
         let color = match line.kind {
-            LineKind::Section => Color::rgb(0.60, 0.65, 0.74),
-            LineKind::Text => Color::rgb(0.82, 0.86, 0.92),
-            LineKind::Warning => Color::rgb(0.95, 0.68, 0.25),
-            LineKind::Good => Color::rgb(0.42, 0.78, 0.56),
+            LineKind::Section => theme.window.text_muted,
+            LineKind::Text => theme.window.text_soft,
+            LineKind::Warning => theme.window.warning_foreground,
+            LineKind::Good => theme.window.success_foreground,
         };
         let font_size = if line.kind == LineKind::Section {
             14.0
@@ -256,7 +262,7 @@ pub fn draw(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.52, 0.57, 0.66),
+            color: theme.window.description_foreground,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::SansSerif,

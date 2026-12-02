@@ -30,7 +30,7 @@ pub mod builtin;
 pub mod parse;
 pub mod scopes;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use codeweaver_render::Color;
 use codeweaver_syntax::HighlightKind;
@@ -302,7 +302,7 @@ impl Text {
     /// TextMate, and the scopes are turned into the kinds of the editor
     /// before they get here. A kind that no scope of the theme said anything
     /// about keeps the color the editor has always given it.
-    pub fn from_colors(colors: &BTreeMap<HighlightKind, Color>, window: &Window) -> Text {
+    pub fn from_colors(colors: &HashMap<HighlightKind, Color>, window: &Window) -> Text {
         let color = |kind: HighlightKind, default: Color| {
             colors.get(&kind).copied().unwrap_or(default)
         };

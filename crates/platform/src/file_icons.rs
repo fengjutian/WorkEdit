@@ -13,6 +13,7 @@ use std::path::Path;
 use codeweaver_render::{Color, FrameScene, Rect};
 
 use crate::icons;
+use crate::theme::Palette;
 
 /// The size of the mark.
 pub const SIZE: f32 = 10.0;
@@ -75,15 +76,21 @@ impl Kind {
 /// The colour of the mark of a kind.
 ///
 /// Every kind has a colour of its own, so that the kinds can be told apart
-/// without reading the names.
-pub fn color_of(kind: Kind) -> Color {
+/// without reading the names. The colours are the ones the theme gives.
+pub fn color_of(kind: Kind, theme: &Palette) -> Color {
     match kind {
-        Kind::Code => Color::rgb(0.36, 0.64, 0.95),
-        Kind::Setting => Color::rgb(0.95, 0.70, 0.30),
-        Kind::Text => Color::rgb(0.44, 0.78, 0.56),
-        Kind::Picture => Color::rgb(0.82, 0.50, 0.86),
-        Kind::Workspace => Color::rgb(0.40, 0.78, 0.80),
-        Kind::Other => Color::rgb(0.55, 0.59, 0.67),
+        // The mark of a file of code.
+        Kind::Code => theme.window.file_icon_code,
+        // The mark of a setting.
+        Kind::Setting => theme.window.file_icon_setting,
+        // The mark of a piece of text.
+        Kind::Text => theme.window.file_icon_text,
+        // The mark of a picture.
+        Kind::Picture => theme.window.file_icon_picture,
+        // The mark of the file that names the folders of a project.
+        Kind::Workspace => theme.window.file_icon_workspace,
+        // The mark of a file the editor does not know.
+        Kind::Other => theme.window.file_icon_other,
     }
 }
 
@@ -93,8 +100,8 @@ pub fn color_of(kind: Kind) -> Color {
 /// marks in it for a file of code, a gear for a setting, a sheet of lines for
 /// a piece of text, a picture mark for a picture and a plain sheet for a file
 /// the editor does not know.
-pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, kind: Kind) {
-    let color = color_of(kind);
+pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, kind: Kind, theme: &Palette) {
+    let color = color_of(kind, theme);
     icons::draw(scene, viewport, rect, icon_of(kind), color);
 }
 
@@ -113,6 +120,15 @@ pub fn icon_of(kind: Kind) -> icons::Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The colors of the window, as the default theme gives them.
+    fn theme() -> Palette {
+        let window = crate::theme::Window::from_colors(&std::collections::BTreeMap::new());
+        Palette {
+            text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+            window,
+        }
+    }
 
     /// The kind of a file with the given name.
     fn kind_of(name: &str) -> Kind {
@@ -158,7 +174,11 @@ mod tests {
         ];
         for (index, kind) in kinds.iter().enumerate() {
             for other in kinds.iter().skip(index + 1) {
-                assert_ne!(color_of(*kind), color_of(*other), "the colours differ");
+                assert_ne!(
+                    color_of(*kind, &theme()),
+                    color_of(*other, &theme()),
+                    "the colours differ"
+                );
             }
         }
     }
@@ -177,7 +197,7 @@ mod tests {
             Kind::Other,
         ] {
             let before = scene.glyph_runs.len();
-            draw(&mut scene, viewport, rect, kind);
+            draw(&mut scene, viewport, rect, kind, &theme());
             assert_eq!(scene.glyph_runs.len(), before + 1, "the mark is drawn");
             assert_eq!(
                 scene.glyph_runs[before].family,
@@ -201,7 +221,7 @@ mod tests {
             Kind::Other,
         ] {
             let mut scene = FrameScene::default();
-            draw(&mut scene, viewport, rect, kind);
+            draw(&mut scene, viewport, rect, kind, &theme());
             let glyph: Vec<String> = scene
                 .glyph_runs
                 .iter()

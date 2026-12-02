@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Point, Rect, TextFamily, TextStyle};
+
+use crate::theme::Palette;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -90,18 +92,26 @@ fn menu_rect(menu: &ExplorerMenu, viewport: Rect) -> Rect {
     Rect::new(x, y, width, height)
 }
 
-pub fn draw(scene: &mut FrameScene, viewport: Rect, menu: &ExplorerMenu) {
+pub fn draw(scene: &mut FrameScene, viewport: Rect, menu: &ExplorerMenu, theme: &Palette) {
     let rect = menu_rect(menu, viewport);
-    scene.push_overlay_quad(rect, Color::rgb(0.10, 0.11, 0.14), viewport);
-    scene.push_overlay_quad(Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0), Color::rgb(0.25, 0.27, 0.32), viewport);
+    // The ground of the menu: it opens over the tree of files, so it is a
+    // block of colour of its own.
+    scene.push_overlay_quad(rect, theme.window.menu_background, viewport);
+    // The line along the top of the menu.
+    scene.push_overlay_quad(
+        Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),
+        theme.window.menu_border,
+        viewport,
+    );
     for (index, action) in menu.actions.iter().enumerate() {
         let row = Rect::new(rect.origin.x + 4.0, rect.origin.y + 4.0 + index as f32 * 25.0, rect.size.width - 8.0, 25.0);
         if index == menu.selected {
-            scene.push_overlay_quad(row, Color::rgb(0.18, 0.31, 0.48), rect);
+            // The thing that is picked is the one that stands out.
+            scene.push_overlay_quad(row, theme.window.menu_selection_background, rect);
         }
         scene.push_overlay_text(action.label(), Rect::new(row.origin.x + 10.0, row.origin.y + 3.0, row.size.width - 20.0, 20.0), TextStyle {
             clip: rect,
-            color: Color::rgb(0.86, 0.88, 0.92),
+            color: theme.window.menu_foreground,
             font_size: 13.0,
             line_height: 19.0,
             family: TextFamily::SansSerif,

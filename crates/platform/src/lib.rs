@@ -262,6 +262,12 @@ pub struct NativeApplication {
     workspace: Workspace,
     /// The last save or load error, shown in the status line.
     status: Option<String>,
+    /// The theme the window is drawn with.
+    ///
+    /// The colors of the window come from it: a theme says what every
+    /// part of the window looks like, so that the look of the editor
+    /// can be changed without touching the code.
+    theme: theme::Theme,
     /// How to start the agent endpoint, when it is configured explicitly.
     endpoint: Option<EndpointSettings>,
     /// Where the mouse is, in logical pixels.
@@ -1091,6 +1097,7 @@ impl NativeApplication {
             rename_box: None,
             command_box: None,
             commands,
+            theme: theme::builtin::registry().default_theme().clone(),
             palette: None,
             dev,
             dev_log,
@@ -11807,6 +11814,7 @@ impl ApplicationHandler for NativeApplication {
                     &columns,
                     &self.input,
                     Chrome {
+                        theme: &self.theme.palette,
                         replace_review: self.replace_review.as_ref(),
                         bottom_tab,
                         problems: &problems,
@@ -12002,6 +12010,8 @@ fn keybinding_text<T: AsRef<str>>(modifiers: ModifiersState, key: &Key<T>) -> Op
 
 /// The parts of the frame that are not the text body.
 struct Chrome<'a> {
+    /// The colors of the window, from the theme that is in force.
+    theme: &'a theme::Palette,
     replace_review: Option<&'a ReplaceReview>,
     bottom_tab: Option<BottomTab>,
     problems: &'a [SideBarRow],
@@ -12218,6 +12228,7 @@ fn push_the_chrome_of_a_column(
     active: usize,
     crumbs: &[breadcrumbs::Crumb],
     ui_measurer: &mut RendererMeasurer,
+    theme: &theme::Palette,
 ) {
     let strip = shell::TabStrip::layout(tabs, active, layout.tab_bar, ui_measurer);
     push_tab_bar(scene, viewport, layout.tab_bar, &strip.items);
@@ -12225,7 +12236,7 @@ fn push_the_chrome_of_a_column(
     // The path of the file that is on screen is above the text: it says where
     // the person is, and every piece of it is a place that can be clicked.
     let pieces = breadcrumbs::strip(layout.breadcrumbs, crumbs, ui_measurer);
-    breadcrumbs::draw(scene, viewport, layout.breadcrumbs, &pieces);
+    breadcrumbs::draw(scene, viewport, layout.breadcrumbs, &pieces, theme);
 }
 
 /// Draws the text of one column: the ground, the line numbers, the map and
@@ -12240,6 +12251,7 @@ fn push_the_text_of_a_column(
     breakpoints: &[BreakpointMark],
     input: &TextInputState,
     measurer: &mut RendererMeasurer,
+    theme: &theme::Palette,
 ) {
     let body = layout.body;
     // The view has to know which regions are folded: the lines of a folded
@@ -12297,6 +12309,7 @@ fn push_the_text_of_a_column(
         view.zoom().gutter_font_size(),
         view.zoom().line_height(),
         measurer,
+        theme,
     );
 
     // The map of the whole document is on the right of the text. A column
@@ -12305,7 +12318,15 @@ fn push_the_text_of_a_column(
     let visible_lines = ((body.size.height / view.zoom().line_height()).floor() as usize).max(1);
     if let Some(minimap) = layout.minimap {
         let map = view.minimap(editor.buffer());
-        minimap::draw(scene, viewport, minimap, map, first_line, visible_lines);
+        minimap::draw(
+            scene,
+            viewport,
+            minimap,
+            map,
+            first_line,
+            visible_lines,
+            theme,
+        );
     }
 
     view.draw(
@@ -12422,6 +12443,10 @@ fn build_scene(
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
     let mut scene = FrameScene::default();
 
+    // The colors of the window come from the theme that is in force:
+    // every part of the window is drawn with them.
+    let theme = chrome.theme;
+
     if let Some(review) = chrome.replace_review {
         draw_replace_review(&mut scene, viewport, review);
         return scene;
@@ -12457,7 +12482,7 @@ fn build_scene(
     // settings do.
     if let Some(palette) = chrome.palette {
         let mut ui_measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
-        command_palette::draw(&mut scene, viewport, palette, &mut ui_measurer);
+        command_palette::draw(&mut scene, viewport, palette, &mut ui_measurer, theme);
         return scene;
     }
 
@@ -12466,7 +12491,7 @@ fn build_scene(
     // behind the list is not what they are reading.
     if let Some(picker) = chrome.launch {
         let mut ui_measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
-        launch::draw(&mut scene, viewport, size, picker, &mut ui_measurer);
+        launch::draw(&mut scene, viewport, size, picker, &mut ui_measurer, theme);
         return scene;
     }
 
@@ -12500,7 +12525,7 @@ fn build_scene(
         && chrome.sidebar.section != Section::Builtin(Activity::Search)
     {
         let mut ui_measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
-        search::draw_panel(&mut scene, viewport, size, panel, &mut ui_measurer);
+        search::draw_panel(&mut scene, viewport, size, panel, &mut ui_measurer, theme);
         return scene;
     }
 
@@ -12539,6 +12564,7 @@ fn build_scene(
                 column.active,
                 &pane.crumbs,
                 &mut ui_measurer,
+                theme,
             );
         }
     }
@@ -12584,6 +12610,7 @@ fn build_scene(
                 &column.breakpoints,
                 input,
                 &mut measurer,
+                theme,
             );
         }
         // The lines between the columns: the eye needs to know where one
@@ -12619,6 +12646,7 @@ fn build_scene(
         viewport,
         layout.menu_bar,
         chrome.app_menu.map(|menu| menu.index()),
+        theme,
     );
 
     // The bar with the activities is on the left of the window, and the
@@ -12635,8 +12663,8 @@ fn build_scene(
         chrome.extension_views,
     );
     if layout.activity_bar.size.width > 0.0 {
-        activity_bar::draw(&mut scene, viewport, layout.activity_bar, &bar.items);
-        activity_bar::draw_settings(&mut scene, viewport, layout.activity_bar);
+        activity_bar::draw(&mut scene, viewport, layout.activity_bar, &bar.items, theme);
+        activity_bar::draw_settings(&mut scene, viewport, layout.activity_bar, theme);
     }
     if chrome.sidebar.is_open() && layout.sidebar.size.width > 0.0 {
         // The buttons of the title bar are laid out here: the measurer of the
@@ -12655,6 +12683,7 @@ fn build_scene(
             &buttons,
             chrome.sidebar_rows,
             &mut ui_measurer,
+            theme,
         );
     }
 
@@ -12665,6 +12694,7 @@ fn build_scene(
         layout.status_bar,
         &chrome.status,
         &mut ui_measurer,
+        theme,
     );
 
     // The question the window is asking is drawn last, over everything.
@@ -12710,10 +12740,18 @@ fn build_scene(
 
     // The panel that lists the symbols floats over the body as well.
     if let Some(panel) = chrome.symbol_panel {
-        symbol_panel::draw_panel(&mut scene, viewport, size, body, panel, &mut ui_measurer);
+        symbol_panel::draw_panel(
+            &mut scene,
+            viewport,
+            size,
+            body,
+            panel,
+            &mut ui_measurer,
+            theme,
+        );
     }
     if let Some(panel) = chrome.quick_open {
-        quick_open::draw(&mut scene, viewport, body, panel, &mut ui_measurer);
+        quick_open::draw(&mut scene, viewport, body, panel, &mut ui_measurer, theme);
     }
 
     if let Some(menu) = chrome.explorer_menu {
@@ -12773,7 +12811,16 @@ fn build_scene(
         let body = bottom_panel::content(panel);
         scene.push_quad(body, Color::rgb(0.055, 0.063, 0.082), viewport);
         match tab {
-            BottomTab::Problems => sidebar::draw_rows(&mut scene, body, body, chrome.problems, &mut ui_measurer),
+            BottomTab::Problems => {
+                sidebar::draw_rows(
+                    &mut scene,
+                    body,
+                    body,
+                    chrome.problems,
+                    &mut ui_measurer,
+                    theme,
+                )
+            }
             BottomTab::Output | BottomTab::Terminal => {
                 if let Some(task) = chrome.task_panel {
                     push_task_panel(&mut scene, size, body.size.height, &task, &mut ui_measurer);
@@ -12814,6 +12861,7 @@ fn build_scene(
             layout.menu_bar,
             menu,
             &mut ui_measurer,
+            theme,
         );
     }
 

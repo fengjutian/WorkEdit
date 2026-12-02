@@ -18,59 +18,14 @@ use codeweaver_ui::{
 
 use crate::folding::{Folded, hidden_lines};
 use crate::minimap::Minimap;
+use crate::theme::Palette;
 use crate::zoom::Zoom;
 
 /// The width of the caret.
 const CARET_WIDTH: f32 = 2.0;
 
-/// The color of the text.
-const TEXT_COLOR: Color = Color::rgb(0.88, 0.90, 0.94);
-/// The color of the selected text.
-const SELECTION_COLOR: Color = Color::rgb(0.20, 0.33, 0.55);
-/// The color of the caret.
-const CARET_COLOR: Color = Color::rgb(0.30, 0.58, 0.96);
-/// The color of a match that the find bar found.
-const MATCH_COLOR: Color = Color::rgb(0.34, 0.29, 0.10);
-/// The color of the match that the find bar is on.
-const CURRENT_MATCH_COLOR: Color = Color::rgb(0.58, 0.46, 0.11);
-/// The color of the bracket that goes with the one next to the caret.
-const BRACKET_COLOR: Color = Color::rgb(0.10, 0.45, 0.42);
-/// The color of the line the caret is on.
-///
-/// It is a little lighter than the body and much quieter than the selection:
-/// the eye finds the line without the line becoming a thing of its own.
-const CURRENT_LINE_COLOR: Color = Color::rgb(0.020, 0.023, 0.029);
-/// The color of the lines that show the indentation.
-const INDENT_GUIDE_COLOR: Color = Color::rgb(0.047, 0.052, 0.063);
 /// How many spaces one step of the indentation is.
 const INDENT_STEP: usize = 4;
-/// The color of the dot that stands for the text that is folded away.
-const FOLDED_COLOR: Color = Color::rgb(0.52, 0.58, 0.68);
-
-/// The color that a kind of text is drawn in.
-///
-/// The colors are the ones of a dark theme: the text stays readable, and the
-/// kinds that are worth noticing are the ones that stand out.
-pub fn highlight_color(kind: HighlightKind) -> Color {
-    match kind {
-        HighlightKind::Keyword => Color::rgb(0.76, 0.36, 0.90),
-        HighlightKind::Function => Color::rgb(0.40, 0.72, 0.98),
-        HighlightKind::Type => Color::rgb(0.32, 0.80, 0.72),
-        HighlightKind::String => Color::rgb(0.68, 0.82, 0.42),
-        HighlightKind::Number => Color::rgb(0.92, 0.70, 0.38),
-        HighlightKind::Comment => Color::rgb(0.42, 0.47, 0.56),
-        HighlightKind::Operator => Color::rgb(0.74, 0.78, 0.86),
-        HighlightKind::Punctuation => Color::rgb(0.60, 0.65, 0.74),
-        HighlightKind::Constant => Color::rgb(0.92, 0.70, 0.38),
-        HighlightKind::Variable => TEXT_COLOR,
-        HighlightKind::Property => Color::rgb(0.52, 0.78, 0.86),
-        HighlightKind::Constructor => Color::rgb(0.40, 0.72, 0.98),
-        HighlightKind::Label => Color::rgb(0.52, 0.78, 0.86),
-        HighlightKind::Escape => Color::rgb(0.92, 0.70, 0.38),
-        HighlightKind::Attribute => Color::rgb(0.72, 0.62, 0.95),
-        HighlightKind::Module => Color::rgb(0.32, 0.80, 0.72),
-    }
-}
 
 /// A piece of a line, with the kind of text in it.
 struct Piece {
@@ -108,12 +63,12 @@ pub struct DiagnosticAnnotation {
 }
 
 /// The color of the line under a thing the server found wrong.
-fn mark_color(severity: MarkSeverity) -> Color {
+fn mark_color(severity: MarkSeverity, theme: &Palette) -> Color {
     match severity {
-        MarkSeverity::Error => Color::rgb(0.75, 0.10, 0.10),
-        MarkSeverity::Warning => Color::rgb(0.85, 0.55, 0.10),
-        MarkSeverity::Information => Color::rgb(0.20, 0.60, 0.85),
-        MarkSeverity::Hint => Color::rgb(0.45, 0.70, 0.45),
+        MarkSeverity::Error => theme.window.editor_error_foreground,
+        MarkSeverity::Warning => theme.window.editor_warning_foreground,
+        MarkSeverity::Information => theme.window.editor_info_foreground,
+        MarkSeverity::Hint => theme.window.editor_hint_foreground,
     }
 }
 
@@ -535,6 +490,7 @@ impl EditorView {
         body: Rect,
         overlay: BodyOverlay<'_>,
         measurer: &mut dyn TextMeasurer,
+        theme: &Palette,
     ) {
         let clip = body;
         let find = overlay.find;
@@ -542,9 +498,9 @@ impl EditorView {
 
         for (index, range) in find.matches.iter().enumerate() {
             let color = if Some(index) == find.current {
-                CURRENT_MATCH_COLOR
+                theme.window.editor_find_match_highlight_background
             } else {
-                MATCH_COLOR
+                theme.window.editor_find_match_background
             };
             for rect in selection_rects(&self.layout, range.start.0..range.end.0) {
                 scene.push_quad(
@@ -570,7 +526,7 @@ impl EditorView {
                         rect.width,
                         rect.height,
                     ),
-                    SELECTION_COLOR,
+                    theme.window.editor_selection_background,
                     clip,
                 );
             }
@@ -588,7 +544,7 @@ impl EditorView {
                         rect.width,
                         rect.height,
                     ),
-                    BRACKET_COLOR,
+                    theme.window.editor_bracket_match_background,
                     clip,
                 );
             }
@@ -609,7 +565,7 @@ impl EditorView {
                             4.0,
                             2.0,
                         ),
-                        mark_color(mark.severity),
+                        mark_color(mark.severity, theme),
                         clip,
                     );
                 }
@@ -622,7 +578,7 @@ impl EditorView {
                 while x < end {
                     scene.push_quad(
                         Rect::new(x, body.origin.y + rect.y + rect.height - if raised { 3.0 } else { 1.5 }, 3.0_f32.min(end - x), 1.5),
-                        mark_color(mark.severity),
+                        mark_color(mark.severity, theme),
                         clip,
                     );
                     x += 3.0;
@@ -640,7 +596,7 @@ impl EditorView {
                 Rect::new(body.origin.x + x, body.origin.y + y, (body.size.width - x).max(1.0), line_height),
                 TextStyle {
                     clip,
-                    color: mark_color(annotation.severity),
+                    color: mark_color(annotation.severity, theme),
                     font_size: (self.zoom.font_size() - 1.0).max(9.0),
                     line_height,
                     family: TextFamily::SansSerif,
@@ -662,7 +618,7 @@ impl EditorView {
                     body.size.width,
                     line_height,
                 ),
-                CURRENT_LINE_COLOR,
+                theme.window.editor_line_highlight_background,
                 clip,
             );
         }
@@ -686,7 +642,7 @@ impl EditorView {
                 }
                 scene.push_quad(
                     Rect::new(x, body.origin.y + line.y, 1.0, line_height),
-                    INDENT_GUIDE_COLOR,
+                    theme.window.editor_indent_guide_background,
                     clip,
                 );
             }
@@ -714,6 +670,7 @@ impl EditorView {
                 caret,
                 if Some(row) == caret_row { preedit } else { "" },
                 measurer,
+                theme,
             );
         }
 
@@ -727,7 +684,7 @@ impl EditorView {
                         CARET_WIDTH,
                         line_height,
                     ),
-                    CARET_COLOR,
+                    theme.window.editor_cursor_foreground,
                     clip,
                 );
             }
@@ -747,7 +704,7 @@ impl EditorView {
                 body.origin.y + line.y,
                 body,
                 clip,
-                FOLDED_COLOR,
+                theme.window.editor_folded_foreground,
                 self.zoom.font_size(),
                 line_height,
             );
@@ -767,6 +724,7 @@ impl EditorView {
         caret: usize,
         preedit: &str,
         measurer: &mut dyn TextMeasurer,
+        theme: &Palette,
     ) {
         // The composition belongs between the text before the caret and the
         // text after it, so the line is split there.
@@ -788,12 +746,23 @@ impl EditorView {
             {
                 x += width;
             }
-            push_piece(scene, line, &piece, x, y, body, clip, font_size, line_height);
+            push_piece(
+                scene,
+                line,
+                &piece,
+                x,
+                y,
+                body,
+                clip,
+                font_size,
+                line_height,
+                theme,
+            );
         }
         for hint in &line.hints {
             let composition = if split.is_some_and(|at| at <= hint.offset) { width } else { 0.0 };
             push_text(scene, &hint.text, body.origin.x + hint.x + composition, y, body, clip,
-                Color::rgb(0.55, 0.59, 0.66), font_size, line_height);
+                theme.window.text_dim, font_size, line_height);
         }
         if let Some(split) = split {
             push_text(
@@ -803,7 +772,7 @@ impl EditorView {
                 y,
                 body,
                 clip,
-                TEXT_COLOR,
+                theme.window.editor_foreground,
                 font_size,
                 line_height,
             );
@@ -896,9 +865,13 @@ fn push_piece(
     clip: Rect,
     font_size: f32,
     line_height: f32,
+    theme: &Palette,
 ) {
     let text = &line.text[piece.start - line.range.start..piece.end - line.range.start];
-    let color = piece.kind.map(highlight_color).unwrap_or(TEXT_COLOR);
+    let color = piece
+        .kind
+        .map(|kind| theme.text.of_kind(kind))
+        .unwrap_or(theme.window.editor_foreground);
     push_text(scene, text, x, y, body, clip, color, font_size, line_height);
 }
 
@@ -994,6 +967,11 @@ mod tests {
         (view, editor)
     }
 
+    /// The colors of the editor, as the theme of the editor has them.
+    fn theme() -> Palette {
+        crate::theme::builtin::registry().default_theme().palette
+    }
+
     /// The overlay of a body that has nothing on it.
     fn no_overlay(highlights: &[Highlight]) -> BodyOverlay<'_> {
         BodyOverlay {
@@ -1078,12 +1056,13 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 200.0),
             no_overlay(&[]),
             &mut measurer,
+            &theme(),
         );
 
         let carets = scene
             .quads
             .iter()
-            .filter(|quad| quad.color == CARET_COLOR)
+            .filter(|quad| quad.color == theme().window.editor_cursor_foreground)
             .count();
         assert_eq!(carets, 2, "both carets must be drawn");
     }
@@ -1103,12 +1082,13 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 200.0),
             no_overlay(&[]),
             &mut measurer,
+            &theme(),
         );
 
         let lit: Vec<&codeweaver_render::Quad> = scene
             .quads
             .iter()
-            .filter(|quad| quad.color == CURRENT_LINE_COLOR)
+            .filter(|quad| quad.color == theme().window.editor_line_highlight_background)
             .collect();
         assert_eq!(lit.len(), 1, "one line is lit, not two");
         assert_eq!(lit[0].bounds.origin.y, 20.0, "the second line is the lit one");
@@ -1127,12 +1107,13 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 200.0),
             no_overlay(&[]),
             &mut measurer,
+            &theme(),
         );
 
         let guides = scene
             .quads
             .iter()
-            .filter(|quad| quad.color == INDENT_GUIDE_COLOR)
+            .filter(|quad| quad.color == theme().window.editor_indent_guide_background)
             .count();
         assert_eq!(guides, 1, "four spaces are one step of indentation");
     }
@@ -1153,12 +1134,13 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 200.0),
             no_overlay(&[]),
             &mut measurer,
+            &theme(),
         );
 
         let selections = scene
             .quads
             .iter()
-            .filter(|quad| quad.color == SELECTION_COLOR)
+            .filter(|quad| quad.color == theme().window.editor_selection_background)
             .count();
         assert_eq!(selections, 2, "both selections must be drawn");
     }
@@ -1184,7 +1166,7 @@ mod tests {
             &mut measurer,
         );
 
-        let keyword = highlight_color(HighlightKind::Keyword);
+        let keyword = theme().text.keyword;
         let keyword_runs = scene
             .glyph_runs
             .iter()
@@ -1217,7 +1199,7 @@ mod tests {
         );
 
         assert!(
-            scene.quads.iter().any(|quad| quad.color == BRACKET_COLOR),
+            scene.quads.iter().any(|quad| quad.color == theme().window.editor_bracket_match_background),
             "the bracket that goes with the one next to the caret is drawn"
         );
     }
@@ -1234,10 +1216,11 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 200.0),
             no_overlay(&[]),
             &mut measurer,
+            &theme(),
         );
 
         assert!(
-            !scene.quads.iter().any(|quad| quad.color == BRACKET_COLOR),
+            !scene.quads.iter().any(|quad| quad.color == theme().window.editor_bracket_match_background),
             "no bracket is drawn when there is none"
         );
     }
@@ -1263,6 +1246,7 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 200.0),
             no_overlay(&[]),
             &mut measurer,
+            &theme(),
         );
 
         let texts: Vec<&str> = scene.glyph_runs.iter().map(|run| run.text.as_str()).collect();
@@ -1285,6 +1269,7 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 200.0),
             no_overlay(&[]),
             &mut measurer,
+            &theme(),
         );
 
         // The document ends with a line break, so the last line is empty and

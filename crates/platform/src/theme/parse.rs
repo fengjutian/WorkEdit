@@ -22,7 +22,7 @@
 //! - the color of the text of the document is given by the **scopes** of
 //!   TextMate, not by the names the editor uses.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use codeweaver_render::Color;
 use codeweaver_syntax::HighlightKind;
@@ -205,8 +205,8 @@ pub fn parse_color(text: &str) -> Option<Color> {
 /// a theme that says a color for `variable` and another one for
 /// `variable.other.enummember` gives the second one the last word, because
 /// it is the more specific of the two.
-pub fn token_colors(rules: &[Rule]) -> BTreeMap<HighlightKind, Color> {
-    let mut best: BTreeMap<HighlightKind, (usize, Color)> = BTreeMap::new();
+pub fn token_colors(rules: &[Rule]) -> HashMap<HighlightKind, Color> {
+    let mut best: HashMap<HighlightKind, (usize, Color)> = HashMap::new();
     for rule in rules {
         let Some(kind) = scopes::kind_of(&rule.scope) else {
             continue;

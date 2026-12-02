@@ -12,6 +12,8 @@ use std::{
     process::Command,
 };
 
+use crate::theme::Palette;
+
 /// One file that git knows has changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitEntry {
@@ -803,10 +805,9 @@ const REMOTE_NAME_WIDTH: f32 = 96.0;
 pub fn draw_background(
     scene: &mut codeweaver_render::FrameScene,
     viewport: codeweaver_render::Rect,
+    theme: &Palette,
 ) {
-    use codeweaver_render::Color;
-
-    scene.push_quad(viewport, Color::rgb(0.055, 0.063, 0.082), viewport);
+    scene.push_quad(viewport, theme.window.panel_background, viewport);
 }
 
 /// Draws the panel of the changes.
@@ -820,10 +821,11 @@ pub fn draw_panel(
     size: codeweaver_render::Size,
     panel: &GitPanel,
     measurer: &mut dyn codeweaver_ui::TextMeasurer,
+    theme: &Palette,
 ) {
-    use codeweaver_render::{Color, Rect, TextFamily, TextStyle};
+    use codeweaver_render::{Rect, TextFamily, TextStyle};
 
-    draw_background(scene, viewport);
+    draw_background(scene, viewport, theme);
 
     // The list of the files that changed, or of the commits, or of the
     // branches.
@@ -859,7 +861,7 @@ pub fn draw_panel(
         Rect::new(list.origin.x, list.origin.y, list.size.width, 20.0),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.60, 0.65, 0.74),
+            color: theme.window.text_muted,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::SansSerif,
@@ -872,7 +874,7 @@ pub fn draw_panel(
             Rect::new(list.origin.x, list.origin.y + 26.0, list.size.width, 20.0),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.52, 0.57, 0.66),
+                color: theme.window.description_foreground,
                 font_size: 13.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
@@ -894,7 +896,7 @@ pub fn draw_panel(
             if index == panel.selected() {
                 scene.push_quad(
                     Rect::new(list.origin.x - 4.0, y, list.size.width, ROW_HEIGHT),
-                    Color::rgb(0.18, 0.30, 0.52),
+                    theme.window.list_active_selection_background,
                     viewport,
                 );
             }
@@ -904,11 +906,11 @@ pub fn draw_panel(
                     // own and has a mark in front of it: where the program
                     // is, is something a person has to see.
                     let (text, color) = if branch.current {
-                        (format!("● {}", branch.name), Color::rgb(0.42, 0.78, 0.56))
+                        (format!("● {}", branch.name), theme.window.git_added)
                     } else if branch.remote {
-                        (branch.name.clone(), Color::rgb(0.52, 0.57, 0.66))
+                        (branch.name.clone(), theme.window.description_foreground)
                     } else {
-                        (branch.name.clone(), Color::rgb(0.86, 0.89, 0.94))
+                        (branch.name.clone(), theme.window.list_foreground)
                     };
                     scene.push_text(
                         text,
@@ -929,7 +931,7 @@ pub fn draw_panel(
                         Rect::new(list.origin.x, y + 1.0, REMOTE_NAME_WIDTH, 20.0),
                         TextStyle {
                             clip: viewport,
-                            color: Color::rgb(0.93, 0.74, 0.42),
+                            color: theme.window.git_modified,
                             font_size: 13.0,
                             line_height: 18.0,
                             family: TextFamily::SansSerif,
@@ -945,7 +947,7 @@ pub fn draw_panel(
                         ),
                         TextStyle {
                             clip: viewport,
-                            color: Color::rgb(0.62, 0.70, 0.86),
+                            color: theme.window.git_remote,
                             font_size: 13.0,
                             line_height: 18.0,
                             family: TextFamily::SansSerif,
@@ -967,7 +969,7 @@ pub fn draw_panel(
             if index == panel.selected() {
                 scene.push_quad(
                     Rect::new(list.origin.x - 4.0, y, list.size.width, ROW_HEIGHT),
-                    Color::rgb(0.18, 0.30, 0.52),
+                    theme.window.list_active_selection_background,
                     viewport,
                 );
             }
@@ -977,7 +979,7 @@ pub fn draw_panel(
                 Rect::new(list.origin.x, y + 1.0, COMMIT_ID_WIDTH, 20.0),
                 TextStyle {
                     clip: viewport,
-                    color: Color::rgb(0.42, 0.78, 0.56),
+                    color: theme.window.git_added,
                     font_size: 13.0,
                     line_height: 18.0,
                     family: TextFamily::SansSerif,
@@ -993,7 +995,7 @@ pub fn draw_panel(
                 ),
                 TextStyle {
                     clip: viewport,
-                    color: Color::rgb(0.86, 0.89, 0.94),
+                    color: theme.window.list_foreground,
                     font_size: 13.0,
                     line_height: 18.0,
                     family: TextFamily::SansSerif,
@@ -1012,16 +1014,16 @@ pub fn draw_panel(
             if index == panel.selected() {
                 scene.push_quad(
                     Rect::new(list.origin.x - 4.0, y, list.size.width, ROW_HEIGHT),
-                    Color::rgb(0.18, 0.30, 0.52),
+                    theme.window.list_active_selection_background,
                     viewport,
                 );
             }
             // The state of the file is in a colour of its own: a file that is
             // staged and a file that is not are two different things.
             let state_color = if entry.staged {
-                Color::rgb(0.42, 0.78, 0.56)
+                theme.window.git_added
             } else {
-                Color::rgb(0.93, 0.74, 0.42)
+                theme.window.git_modified
             };
             scene.push_text(
                 entry.label(),
@@ -1044,7 +1046,7 @@ pub fn draw_panel(
                 ),
                 TextStyle {
                     clip: viewport,
-                    color: Color::rgb(0.86, 0.89, 0.94),
+                    color: theme.window.list_foreground,
                     font_size: 13.0,
                     line_height: 18.0,
                     family: TextFamily::SansSerif,
@@ -1094,7 +1096,7 @@ pub fn draw_panel(
         Rect::new(diff.origin.x, diff.origin.y, diff.size.width, 20.0),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.60, 0.65, 0.74),
+            color: theme.window.text_muted,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::SansSerif,
@@ -1114,13 +1116,13 @@ pub fn draw_panel(
         // A line that was taken out and a line that was put in are said in
         // a colour of their own.
         let color = if line.starts_with('+') && !line.starts_with("+++") {
-            Color::rgb(0.52, 0.82, 0.58)
+            theme.window.git_untracked
         } else if line.starts_with('-') && !line.starts_with("---") {
-            Color::rgb(0.92, 0.56, 0.54)
+            theme.window.git_deleted
         } else if line.starts_with('@') {
-            Color::rgb(0.62, 0.70, 0.86)
+            theme.window.git_remote
         } else {
-            Color::rgb(0.72, 0.76, 0.84)
+            theme.window.text_quiet
         };
         scene.push_text(
             (*line).to_owned(),
@@ -1140,7 +1142,7 @@ pub fn draw_panel(
         Rect::new(16.0, size.height - 36.0, size.width - 32.0, 24.0),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.52, 0.57, 0.66),
+            color: theme.window.description_foreground,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::SansSerif,

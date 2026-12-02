@@ -5,11 +5,13 @@
 
 use codeweaver_editor_core::Editor;
 use codeweaver_lsp::protocol::CompletionItem;
-use codeweaver_render::{Color, FrameScene, Rect, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Rect, TextFamily, TextStyle};
 use codeweaver_text::{Buffer, TextOffset};
 use codeweaver_ui::TextMeasurer;
 use std::io::Write;
 use std::process::{Command, Stdio};
+
+use crate::theme::Palette;
 
 fn expand_vscode_snippet(source: &str) -> anyhow::Result<(String, Option<(usize, usize)>)> {
     const PARSER: &str = include_str!("../../../vendor/vscode-snippet/snippetParser.cjs");
@@ -190,6 +192,7 @@ pub fn draw(
     popup: &CompletionPopup,
     caret: (f32, f32),
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
     let items = popup.items();
     let shown = items.len().min(VISIBLE);
@@ -208,10 +211,13 @@ pub fn draw(
     let x = (body.origin.x + caret.0).min(body.max_x() - width);
     let list = Rect::new(x.max(body.origin.x), y, width, height);
 
-    scene.push_overlay_quad(list, Color::rgb(0.11, 0.12, 0.16), viewport);
+    // The ground of the list: the list floats over the document, so it is a
+    // block of colour of its own.
+    scene.push_overlay_quad(list, theme.window.widget_background, viewport);
+    // The line along the top of the list.
     scene.push_overlay_quad(
         Rect::new(list.origin.x, list.origin.y, list.size.width, 1.0),
-        Color::rgb(0.24, 0.27, 0.34),
+        theme.window.widget_border,
         viewport,
     );
 
@@ -226,7 +232,7 @@ pub fn draw(
         if index == popup.selected() {
             scene.push_overlay_quad(
                 Rect::new(list.origin.x, y, list.size.width, ITEM_HEIGHT),
-                Color::rgb(0.18, 0.30, 0.52),
+                theme.window.list_active_selection_background,
                 viewport,
             );
         }
@@ -240,7 +246,7 @@ pub fn draw(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.88, 0.90, 0.95),
+                color: theme.window.list_foreground,
                 font_size: 14.0,
                 line_height: 20.0,
                 family: TextFamily::SansSerif,
@@ -258,7 +264,7 @@ pub fn draw(
                 ),
                 TextStyle {
                     clip: viewport,
-                    color: Color::rgb(0.52, 0.57, 0.66),
+                    color: theme.window.description_foreground,
                     font_size: 12.0,
                     line_height: 16.0,
                     family: TextFamily::SansSerif,
@@ -268,13 +274,19 @@ pub fn draw(
     }
     if let Some(documentation) = documentation {
         let y = list.origin.y + PADDING + shown as f32 * ITEM_HEIGHT;
-        scene.push_overlay_quad(Rect::new(list.origin.x, y, list.size.width, 1.0), Color::rgb(0.24, 0.27, 0.34), viewport);
+        // The line that separates the list from the text of the item that is
+        // picked.
+        scene.push_overlay_quad(
+            Rect::new(list.origin.x, y, list.size.width, 1.0),
+            theme.window.widget_border,
+            viewport,
+        );
         scene.push_overlay_text(
             documentation.to_owned(),
             Rect::new(list.origin.x + 8.0, y + 7.0, list.size.width - 16.0, 58.0),
             TextStyle {
                 clip: list,
-                color: Color::rgb(0.72, 0.76, 0.84),
+                color: theme.window.text_quiet,
                 font_size: 12.0,
                 line_height: 17.0,
                 family: TextFamily::SansSerif,

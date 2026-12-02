@@ -13,11 +13,12 @@
 //! *what* to ask, not how.
 
 use codeweaver_dap::protocol::CompletionItem;
-use codeweaver_render::{Color, FrameScene, Rect, Size, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Rect, Size, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::command::CommandBox;
+use crate::theme::Palette;
 
 /// How tall the console is.
 pub const HEIGHT: f32 = 220.0;
@@ -337,6 +338,7 @@ pub fn draw(
     console: &Console,
     output: &[String],
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
     if size.width < 40.0 || size.height < HEADER + INPUT {
         return;
@@ -348,10 +350,12 @@ pub fn draw(
         height,
     );
 
-    scene.push_quad(panel, Color::rgb(0.10, 0.12, 0.16), viewport);
+    // The ground of the console.
+    scene.push_quad(panel, theme.window.list_background, viewport);
+    // The line of the accent under the top of it.
     scene.push_quad(
         Rect::new(panel.origin.x, panel.origin.y, panel.size.width, 1.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
 
@@ -361,7 +365,7 @@ pub fn draw(
         Rect::new(panel.origin.x + 12.0, panel.origin.y + 7.0, 160.0, 18.0),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.90, 0.92, 0.96),
+            color: theme.window.panel_title_active_foreground,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::SansSerif,
@@ -385,7 +389,7 @@ pub fn draw(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.50, 0.55, 0.64),
+            color: theme.window.text_dim,
             font_size: 11.0,
             line_height: 16.0,
             family: TextFamily::SansSerif,
@@ -405,7 +409,7 @@ pub fn draw(
             Rect::new(panel.origin.x + 12.0, y, (panel.size.width - 24.0).max(1.0), LINE),
             TextStyle {
                 clip: panel,
-                color: Color::rgb(0.70, 0.75, 0.84),
+                color: theme.window.text_quiet,
                 font_size: 12.0,
                 line_height: LINE,
                 family: TextFamily::Monospace,
@@ -417,7 +421,7 @@ pub fn draw(
     // The line that is typed into.
     scene.push_quad(
         Rect::new(panel.origin.x, input_top, panel.size.width, 1.0),
-        Color::rgb(0.18, 0.20, 0.25),
+        theme.window.input_border,
         viewport,
     );
     let field = console.input().field();
@@ -428,7 +432,7 @@ pub fn draw(
         Rect::new(panel.origin.x + 12.0, input_top + 8.0, prefix_width + 2.0, 18.0),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.30, 0.58, 0.96),
+            color: theme.window.focus_border,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::SansSerif,
@@ -444,7 +448,7 @@ pub fn draw(
         ),
         TextStyle {
             clip: panel,
-            color: Color::rgb(0.92, 0.94, 0.97),
+            color: theme.window.text_strong,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::Monospace,
@@ -455,13 +459,13 @@ pub fn draw(
     let caret_x = panel.origin.x + 12.0 + prefix_width + measurer.measure(before, 13.0).width;
     scene.push_quad(
         Rect::new(caret_x, input_top + 8.0, 1.5, 16.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
 
     // The names the adapter offered are over the line that is typed into:
     // the panel has no room under it.
-    draw_suggestions(scene, viewport, panel, input_top, console, measurer);
+    draw_suggestions(scene, viewport, panel, input_top, console, measurer, theme);
 }
 
 /// Draws the list of the names the adapter offered.
@@ -475,6 +479,7 @@ fn draw_suggestions(
     input_top: f32,
     console: &Console,
     measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
 ) {
     let suggestions = console.suggestions();
     if suggestions.is_empty() {
@@ -491,15 +496,16 @@ fn draw_suggestions(
         SUGGESTION_WIDTH.min(panel.size.width - 24.0).max(1.0),
         bottom - top,
     );
-    scene.push_quad(list, Color::rgb(0.13, 0.15, 0.19), viewport);
+    scene.push_quad(list, theme.window.widget_background, viewport);
 
     for (index, item) in suggestions.iter().skip(first).take(shown).enumerate() {
         let number = first + index;
         let y = list.origin.y + 2.0 + index as f32 * SUGGESTION;
         if number == console.picked() {
+            // The name that is picked is marked.
             scene.push_quad(
                 Rect::new(list.origin.x + 1.0, y, list.size.width - 2.0, SUGGESTION),
-                Color::rgb(0.20, 0.28, 0.42),
+                theme.window.list_active_selection_background,
                 viewport,
             );
         }
@@ -513,7 +519,7 @@ fn draw_suggestions(
             ),
             TextStyle {
                 clip: list,
-                color: Color::rgb(0.92, 0.94, 0.97),
+                color: theme.window.text_strong,
                 font_size: 13.0,
                 line_height: 16.0,
                 family: TextFamily::Monospace,
@@ -527,7 +533,7 @@ fn draw_suggestions(
                 Rect::new(list.max_x() - width - 8.0, y + 4.0, width + 2.0, 16.0),
                 TextStyle {
                     clip: list,
-                    color: Color::rgb(0.50, 0.55, 0.64),
+                    color: theme.window.text_dim,
                     font_size: 11.0,
                     line_height: 16.0,
                     family: TextFamily::SansSerif,
