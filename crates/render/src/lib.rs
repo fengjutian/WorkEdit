@@ -26,9 +26,7 @@ const ICON_FONT: &[u8] = include_bytes!("../../../assets/codicons/codicon.ttf");
 const ICON_FAMILY: &str = "codicon";
 
 #[derive(Debug, Error)]
-pub enum RendererError {
-    #[error("failed to create the GPU surface: {0}")]
-    CreateSurface(#[from] wgpu::CreateSurfaceError),
+pub enum RendererError {    #[error("failed to create the GPU surface: {0}")]    CreateSurface(#[from] wgpu::CreateSurfaceError),
     #[error("no compatible GPU adapter was found")]
     AdapterNotFound,
     #[error("failed to create the GPU device: {0}")]
@@ -595,6 +593,11 @@ impl Renderer {
         self.config.width = size.width;
         self.config.height = size.height;
         self.surface.configure(&self.device, &self.config);
+        eprintln!(
+            "PROBE resize {:?} at {:.0}ms",
+            size,
+            probe_now()
+        );
     }
 
     pub fn logical_size(&self, scale_factor: f64) -> Size {
@@ -643,6 +646,12 @@ impl Renderer {
         self.prepare_text(scene, scale)?;
 
         let output = self.surface.get_current_texture()?;
+        eprintln!(
+            "PROBE frame texture={:?} config={:?} at {:.0}ms",
+            (output.texture.width(), output.texture.height()),
+            (self.config.width, self.config.height),
+            probe_now()
+        );
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());

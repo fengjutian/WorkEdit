@@ -7887,7 +7887,6 @@ impl NativeApplication {
         window.set_ime_purpose(ImePurpose::Normal);
         window.request_redraw();
 
-        self.window_made_at = Some(Instant::now());
         self.window = Some(window);
         self.renderer = Some(renderer);
         Ok(())
@@ -11439,8 +11438,6 @@ impl ApplicationHandler for NativeApplication {
     /// diagnostics of a file that was opened would only show up when the
     /// user typed something.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // The window is shown when there is a frame to show in it.
-        self.show_the_window_when_it_is_ready();
         // The agent answers on its own thread, so the window has to wake up
         // from time to time to hear what it said. Without this, the panel
         // stays as it was until the user happened to move the mouse.
@@ -12266,17 +12263,7 @@ impl ApplicationHandler for NativeApplication {
                     },
                 );
                 match renderer.render(&scene, scale_factor) {
-                    Ok(()) => {
-                        // There is a frame on the screen now, so the window
-                        // can be shown. One more frame is asked for: the first
-                        // one was drawn while the window was still hidden,
-                        // and a frame that is drawn while the window is hidden
-                        // does not reach the screen.
-                        if !self.first_frame_drawn {
-                            self.first_frame_drawn = true;
-                            window.request_redraw();
-                        }
-                    }
+                    Ok(()) => {}
                     Err(RendererError::Surface(wgpu::SurfaceError::Lost)) => {
                         renderer.resize(window.inner_size());
                         window.request_redraw();
