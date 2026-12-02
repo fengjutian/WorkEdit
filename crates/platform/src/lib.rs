@@ -98,6 +98,7 @@ use git::{GitAsking, GitBox, GitPanel, GitStatus, GitView};
 use groups::Groups;
 use input::TextInputState;
 use layout::{ColumnLayout, WindowLayout};
+use menu_bar::MenuState;
 use pane::EditorPane;
 use panes::Axis;
 use rename::RenameBox;
@@ -350,6 +351,8 @@ pub struct NativeApplication {
     explorer_menu: Option<ExplorerMenu>,
     /// The context menu opened over an editor tab.
     tab_menu: Option<TabMenu>,
+    /// The menu of the bar that is open.
+    app_menu: Option<MenuState>,
     tab_drag: Option<(TabId, Point)>,
     closed_tabs: Vec<PathBuf>,
     closing_all_tabs: bool,
@@ -1035,6 +1038,7 @@ impl NativeApplication {
             explorer_edit: None,
             explorer_menu: None,
             tab_menu: None,
+            app_menu: None,
             tab_drag: None,
             closed_tabs: Vec::new(),
             closing_all_tabs: false,
@@ -4759,6 +4763,15 @@ impl NativeApplication {
             }
             return;
         }
+        // The menu of the bar that is open takes the click: a click on one of
+        // its things runs that thing, a click on another title opens that
+        // menu, and a click anywhere else closes the menu.
+        if self.app_menu.is_some() {
+            let viewport = Rect::new(0.0, 0.0, size.width, size.height);
+            let layout = self.window_layout(size);
+            self.press_app_menu(cursor, &layout, viewport);
+            return;
+        }
         if let Some(menu) = self.tab_menu.take() {
             let viewport = Rect::new(0.0, 0.0, size.width, size.height);
             if let Some(action) = menu.hit(cursor, viewport) {
@@ -4831,9 +4844,8 @@ impl NativeApplication {
             self.press_activity_bar(cursor, &layout);
             return;
         }
-        if layout.menu_bar.contains(cursor) && menu_bar::hit(layout.menu_bar, cursor).is_some() {
-            self.take_the_keyboard_from_the_terminal();
-            self.open_palette();
+        if let Some(index) = menu_bar::index_at(layout.menu_bar, cursor) {
+            self.open_app_menu(index);
             return;
         }
         if layout.agent_panel.contains(cursor) {
@@ -8018,6 +8030,7 @@ impl NativeApplication {
             || self.explorer_edit.is_some()
             || self.explorer_menu.is_some()
             || self.tab_menu.is_some()
+            || self.app_menu.is_some()
             || self.remove_root_box.is_some()
             || self.extension_box.is_some()
             || self.extension_pick_box.is_some()
@@ -9385,6 +9398,87 @@ impl NativeApplication {
                 Err(error) => self.status = Some(format!("补全问不了：{error}")),
             }
         }
+    }
+
+    /// Handles a click while a menu of the bar is open.
+    ///
+    /// A click on one of the things of the menu runs that thing, a click on
+    /// another title opens that menu, and a click anywhere else closes the
+    /// menu. The click is eaten either way: it did not belong to the
+    /// document.
+    fn press_app_menu(&mut self, cursor: Point, layout: &WindowLayout, viewport: Rect) {
+        let Some(menu) = self.app_menu.as_ref() else {
+            return;
+        };
+        match menu_bar::hit(layout.menu_bar, menu, cursor, viewport) {
+            menu_bar::Hit::Entry(index) => {
+                let command = menu.items().get(index).and_then(|item| item.command);
+                self.app_menu = None;
+                if let Some(id) = command {
+                    self.run_named_command(id);
+                }
+            }
+            menu_bar::Hit::Separator => {}
+            menu_bar::Hit::Outside => {
+                match menu_bar::index_at(layout.menu_bar, cursor) {
+                    Some(index) => self.open_app_menu(index),
+                    None => self.app_menu = None,
+                }
+            }
+        }
+    }
+
+    /// Opens the menu of the bar with that number.
+    ///
+    /// The menu holds the commands of the editor: what is written next to a
+    /// thing is the key that runs it, and a thing that cannot be used now is
+    /// written dim. Clicking the title of the menu that is open closes it.
+    fn open_app_menu(&mut self, menu: usize) {
+        if self
+            .app_menu
+            .as_ref()
+            .is_some_and(|state| state.index() == menu)
+        {
+            self.app_menu = None;
+            return;
+        }
+        // Only one thing at a time: the panel that lists the commands gives
+        // up its place.
+        self.palette = None;
+        self.take_the_keyboard_from_the_terminal();
+        let context = self.command_context();
+        let state = MenuState::open(menu, &self.commands, &context);
+        self.app_menu = Some(state);
+    }
+
+    /// Handles the keys of the menu of the bar that is open.
+    ///
+    /// While the menu is open it takes every key: what is typed then is not
+    /// typed into the document.
+    fn handle_app_menu_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
+        let Some(mut menu) = self.app_menu.take() else {
+            return false;
+        };
+        match key {
+            Key::Named(NamedKey::Escape) => {}
+            Key::Named(NamedKey::ArrowDown) => {
+                menu.select_next();
+                self.app_menu = Some(menu);
+            }
+            Key::Named(NamedKey::ArrowUp) => {
+                menu.select_previous();
+                self.app_menu = Some(menu);
+            }
+            Key::Named(NamedKey::Enter) => {
+                let command = menu.selected_command();
+                self.app_menu = None;
+                if let Some(id) = command {
+                    self.run_named_command(id);
+                }
+            }
+            _ => self.app_menu = Some(menu),
+        }
+        true
     }
 
     /// Opens the panel that lists the commands.
@@ -11213,6 +11307,11 @@ impl ApplicationHandler for NativeApplication {
                     window.request_redraw();
                     return;
                 }
+                // The menu of the bar takes every key while it is open.
+                if self.handle_app_menu_key(&event.logical_key.as_ref()) {
+                    window.request_redraw();
+                    return;
+                }
                 // While the window is asking a question, it takes every key.
                 if self.handle_prompt_key(&event.logical_key.as_ref()) {
                     window.request_redraw();
@@ -11698,6 +11797,7 @@ impl ApplicationHandler for NativeApplication {
                         explorer_edit: self.explorer_edit.as_ref().map(|(_, box_)| box_),
                         explorer_menu: self.explorer_menu.as_ref(),
                         tab_menu: self.tab_menu.as_ref(),
+                        app_menu: self.app_menu.as_ref(),
                         remove_root: self.remove_root_box.as_ref(),
                         extension_box: self.extension_box.as_ref(),
                         extension_pick: self.extension_pick_box.as_ref(),
@@ -11936,6 +12036,8 @@ struct Chrome<'a> {
     explorer_menu: Option<&'a ExplorerMenu>,
     /// The context menu of an editor tab.
     tab_menu: Option<&'a TabMenu>,
+    /// The menu of the bar that is open.
+    app_menu: Option<&'a MenuState>,
     /// The box that asks which folder of the workspace is taken out.
     ///
     /// It is a list of the roots of the workspace, and the one that is picked
@@ -12468,7 +12570,12 @@ fn build_scene(
     // its own.
     let mut ui_measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
 
-    menu_bar::draw(&mut scene, viewport, layout.menu_bar);
+    menu_bar::draw(
+        &mut scene,
+        viewport,
+        layout.menu_bar,
+        chrome.app_menu.map(|menu| menu.index()),
+    );
 
     // The bar with the activities is on the left of the window, and the
     // section that was picked is on its right.
@@ -12651,6 +12758,18 @@ fn build_scene(
             Rect::new(area.origin.x, area.origin.y, area.size.width, 2.0),
             Color::rgb(0.30, 0.58, 0.96),
             viewport,
+        );
+    }
+
+    // The menu of the bar floats over everything else: it is what the person
+    // is looking at now.
+    if let Some(menu) = chrome.app_menu {
+        menu_bar::draw_menu(
+            &mut scene,
+            viewport,
+            layout.menu_bar,
+            menu,
+            &mut ui_measurer,
         );
     }
 
@@ -14151,6 +14270,83 @@ mod tests {
     /// A key that has a name, like Enter or Escape.
     fn named(key: NamedKey) -> Key<&'static str> {
         Key::Named(key)
+    }
+
+    #[test]
+    fn the_menu_of_the_bar_opens_and_holds_the_commands_of_the_editor() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.open_app_menu(0);
+        let menu = app.app_menu.as_ref().expect("the menu of the file is open");
+        assert_eq!(menu.index(), 0);
+        assert!(
+            menu.items().iter().any(|item| item.command == Some("workbench.save")),
+            "saving is in the file menu"
+        );
+        assert!(app.palette.is_none(), "the menu is not the panel of the commands");
+    }
+
+    #[test]
+    fn clicking_a_thing_of_the_menu_runs_the_command_of_that_thing() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let layout = WindowLayout::of(Size::new(1280.0, 800.0), 0.0, true, &Shape::leaf());
+        let viewport = Rect::new(0.0, 0.0, 1280.0, 800.0);
+
+        // The first thing of the view menu is the command palette.
+        app.open_app_menu(3);
+        let menu = app.app_menu.as_ref().expect("the menu of the view is open");
+        let rect = menu_bar::menu_rect(layout.menu_bar, menu, viewport);
+        let point = Point { x: rect.origin.x + 20.0, y: rect.origin.y + 12.0 };
+
+        app.press_app_menu(point, &layout, viewport);
+
+        assert!(app.app_menu.is_none(), "the menu is closed");
+        assert!(app.palette.is_some(), "the command palette is open");
+    }
+
+    #[test]
+    fn a_click_that_is_not_on_the_menu_closes_it() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let layout = WindowLayout::of(Size::new(1280.0, 800.0), 0.0, true, &Shape::leaf());
+        let viewport = Rect::new(0.0, 0.0, 1280.0, 800.0);
+
+        app.open_app_menu(0);
+        let point = Point { x: 640.0, y: 400.0 };
+        app.press_app_menu(point, &layout, viewport);
+
+        assert!(app.app_menu.is_none(), "the menu is closed");
+    }
+
+    #[test]
+    fn clicking_the_title_of_the_menu_that_is_open_closes_it() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.open_app_menu(0);
+        assert!(app.app_menu.is_some());
+        app.open_app_menu(0);
+        assert!(app.app_menu.is_none(), "the menu is closed");
+    }
+
+    #[test]
+    fn the_escape_key_closes_the_menu_of_the_bar() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.open_app_menu(0);
+        assert!(app.handle_app_menu_key(&named(NamedKey::Escape)));
+        assert!(app.app_menu.is_none(), "the menu is closed");
+    }
+
+    #[test]
+    fn the_keys_walk_through_the_menu_of_the_bar() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.open_app_menu(1);
+        let first = app.app_menu.as_ref().expect("the menu is open").selected();
+        assert!(app.handle_app_menu_key(&named(NamedKey::ArrowDown)));
+        let second = app.app_menu.as_ref().expect("the menu is open").selected();
+        assert_ne!(first, second, "the pick moved");
+        assert!(app.handle_app_menu_key(&named(NamedKey::ArrowUp)));
+        assert_eq!(
+            app.app_menu.as_ref().expect("the menu is open").selected(),
+            first,
+            "the pick came back"
+        );
     }
 
     #[test]

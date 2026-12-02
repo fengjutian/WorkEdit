@@ -1,39 +1,379 @@
 //! The application menu drawn across the top of the editor.
+//!
+//! The bar is the door to the commands of the editor: every title on it opens
+//! a menu of the things that can be done there, and every thing in that menu
+//! is a command of the editor — the same command a key runs. A title that
+//! opens nothing is a title that lies, so the bar and the menus are one
+//! table: the titles are written from it, and every thing in a menu names a
+//! command the editor really has.
 
 use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
+use codeweaver_ui::TextMeasurer;
 
-pub const LABELS: [&str; 7] = ["File", "Edit", "Selection", "View", "Go", "Run", "Terminal"];
+use crate::commands::{CommandRegistry, Context};
+
 const LEFT: f32 = 12.0;
 const GAP: f32 = 8.0;
+/// The height of one thing of a menu.
+const ITEM_HEIGHT: f32 = 26.0;
+/// The height of the line that separates two things.
+const SEPARATOR_HEIGHT: f32 = 9.0;
+/// The width of the menu that opens under a title.
+const MENU_WIDTH: f32 = 220.0;
+/// The padding around the things of a menu.
+const PADDING: f32 = 6.0;
 
+/// One thing a menu offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The name that is written.
+    pub label: &'static str,
+    /// The command that is run when the thing is picked.
+    ///
+    /// The line that separates two things has no command.
+    pub command: Option<&'static str>,
+}
+
+impl Entry {
+    /// A thing that is done by a command.
+    const fn run(label: &'static str, command: &'static str) -> Self {
+        Self { label, command: Some(command) }
+    }
+
+    /// The line that separates two things.
+    const fn separator() -> Self {
+        Self { label: "", command: None }
+    }
+}
+
+/// One menu of the bar.
+#[derive(Clone, Copy, Debug)]
+pub struct Menu {
+    /// The title that is written on the bar.
+    pub title: &'static str,
+    /// The things the menu offers.
+    pub entries: &'static [Entry],
+}
+
+/// The menus of the bar, in the order they are written.
+///
+/// Every thing here names a command of the editor, so what the menu offers is
+/// what the editor can really do: the keys that are written next to a thing
+/// are the keys of its command, and a thing that cannot be used now is
+/// written dim.
+pub const MENUS: [Menu; 7] = [
+    Menu {
+        title: "File",
+        entries: &[
+            Entry::run("快速打开文件…", "workbench.quickOpen"),
+            Entry::run("打开文件夹…", "workspace.openFolder"),
+            Entry::run("把文件夹加进工作区…", "workspace.addFolder"),
+            Entry::run("把文件夹拿出工作区…", "workspace.removeFolder"),
+            Entry::separator(),
+            Entry::run("保存文件", "workbench.save"),
+            Entry::run("保存全部", "workbench.saveAll"),
+            Entry::run("保存工作区", "workspace.save"),
+            Entry::separator(),
+            Entry::run("关闭标签页", "workbench.closeTab"),
+            Entry::run("关闭已保存的标签页", "workbench.closeSaved"),
+            Entry::run("关闭所有标签页", "workbench.closeAll"),
+            Entry::run("恢复关闭的标签页", "workbench.reopenClosedTab"),
+            Entry::separator(),
+            Entry::run("资源管理器：新建文件", "explorer.newFile"),
+            Entry::run("资源管理器：新建文件夹", "explorer.newFolder"),
+            Entry::run("刷新资源管理器", "explorer.refresh"),
+            Entry::separator(),
+            Entry::run("打开设置…", "workbench.settings"),
+        ],
+    },
+    Menu {
+        title: "Edit",
+        entries: &[
+            Entry::run("在文件中查找", "editor.find"),
+            Entry::run("在工程中替换", "search.replaceInFiles"),
+            Entry::separator(),
+            Entry::run("格式化文档", "editor.format"),
+            Entry::run("重命名", "editor.rename"),
+            Entry::run("代码操作", "editor.codeAction"),
+            Entry::separator(),
+            Entry::run("在下一个同样的词上加光标", "editor.addWordCursor"),
+        ],
+    },
+    Menu {
+        title: "Selection",
+        entries: &[
+            Entry::run("列选择向上", "editor.columnSelectUp"),
+            Entry::run("列选择向下", "editor.columnSelectDown"),
+            Entry::run("列选择向左", "editor.columnSelectLeft"),
+            Entry::run("列选择向右", "editor.columnSelectRight"),
+            Entry::separator(),
+            Entry::run("在下一个同样的词上加光标", "editor.addWordCursor"),
+        ],
+    },
+    Menu {
+        title: "View",
+        entries: &[
+            Entry::run("命令面板…", "workbench.commandPalette"),
+            Entry::run("快速打开文件…", "workbench.quickOpen"),
+            Entry::separator(),
+            Entry::run("收起或展开侧边栏", "view.toggleSidebar"),
+            Entry::run("活动栏", "view.activityBar"),
+            Entry::run("显示或隐藏底部面板", "view.toggleBottomPanel"),
+            Entry::run("显示或收起 Agent 面板", "view.agentPanel"),
+            Entry::separator(),
+            Entry::run("向右分屏", "view.splitRight"),
+            Entry::run("向下分屏", "view.splitDown"),
+            Entry::separator(),
+            Entry::run("放大", "view.zoomIn"),
+            Entry::run("缩小", "view.zoomOut"),
+            Entry::run("重置缩放", "view.zoomReset"),
+            Entry::separator(),
+            Entry::run("切换禅模式", "view.zenMode"),
+            Entry::run("切换居中布局", "view.centeredLayout"),
+            Entry::run("切换全屏", "view.fullscreen"),
+            Entry::separator(),
+            Entry::run("打开设置…", "workbench.settings"),
+            Entry::run("开发者面板", "workbench.developerPanel"),
+        ],
+    },
+    Menu {
+        title: "Go",
+        entries: &[
+            Entry::run("转到定义", "editor.gotoDefinition"),
+            Entry::run("查找所有引用", "editor.findReferences"),
+            Entry::run("在工作区里找符号", "workspace.gotoSymbol"),
+            Entry::run("快速打开文件…", "workbench.quickOpen"),
+            Entry::separator(),
+            Entry::run("返回上一个位置", "navigation.back"),
+            Entry::run("前进到下一个位置", "navigation.forward"),
+        ],
+    },
+    Menu {
+        title: "Run",
+        entries: &[
+            Entry::run("开始调试", "debug.start"),
+            Entry::run("结束调试", "debug.stop"),
+            Entry::run("切换断点", "debug.toggleBreakpoint"),
+            Entry::separator(),
+            Entry::run("调试表达式求值", "debug.evaluate"),
+            Entry::run("调试控制台", "debug.console"),
+            Entry::run("挑一个调试配置", "debug.pick"),
+            Entry::separator(),
+            Entry::run("运行构建任务", "task.build"),
+        ],
+    },
+    Menu {
+        title: "Terminal",
+        entries: &[
+            Entry::run("打开终端", "terminal.toggle"),
+            Entry::run("结束终端会话", "terminal.close"),
+            Entry::run("运行命令…", "terminal.runCommand"),
+            Entry::separator(),
+            Entry::run("运行构建任务", "task.build"),
+        ],
+    },
+];
+
+/// The titles of the bar, with the place of each one.
 pub fn items(bar: Rect) -> Vec<(&'static str, Rect)> {
     let mut x = bar.origin.x + LEFT;
-    LABELS
+    MENUS
         .iter()
-        .map(|label| {
-            let width = label.chars().count() as f32 * 8.0 + 16.0;
+        .map(|menu| {
+            let width = menu.title.chars().count() as f32 * 8.0 + 16.0;
             let rect = Rect::new(x, bar.origin.y, width, bar.size.height);
             x += width + GAP;
-            (*label, rect)
+            (menu.title, rect)
         })
         .collect()
 }
 
-pub fn hit(bar: Rect, point: Point) -> Option<&'static str> {
+/// Which title of the bar is under that point.
+pub fn index_at(bar: Rect, point: Point) -> Option<usize> {
     items(bar)
         .into_iter()
-        .find(|(_, rect)| rect.contains(point))
-        .map(|(label, _)| label)
+        .position(|(_, rect)| rect.contains(point))
 }
 
-pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect) {
+/// One thing of the menu, as it is shown.
+#[derive(Clone, Debug)]
+pub struct Item {
+    /// The name that is written.
+    pub label: &'static str,
+    /// The keys that run it, the way a person reads them.
+    pub keys: Option<String>,
+    /// Whether it can be used right now.
+    pub enabled: bool,
+    /// The command that is run when it is picked.
+    pub command: Option<&'static str>,
+}
+
+/// The menu that is open, and the thing of it that is picked.
+#[derive(Clone, Debug)]
+pub struct MenuState {
+    /// Which of the menus is open.
+    menu: usize,
+    /// Which of its things is picked.
+    selected: usize,
+    /// The things of the menu, as they are shown now.
+    items: Vec<Item>,
+}
+
+impl MenuState {
+    /// Opens the menu with that number.
+    ///
+    /// The things of the menu are looked up in the commands of the editor:
+    /// the keys that are written next to them are the keys of the command,
+    /// and a thing that cannot be used now is written dim.
+    pub fn open(menu: usize, registry: &CommandRegistry, context: &Context) -> Self {
+        let items = MENUS
+            .get(menu)
+            .map(|menu| menu.entries)
+            .unwrap_or(&[])
+            .iter()
+            .map(|entry| Item {
+                label: entry.label,
+                keys: entry
+                    .command
+                    .and_then(|id| registry.get(id))
+                    .and_then(|command| command.key_text()),
+                enabled: entry
+                    .command
+                    .map(|id| registry.is_enabled(id, context))
+                    .unwrap_or(false),
+                command: entry.command,
+            })
+            .collect();
+        Self { menu, selected: 0, items }
+    }
+
+    /// Which of the menus is open.
+    pub fn index(&self) -> usize {
+        self.menu
+    }
+
+    /// The things of the menu, as they are shown now.
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    /// The command of the thing that is picked.
+    pub fn selected_command(&self) -> Option<&'static str> {
+        self.items
+            .get(self.selected)
+            .and_then(|item| item.command)
+    }
+
+    /// Which of the things is picked.
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    /// Picks the thing after this one.
+    pub fn select_next(&mut self) {
+        self.select(1);
+    }
+
+    /// Picks the thing before this one.
+    pub fn select_previous(&mut self) {
+        self.select(-1);
+    }
+
+    /// Moves the pick over the things that can be picked.
+    ///
+    /// The line that separates two things is never picked: there is nothing
+    /// there to run.
+    fn select(&mut self, step: isize) {
+        let count = self.items.len();
+        if count == 0 {
+            return;
+        }
+        let mut index = self.selected as isize;
+        for _ in 0..count {
+            index = (index + step).rem_euclid(count as isize);
+            if self.items[index as usize].command.is_some() {
+                self.selected = index as usize;
+                return;
+            }
+        }
+    }
+}
+
+/// What of the open menu is under a point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    /// A thing of the menu.
+    Entry(usize),
+    /// The line that separates two things.
+    Separator,
+    /// Not the menu at all.
+    Outside,
+}
+
+/// The height of every thing of the menu, one under the other.
+fn heights(menu: &MenuState) -> Vec<f32> {
+    menu.items()
+        .iter()
+        .map(|item| {
+            if item.command.is_some() {
+                ITEM_HEIGHT
+            } else {
+                SEPARATOR_HEIGHT
+            }
+        })
+        .collect()
+}
+
+/// The place the open menu is written.
+pub fn menu_rect(bar: Rect, menu: &MenuState, viewport: Rect) -> Rect {
+    let height = heights(menu).iter().sum::<f32>() + PADDING * 2.0;
+    let title = items(bar)
+        .get(menu.index())
+        .map(|(_, rect)| *rect)
+        .unwrap_or(bar);
+    let width = MENU_WIDTH.min(viewport.size.width - 8.0).max(120.0);
+    Rect::new(
+        title.origin.x.min((viewport.size.width - width - 4.0).max(4.0)),
+        bar.max_y().min((viewport.size.height - height - 4.0).max(4.0)),
+        width,
+        height,
+    )
+}
+
+/// What of the open menu is under that point.
+pub fn hit(bar: Rect, menu: &MenuState, point: Point, viewport: Rect) -> Hit {
+    let rect = menu_rect(bar, menu, viewport);
+    if !rect.contains(point) {
+        return Hit::Outside;
+    }
+    let mut y = rect.origin.y + PADDING;
+    for (index, height) in heights(menu).iter().enumerate() {
+        if point.y >= y && point.y < y + height {
+            return match menu.items()[index].command {
+                Some(_) => Hit::Entry(index),
+                None => Hit::Separator,
+            };
+        }
+        y += height;
+    }
+    Hit::Outside
+}
+
+/// Draws the bar across the top of the editor.
+///
+/// The title of the menu that is open is written brighter: the person has to
+/// see which menu is open.
+pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, open: Option<usize>) {
     scene.push_quad(bar, Color::rgb(0.075, 0.086, 0.11), viewport);
     scene.push_quad(
         Rect::new(bar.origin.x, bar.max_y() - 1.0, bar.size.width, 1.0),
         Color::rgb(0.16, 0.18, 0.22),
         viewport,
     );
-    for (label, rect) in items(bar) {
+    for (index, (label, rect)) in items(bar).into_iter().enumerate() {
+        if open == Some(index) {
+            scene.push_quad(rect, Color::rgb(0.17, 0.19, 0.25), viewport);
+        }
         scene.push_text(
             label.to_owned(),
             Rect::new(
@@ -44,7 +384,11 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect) {
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.72, 0.75, 0.80),
+                color: if open == Some(index) {
+                    Color::rgb(0.93, 0.95, 0.98)
+                } else {
+                    Color::rgb(0.72, 0.75, 0.80)
+                },
                 font_size: 13.0,
                 line_height: 20.0,
                 family: TextFamily::SansSerif,
@@ -53,21 +397,305 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect) {
     }
 }
 
+/// Draws the menu that is open under its title.
+///
+/// The menu floats over the window: it is what the person is looking at, and
+/// the text behind it is not.
+pub fn draw_menu(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    bar: Rect,
+    menu: &MenuState,
+    measurer: &mut dyn TextMeasurer,
+) {
+    let rect = menu_rect(bar, menu, viewport);
+    scene.push_quad(rect, Color::rgb(0.10, 0.11, 0.15), viewport);
+    scene.push_quad(
+        Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 2.0),
+        Color::rgb(0.30, 0.58, 0.96),
+        viewport,
+    );
+    let heights = heights(menu);
+    let mut y = rect.origin.y + PADDING;
+    for (index, item) in menu.items().iter().enumerate() {
+        let height = heights[index];
+        let row = Rect::new(rect.origin.x, y, rect.size.width, height);
+        if item.command.is_none() {
+            // The line that separates two things.
+            scene.push_quad(
+                Rect::new(
+                    rect.origin.x + PADDING,
+                    y + height / 2.0,
+                    rect.size.width - PADDING * 2.0,
+                    1.0,
+                ),
+                Color::rgb(0.22, 0.24, 0.29),
+                viewport,
+            );
+            y += height;
+            continue;
+        }
+        if index == menu.selected() {
+            scene.push_quad(row, Color::rgb(0.18, 0.31, 0.48), viewport);
+        }
+        // A thing that cannot be used now is written dim: it is there, but it
+        // is not for now.
+        let color = if item.enabled {
+            Color::rgb(0.88, 0.90, 0.95)
+        } else {
+            Color::rgb(0.45, 0.49, 0.57)
+        };
+        let keys_width = item
+            .keys
+            .as_ref()
+            .map(|keys| measurer.measure(keys, 12.0).width)
+            .unwrap_or(0.0);
+        scene.push_text(
+            item.label.to_owned(),
+            Rect::new(
+                row.origin.x + PADDING + 4.0,
+                y + 4.0,
+                (row.size.width - keys_width - PADDING * 2.0 - 12.0).max(20.0),
+                20.0,
+            ),
+            TextStyle {
+                clip: rect,
+                color,
+                font_size: 13.0,
+                line_height: 20.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+        if let Some(keys) = item.keys.as_ref() {
+            let width = measurer.measure(keys, 12.0).width;
+            scene.push_text(
+                keys.clone(),
+                Rect::new(
+                    row.origin.x + row.size.width - width - PADDING - 4.0,
+                    y + 5.0,
+                    width + 2.0,
+                    18.0,
+                ),
+                TextStyle {
+                    clip: rect,
+                    color: Color::rgb(0.52, 0.57, 0.66),
+                    font_size: 12.0,
+                    line_height: 16.0,
+                    family: TextFamily::SansSerif,
+                },
+            );
+        }
+        y += height;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::{default_registry, Context};
+    use codeweaver_ui::MonospaceMeasurer;
+
+    fn bar() -> Rect {
+        Rect::new(0.0, 0.0, 800.0, 30.0)
+    }
+
+    fn viewport() -> Rect {
+        Rect::new(0.0, 0.0, 800.0, 600.0)
+    }
 
     #[test]
-    fn labels_are_laid_out_left_to_right_and_can_be_hit() {
-        let bar = Rect::new(0.0, 0.0, 800.0, 30.0);
-        let laid_out = items(bar);
-        assert_eq!(laid_out.len(), LABELS.len());
+    fn the_bar_shows_the_titles_of_the_menus() {
+        let laid_out = items(bar());
+        assert_eq!(laid_out.len(), MENUS.len());
+        for (index, (label, _)) in laid_out.iter().enumerate() {
+            assert_eq!(*label, MENUS[index].title);
+        }
+    }
+
+    #[test]
+    fn the_titles_are_laid_out_left_to_right_and_can_be_hit() {
+        let laid_out = items(bar());
         assert!(
             laid_out
                 .windows(2)
                 .all(|pair| pair[0].1.max_x() <= pair[1].1.origin.x)
         );
-        assert_eq!(hit(bar, Point { x: 20.0, y: 15.0 }), Some("File"));
-        assert_eq!(hit(bar, Point { x: 790.0, y: 15.0 }), None);
+        assert_eq!(index_at(bar(), Point { x: 20.0, y: 15.0 }), Some(0));
+        assert_eq!(index_at(bar(), Point { x: 790.0, y: 15.0 }), None);
+    }
+
+    #[test]
+    fn every_title_opens_a_menu_with_things_in_it() {
+        for (index, menu) in MENUS.iter().enumerate() {
+            assert!(!menu.entries.is_empty(), "{} 里面没有东西", menu.title);
+            assert!(
+                menu.entries.iter().any(|entry| entry.command.is_some()),
+                "{} 里面只有分隔线",
+                menu.title
+            );
+            let _ = index;
+        }
+    }
+
+    #[test]
+    fn every_thing_of_a_menu_is_a_command_the_editor_really_has() {
+        let registry = default_registry();
+        for menu in MENUS.iter() {
+            for entry in menu.entries.iter() {
+                let Some(id) = entry.command else { continue };
+                assert!(
+                    registry.get(id).is_some(),
+                    "{} 里的「{}」说的命令 {} 并不存在",
+                    menu.title,
+                    entry.label,
+                    id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_keys_written_next_to_a_thing_are_the_keys_of_its_command() {
+        let registry = default_registry();
+        let context = Context::default();
+        let menu = MenuState::open(0, &registry, &context);
+        for item in menu.items() {
+            let Some(id) = item.command else { continue };
+            let command = registry.get(id).expect("the command is there");
+            assert_eq!(item.keys, command.key_text());
+        }
+    }
+
+    #[test]
+    fn a_thing_that_cannot_be_used_now_is_not_written_bright() {
+        let registry = default_registry();
+        // No file is open, so saving is not a thing that can be done now.
+        let context = Context::default();
+        let menu = MenuState::open(0, &registry, &context);
+        let save = menu
+            .items()
+            .iter()
+            .find(|item| item.command == Some("workbench.save"))
+            .expect("saving is in the file menu");
+        assert!(!save.enabled);
+        // Opening the command palette is always possible.
+        let view = MenuState::open(3, &registry, &context);
+        let palette = view
+            .items()
+            .iter()
+            .find(|item| item.command == Some("workbench.commandPalette"))
+            .expect("the palette is in the view menu");
+        assert!(palette.enabled);
+    }
+
+    #[test]
+    fn the_menu_opens_under_its_own_title() {
+        let registry = default_registry();
+        let context = Context::default();
+        let menu = MenuState::open(1, &registry, &context);
+        let rect = menu_rect(bar(), &menu, viewport());
+        let title = items(bar()).get(1).expect("the title is there").1;
+        assert_eq!(rect.origin.x, title.origin.x);
+        assert_eq!(rect.origin.y, bar().max_y());
+    }
+
+    #[test]
+    fn a_point_on_a_thing_of_the_menu_finds_that_thing() {
+        let registry = default_registry();
+        let context = Context::default();
+        let menu = MenuState::open(1, &registry, &context);
+        let rect = menu_rect(bar(), &menu, viewport());
+        // The first thing of the menu is under the top of the menu.
+        let point = Point { x: rect.origin.x + 20.0, y: rect.origin.y + PADDING + 4.0 };
+        assert_eq!(hit(bar(), &menu, point, viewport()), Hit::Entry(0));
+        // A point that is not on the menu is not on the menu.
+        let outside = Point { x: 700.0, y: 500.0 };
+        assert_eq!(hit(bar(), &menu, outside, viewport()), Hit::Outside);
+    }
+
+    #[test]
+    fn the_line_that_separates_two_things_is_not_a_thing() {
+        let registry = default_registry();
+        let context = Context::default();
+        let menu = MenuState::open(1, &registry, &context);
+        let rect = menu_rect(bar(), &menu, viewport());
+        // The edit menu has a line between the two groups of things.
+        let separator = menu
+            .items()
+            .iter()
+            .position(|item| item.command.is_none())
+            .expect("there is a line in the menu");
+        let mut y = rect.origin.y + PADDING;
+        for (index, item) in menu.items().iter().enumerate() {
+            if index == separator {
+                break;
+            }
+            y += if item.command.is_some() { ITEM_HEIGHT } else { SEPARATOR_HEIGHT };
+        }
+        let point = Point { x: rect.origin.x + 20.0, y: y + 1.0 };
+        assert_eq!(hit(bar(), &menu, point, viewport()), Hit::Separator);
+    }
+
+    #[test]
+    fn the_pick_never_lands_on_the_line_that_separates_two_things() {
+        let registry = default_registry();
+        let context = Context::default();
+        let mut menu = MenuState::open(1, &registry, &context);
+        for _ in 0..menu.items().len() + 2 {
+            menu.select_next();
+            assert!(menu.items()[menu.selected()].command.is_some());
+        }
+        for _ in 0..menu.items().len() + 2 {
+            menu.select_previous();
+            assert!(menu.items()[menu.selected()].command.is_some());
+        }
+    }
+
+    #[test]
+    fn the_open_menu_is_drawn_with_its_things_and_their_keys() {
+        let registry = default_registry();
+        let context = Context::default();
+        let menu = MenuState::open(0, &registry, &context);
+        let mut scene = FrameScene::default();
+        let mut measurer = MonospaceMeasurer::new(8.0);
+
+        draw_menu(&mut scene, viewport(), bar(), &menu, &mut measurer);
+
+        // The ground of the menu is drawn where the menu is.
+        let rect = menu_rect(bar(), &menu, viewport());
+        assert!(
+            scene.quads.iter().any(|quad| quad.bounds == rect),
+            "the menu is drawn"
+        );
+        // The name of every thing is written, and the keys of it as well.
+        for item in menu.items() {
+            if item.command.is_none() {
+                continue;
+            }
+            assert!(
+                scene.glyph_runs.iter().any(|run| run.text == item.label),
+                "「{}」is written",
+                item.label
+            );
+            if let Some(keys) = item.keys.as_ref() {
+                assert!(
+                    scene.glyph_runs.iter().any(|run| run.text == *keys),
+                    "the keys of 「{}」are written",
+                    item.label
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_pick_goes_around_the_end_of_the_menu() {
+        let registry = default_registry();
+        let context = Context::default();
+        let mut menu = MenuState::open(1, &registry, &context);
+        menu.select_previous();
+        let last = menu.items().len() - 1;
+        assert_eq!(menu.selected(), last);
+        menu.select_next();
+        assert_eq!(menu.selected(), 0);
     }
 }
