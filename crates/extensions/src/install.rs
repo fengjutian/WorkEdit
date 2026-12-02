@@ -63,7 +63,87 @@ pub fn install(
 
     let id = manifest.id();
     // The id is the identity of an extension: two extensions with one id are
-    // one extension, wherever they happen to live.
+    // one extension, wherever they happen to live. It is also the name of the
+    // folder that is written, so it is checked before it is used.
+    check_the_id(&id)?;
+    check_not_installed(&id, folder, known)?;
+    let target = folder.join(&id);
+
+    copy_folder(source, &target)?;
+    Ok(Installed {
+        folder: target,
+        manifest,
+        enabled: true,
+    })
+}
+
+/// Whether the id of an extension can be the name of a folder.
+///
+/// The id comes out of the manifest, and the manifest may come out of a
+/// package that somebody else wrote: **the id is not trusted**. It is used
+/// as the name of a folder, so it has to be a name that can be one — a name
+/// that says `..` would put the extension somewhere else entirely.
+pub(crate) fn check_the_id(id: &str) -> Result<(), String> {
+    if id.is_empty() {
+        return Err("扩展的 id 是空的：装不了".to_owned());
+    }
+    if id.contains('/') || id.contains('\\') {
+        return Err(format!(
+            "扩展的 id {id} 里有斜杠：它不能当文件夹的名字"
+        ));
+    }
+    if id.contains(':') {
+        // A colon is a drive letter or a stream on Windows: a name with one
+        // in it does not name one folder.
+        return Err(format!("扩展的 id {id} 里有冒号：它不能当文件夹的名字"));
+    }
+    if id
+        .chars()
+        .any(|character| matches!(character, '<' | '>' | '"' | '|' | '?' | '*'))
+        || id.chars().any(|character| (character as u32) < 0x20)
+    {
+        return Err(format!(
+            "扩展的 id {id} 里有 Windows 不许的字符：它不能当文件夹的名字"
+        ));
+    }
+    if id.ends_with('.') || id.ends_with(' ') {
+        // Windows does not keep the dot or the space at the end of a name:
+        // the folder would get another name than the one that was asked for.
+        return Err(format!(
+            "扩展的 id {id} 的结尾是点或者空格：Windows 不许这样写文件夹的名字"
+        ));
+    }
+    if is_a_name_of_windows(id) {
+        return Err(format!(
+            "扩展的 id {id} 是 Windows 留给自己用的名字：换一个"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the name is one of the names Windows keeps for itself.
+///
+/// `CON`, `NUL` and the rest cannot be the name of a folder: the file system
+/// would give something else that name.
+fn is_a_name_of_windows(id: &str) -> bool {
+    let stem = id.split('.').next().unwrap_or(id).to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6"
+            | "COM7" | "COM8" | "COM9" | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6"
+            | "LPT7" | "LPT8" | "LPT9"
+    )
+}
+
+/// Whether the extension is installed already.
+///
+/// The id is the identity of an extension: two extensions with one id are one
+/// extension, wherever they happen to live.
+pub(crate) fn check_not_installed(
+    id: &str,
+    folder: &Path,
+    known: &[Installed],
+) -> Result<(), String> {
     if let Some(there) = known
         .iter()
         .find(|one| one.manifest.id() == id)
@@ -74,20 +154,14 @@ pub fn install(
             there.display()
         ));
     }
-    let target = folder.join(&id);
+    let target = folder.join(id);
     if target.exists() {
         return Err(format!(
             "扩展 {id} 已经装过了（在 {}）；要换一份的话，先把旧的删了",
             target.display()
         ));
     }
-
-    copy_folder(source, &target)?;
-    Ok(Installed {
-        folder: target,
-        manifest,
-        enabled: true,
-    })
+    Ok(())
 }
 
 /// Takes the folder of an extension away.
@@ -304,6 +378,44 @@ mod tests {
         let said = uninstall(&installed, &user).expect_err("it is not the user's");
         assert!(said.contains("关掉"), "got {said}");
         assert!(source.exists(), "the source is still there");
+    }
+
+    #[test]
+    fn an_extension_whose_id_is_not_a_folder_name_is_not_installed() {
+        // The publisher of the manifest is not checked by the manifest, so the
+        // id of the extension can say something that is not a folder name.
+        let source = scratch_dir("extensions-install-bad-id-source").join("one");
+        std::fs::create_dir_all(&source).expect("the folder is made");
+        std::fs::write(
+            source.join(FILE_NAME),
+            r#"{ "name": "one", "publisher": "../evil", "version": "1.0.0", "engines": { "codeweaver": ">=0.10.0" } }"#,
+        )
+        .expect("the manifest is written");
+        let folder = scratch_dir("extensions-install-bad-id-target");
+
+        let said = install(&source, &folder, &[]).expect_err("the id is not a name");
+        assert!(said.contains("斜杠"), "got {said}");
+        assert!(
+            !folder.join("..").join("evil.one").exists(),
+            "nothing was written"
+        );
+    }
+
+    #[test]
+    fn an_extension_with_a_name_of_windows_is_not_installed() {
+        // `CON` is a name Windows keeps for itself: a folder with that name
+        // is not a folder.
+        let source = scratch_dir("extensions-install-reserved-source").join("one");
+        std::fs::create_dir_all(&source).expect("the folder is made");
+        std::fs::write(
+            source.join(FILE_NAME),
+            r#"{ "name": "one", "publisher": "CON", "version": "1.0.0", "engines": { "codeweaver": ">=0.10.0" } }"#,
+        )
+        .expect("the manifest is written");
+        let folder = scratch_dir("extensions-install-reserved-target");
+
+        let said = install(&source, &folder, &[]).expect_err("the id is a name of windows");
+        assert!(said.contains("Windows"), "got {said}");
     }
 
     #[test]

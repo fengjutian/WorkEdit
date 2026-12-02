@@ -12,6 +12,7 @@
 mod discovery;
 mod install;
 mod manifest;
+mod package;
 mod store;
 #[cfg(test)]
 mod testing;
@@ -20,6 +21,7 @@ pub use discovery::{
     discover, project_folder, user_folder, Discovery, Installed, FILE_NAME as MANIFEST_FILE_NAME,
 };
 pub use install::{install, is_in, uninstall};
+pub use package::install_from_zip;
 pub use manifest::{
     parse, read, Contribution, Loaded as LoadedManifest, Manifest, MenuContribution,
     ViewContribution, SIDEBAR_CONTAINER, VIEW_TITLE_MENU,

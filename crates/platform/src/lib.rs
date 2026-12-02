@@ -2147,16 +2147,24 @@ impl NativeApplication {
     /// The path is a text, so the box is the one that asks for a name. The
     /// panels that take every key give up their place: a box nobody can see
     /// is a box nobody can use.
+    ///
+    /// What is named may be a **folder** or a **zip package**: an extension
+    /// that is published is a package, and the person who has one should not
+    /// have to take it apart by hand.
     fn open_the_install_extension_box(&mut self) {
         self.git = None;
         self.search = None;
-        self.extension_box = Some(RenameBox::message("扩展文件夹路径"));
+        self.extension_box = Some(RenameBox::message("扩展的路径（文件夹或 zip 包）"));
         self.status = Some(
-            "写扩展的文件夹路径（里面有 extension.json），回车确认，Esc 取消".to_owned(),
+            "写扩展的文件夹路径或 zip 包的路径（里面有 extension.json），回车确认，Esc 取消"
+                .to_owned(),
         );
     }
 
     /// Installs the extension in the folder that was named.
+    ///
+    /// The path may name a **folder** or a **zip package**: what is given
+    /// decides what it is.
     ///
     /// Returns whether it was installed: one that is not installed is **said
     /// out loud**, and the box stays open so that the path can be written
@@ -2167,6 +2175,7 @@ impl NativeApplication {
             return false;
         };
         let source = PathBuf::from(path);
+        let from_a_package = source.is_file();
         match extension_host::install_into(&source, &folder, &self.extensions) {
             Ok(installed) => {
                 let id = installed.manifest.id();
@@ -2174,8 +2183,13 @@ impl NativeApplication {
                 // The host is told which extensions there are when it starts,
                 // so the new one is only known to it after a restart.
                 self.reload_the_extensions();
+                let from = if from_a_package {
+                    format!("（从 zip 包 {} 解出来的）", source.display())
+                } else {
+                    String::new()
+                };
                 self.status = Some(format!(
-                    "扩展 {id} 装好了：{place}{}",
+                    "扩展 {id} 装好了{from}：{place}{}",
                     self.extension_host_note()
                 ));
                 true
@@ -17247,6 +17261,78 @@ mod tests {
         assert!(app.extension_box.is_none(), "the box is closed");
         let said = app.status.clone().expect("the editor says what it did");
         assert!(said.contains("装好了"), "got {said}");
+    }
+
+    // ---- DF-1008: an extension that comes in a package is installed.
+
+    /// A package with an extension in it, ready to be installed.
+    ///
+    /// The `key` is the name of the folder the package is written in:
+    /// **every check has a folder of its own**, because a scratch folder is
+    /// wiped before it is made, and two checks that share one wipe each
+    /// other's.
+    fn a_package_to_install(key: &str) -> PathBuf {
+        let directory = scratch_dir(&format!("extension-package-to-install-{key}"));
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, content) in [
+            (
+                "my-tool/extension.json",
+                r#"{ "name": "my-tool", "displayName": "My Tool", "version": "1.0.0",
+                     "engines": { "codeweaver": ">=0.10.0" }, "main": "./main.js",
+                     "contributes": { "commands": [
+                        { "command": "my-tool.go", "title": "跑 My Tool" }
+                     ] } }"#,
+            ),
+            ("my-tool/main.js", "export function activate() {}\n"),
+        ] {
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer
+                .start_file(name, options)
+                .expect("the entry starts");
+            std::io::Write::write_all(&mut writer, content.as_bytes())
+                .expect("the entry is written");
+        }
+        let bytes = writer
+            .finish()
+            .expect("the package is finished")
+            .into_inner();
+        let path = directory.join("my-tool.zip");
+        fs::write(&path, bytes).expect("the package is written");
+        path
+    }
+
+    #[test]
+    fn an_extension_in_a_package_is_installed_and_its_command_comes_with_it() {
+        let package = a_package_to_install("package");
+        let (mut app, folder) =
+            an_editor_with_its_own_extension_folder("extension-install-package");
+
+        // The command opens the box that asks for the path.
+        assert!(app.run_named_command("extension.install"));
+        app.extension_box
+            .as_mut()
+            .expect("the box is open")
+            .set_text(&package.display().to_string());
+        app.handle_extension_box_key(&named(NamedKey::Enter), None);
+
+        assert_eq!(app.extensions.len(), 1, "the extension is installed");
+        assert!(
+            app.commands.get("my-tool.go").is_some(),
+            "its command is in the command table"
+        );
+        assert!(
+            folder.join("my-tool").join("extension.json").is_file(),
+            "the extension is in the folder of the user"
+        );
+        assert!(
+            folder.join("my-tool").join("main.js").is_file(),
+            "the program came along"
+        );
+        assert!(app.extension_box.is_none(), "the box is closed");
+        let said = app.status.clone().expect("the editor says what it did");
+        assert!(said.contains("装好了"), "got {said}");
+        assert!(said.contains("zip"), "the package is named: got {said}");
     }
 
     #[test]

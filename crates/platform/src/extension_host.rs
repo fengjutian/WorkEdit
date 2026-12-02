@@ -516,6 +516,10 @@ pub fn loaded_of(extensions: &[Installed], extension_id: &str) -> Option<LoadedE
 
 /// Installs the extension in `source` into the extensions folder.
 ///
+/// `source` is either a **folder** with an extension in it, or a **zip
+/// package** that holds one: what is given decides what it is, and a path
+/// that is neither is said so.
+///
 /// The extensions that are installed already are known: an extension whose
 /// **id** is the same is not installed a second time — the id is what an
 /// extension is, and the folder it lives in may be written in any way.
@@ -524,7 +528,16 @@ pub fn install_into(
     folder: &Path,
     known: &[Installed],
 ) -> Result<Installed, String> {
-    codeweaver_extensions::install(source, folder, known)
+    if source.is_dir() {
+        return codeweaver_extensions::install(source, folder, known);
+    }
+    if source.is_file() {
+        return codeweaver_extensions::install_from_zip(source, folder, known);
+    }
+    Err(format!(
+        "{} 不是一个文件夹，也不是一个 zip 包：装不了",
+        source.display()
+    ))
 }
 
 /// Takes an extension away.
