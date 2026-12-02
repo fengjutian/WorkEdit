@@ -6,8 +6,40 @@
 use codeweaver_editor_core::Editor;
 use codeweaver_lsp::protocol::CompletionItem;
 use codeweaver_render::{Color, FrameScene, Rect, TextFamily, TextStyle};
-use codeweaver_text::{ApplyError, Buffer, TextOffset};
+use codeweaver_text::{Buffer, TextOffset};
 use codeweaver_ui::TextMeasurer;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn expand_vscode_snippet(source: &str) -> anyhow::Result<(String, Option<(usize, usize)>)> {
+    const PARSER: &str = include_str!("../../../vendor/vscode-snippet/snippetParser.cjs");
+    const BRIDGE: &str = r#"
+const snippet = new exports.SnippetParser().parse(source);
+const text = snippet.toString();
+const first = snippet.placeholders.reduce((best, next) => {
+    if (!best || (next.index > 0 && (best.index === 0 || next.index < best.index))) return next;
+    return best;
+}, undefined);
+const offset = first ? snippet.offset(first) : -1;
+const bytes = end => Buffer.byteLength(text.slice(0, end), 'utf8');
+console.log(JSON.stringify([text, offset < 0 ? null : [bytes(offset), bytes(offset + first.toString().length)]]));
+"#;
+    let mut command = Command::new("node");
+    command.arg("-")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn()?;
+    let script = format!("const source = {};\n{PARSER}\n{BRIDGE}", serde_json::to_string(source)?);
+    let written = child.stdin.take().expect("piped stdin").write_all(script.as_bytes());
+    let output = child.wait_with_output()?;
+    anyhow::ensure!(output.status.success(), "Node snippet parser exited with {}", output.status);
+    written?;
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
 
 /// The width of the list.
 const WIDTH: f32 = 360.0;
@@ -79,13 +111,21 @@ impl CompletionPopup {
     ///
     /// The word that is being completed is replaced by the text of the item,
     /// and the caret goes after it.
-    pub fn apply(&self, editor: &mut Editor) -> Result<(), ApplyError> {
+    pub fn apply(&self, editor: &mut Editor) -> anyhow::Result<()> {
         let Some(item) = self.selected_item() else {
             return Ok(());
         };
-        let text = item.insert_text().to_owned();
+        let (text, selection) = if item.insert_text_format == Some(2) {
+            expand_vscode_snippet(item.insert_text())?
+        } else {
+            (item.insert_text().to_owned(), None)
+        };
         let caret = editor.caret();
-        editor.replace_ranges(vec![TextOffset(self.start)..caret], &text)
+        editor.replace_ranges(vec![TextOffset(self.start)..caret], &text)?;
+        if let Some((start, end)) = selection {
+            editor.select_range(TextOffset(self.start + start), TextOffset(self.start + end));
+        }
+        Ok(())
     }
 }
 
@@ -238,6 +278,7 @@ mod tests {
             documentation: None,
             kind: None,
             insert_text: None,
+            insert_text_format: None,
             sort_text: None,
             filter_text: None,
         }

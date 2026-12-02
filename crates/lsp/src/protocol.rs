@@ -361,11 +361,15 @@ pub struct CompletionItem {
     pub documentation: Option<serde_json::Value>,
     #[serde(default)]
     pub kind: Option<i32>,
-    #[serde(default)]
+    #[serde(default, rename = "insertText", alias = "insert_text")]
     pub insert_text: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "insertTextFormat", alias = "insert_text_format")]
+    pub insert_text_format: Option<u32>,
+    #[serde(default, rename = "textEdit")]
+    pub text_edit: Option<CompletionTextEdit>,
+    #[serde(default, rename = "sortText", alias = "sort_text")]
     pub sort_text: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "filterText", alias = "filter_text")]
     pub filter_text: Option<String>,
 }
 
@@ -391,6 +395,14 @@ impl CompletionItem {
             _ => None,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CompletionTextEdit {
+    #[serde(rename = "newText")]
+    pub new_text: String,
+    #[serde(alias = "insert")]
+    pub range: Range,
 }
 
 /// The answer to a completion request.

@@ -5331,7 +5331,7 @@ impl NativeApplication {
                 }
                 Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Tab) => {
                     if let Err(error) = completion.apply(&mut self.panes[front_tab(&self.groups)].editor) {
-                        eprintln!("could not put the completion in: {error}");
+                        self.status = Some(format!("无法插入补全：{error}"));
                     }
                     return true;
                 }

@@ -839,7 +839,7 @@ fn handshake(
             "capabilities": {
                 "textDocument": {
                     "publishDiagnostics": { "relatedInformation": true },
-                    "completion": { "completionItem": { "snippetSupport": false } },
+                    "completion": { "completionItem": { "snippetSupport": true } },
                     "inlayHint": { "dynamicRegistration": false }
                 },
                 "workspace": { "workspaceFolders": true }
