@@ -66,6 +66,37 @@ impl Color {
     pub const fn rgb(r: f32, g: f32, b: f32) -> Self {
         Self { r, g, b, a: 1.0 }
     }
+
+    /// The colour in the linear space the surface of the window is in.
+    ///
+    /// The colours of the editor are the colours of the screen: a theme says
+    /// #1F1F1F and #1F1F1F is what the person sees. The surface of the
+    /// window keeps the sRGB encoding, so what goes into it is the linear
+    /// colour — the hardware turns it back into #1F1F1F when it writes it
+    /// out.
+    ///
+    /// The text of the window is put through the same curve by the renderer
+    /// of the letters, so a letter and the block of colour behind it are of
+    /// one colour.
+    pub fn to_linear(self) -> Self {
+        Self {
+            r: srgb_to_linear(self.r),
+            g: srgb_to_linear(self.g),
+            b: srgb_to_linear(self.b),
+            a: self.a,
+        }
+    }
+}
+
+/// Turns a colour of the sRGB world into the linear colour the screen wants.
+///
+/// The curve is the one of the sRGB standard.
+pub fn srgb_to_linear(value: f32) -> f32 {
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 impl From<Color> for [f32; 4] {

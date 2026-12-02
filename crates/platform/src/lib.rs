@@ -670,20 +670,6 @@ pub struct NativeApplication {
     /// that is told the same title sixty times a second is a window system
     /// that is being wasted.
     last_title: Option<String>,
-    /// Whether a frame has been drawn on the window.
-    ///
-    /// The window is made without being shown, so that the person does not
-    /// see a white rectangle while the GPU and the fonts are getting ready.
-    /// The window is shown when there is a frame to show.
-    first_frame_drawn: bool,
-    /// When the window was made.
-    ///
-    /// A window that never gets a frame is shown anyway after a moment: a
-    /// window that does not appear is worse than a window that appears with
-    /// an empty picture.
-    window_made_at: Option<Instant>,
-    /// Whether the window has been shown.
-    window_shown: bool,
     /// Whether the keyboard is on the activity bar.
     ///
     /// The keyboard is on one thing at a time: the terminal has it, the find
@@ -1161,9 +1147,6 @@ impl NativeApplication {
             settings_path,
             session_path: None,
             last_title: None,
-            first_frame_drawn: false,
-            window_made_at: None,
-            window_shown: false,
             activity_focus: false,
             agent_panel_open: false,
         };
@@ -3393,15 +3376,34 @@ impl NativeApplication {
         }
         match self.page_in_front() {
             Some(TabKind::Settings) => {
+                if self.is_a_chord_of_a_command(key) {
+                    return false;
+                }
                 self.handle_the_settings_page(key, text);
                 true
             }
             Some(TabKind::Shortcuts) => {
+                if self.is_a_chord_of_a_command(key) {
+                    return false;
+                }
                 self.handle_the_shortcuts_page(key);
                 true
             }
             _ => false,
         }
+    }
+
+    /// Whether the key is a chord that a command of the editor wants.
+    ///
+    /// A page in front takes the letters that are typed, but a chord belongs
+    /// to the editor: Ctrl+W closes the tab even while the page is open, the
+    /// way it closes it when the document is in front. A letter without a
+    /// modifier is always the page's: the search box is written in.
+    fn is_a_chord_of_a_command<T: AsRef<str>>(&self, key: &Key<T>) -> bool {
+        if !(self.modifiers.control_key() || self.modifiers.alt_key()) {
+            return false;
+        }
+        self.command_of_the_key(key).is_some()
     }
 
     /// Handles the keys of the page of the settings.
@@ -7873,12 +7875,7 @@ impl NativeApplication {
             .with_title(WINDOW_TITLE)
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)))
-            .with_min_inner_size(LogicalSize::new(640.0, 480.0))
-            // The window is made without being shown: a window that is shown
-            // before the first frame is a white rectangle, and the person sees
-            // that rectangle for as long as the GPU and the fonts take. The
-            // window is shown when there is a frame to show.
-            .with_visible(false);
+            .with_min_inner_size(LogicalSize::new(640.0, 480.0));
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -7894,29 +7891,6 @@ impl NativeApplication {
         self.window = Some(window);
         self.renderer = Some(renderer);
         Ok(())
-    }
-
-    /// Shows the window when there is something to show in it.
-    ///
-    /// The window is made without being shown, so that the person does not
-    /// see a white rectangle while the GPU and the fonts are getting ready.
-    /// It is shown as soon as the first frame has been drawn, and in any case
-    /// after a moment: a window that never appears is worse than a window
-    /// that appears with an empty picture.
-    fn show_the_window_when_it_is_ready(&mut self) {
-        if self.window_shown {
-            return;
-        }
-        let waited = self
-            .window_made_at
-            .is_some_and(|made| made.elapsed() > Duration::from_millis(1500));
-        if !self.first_frame_drawn && !waited {
-            return;
-        }
-        self.window_shown = true;
-        if let Some(window) = self.window.as_ref() {
-            window.set_visible(true);
-        }
     }
 
     /// Opens the panel that shows what git knows about the files.
@@ -12716,7 +12690,9 @@ fn push_the_text_of_a_column(
 
     // The highlights were made on the highlighter's own thread; they are the
     // ones that belong to the text that is on screen.
-    // Quad colors are linear and the window surface encodes them as sRGB.
+    // The colours of the theme are the colours of the screen: the renderer
+    // turns them into the linear ones before they go into the surface, and
+    // the surface turns them back into the colours of the theme.
     scene.push_quad(body, theme.window.editor_background, viewport);
     scene.push_quad(
         Rect::new(body.origin.x, body.origin.y, 3.0, body.size.height),
@@ -19067,6 +19043,27 @@ mod tests {
             rows.iter().any(|row| row.key.contains("Ctrl+Shift+P")),
             "the key of the palette is there"
         );
+    }
+
+    #[test]
+    fn a_chord_of_a_command_is_not_typed_into_the_page() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.open_settings();
+        app.modifiers = ModifiersState::CONTROL;
+        // Ctrl+W closes the tab: it is not a letter for the page.
+        assert!(
+            !app.handle_page_key(&character("w"), None),
+            "the chord is the command's"
+        );
+        assert_eq!(
+            app.settings_page
+                .as_ref()
+                .expect("the page is open")
+                .search(),
+            "",
+            "the letter of the chord did not go into the search box"
+        );
+        app.modifiers = ModifiersState::default();
     }
 
     #[test]

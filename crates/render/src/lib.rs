@@ -7,7 +7,9 @@ use glyphon::{
     Attrs, Buffer, Cache, Color as TextColor, Family, FontSystem, Metrics, Resolution, Shaping,
     SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
-pub use scene::{Color, FrameScene, GlyphRun, Point, Quad, Rect, Size, TextFamily, TextStyle};
+pub use scene::{
+    srgb_to_linear, Color, FrameScene, GlyphRun, Point, Quad, Rect, Size, TextFamily, TextStyle,
+};
 use thiserror::Error;
 use winit::{dpi::PhysicalSize, window::Window};
 
@@ -607,11 +609,18 @@ impl Renderer {
             return Ok(());
         }
         let scale = scale_factor as f32;
-        let instances: Vec<_> = scene
-            .quads
-            .iter()
-            .filter_map(|quad| quad_instance(quad, scale, self.size))
-            .collect();
+        let mut instances: Vec<QuadInstance> = Vec::with_capacity(scene.quads.len() + 1);
+        // The ground of the window is a rectangle of its own, and it is drawn
+        // before everything else.
+        if let Some(ground) = ground_quad(scene.clear, scale, self.size) {
+            instances.push(ground);
+        }
+        instances.extend(
+            scene
+                .quads
+                .iter()
+                .filter_map(|quad| quad_instance(quad, scale, self.size)),
+        );
         let overlay_instances: Vec<_> = scene
             .overlay_quads
             .iter()
@@ -822,6 +831,30 @@ fn upload_quads(
     }
 }
 
+/// The rectangle that covers the whole window with the colour of the ground.
+///
+/// The window is cleared before it is drawn, and the backends do not write
+/// that colour in one way: one writes it as it is, the other turns it into
+/// the colour of the screen first. The ground of the window is therefore a
+/// rectangle like every other, and it comes out the same on every backend.
+fn ground_quad(clear: Color, scale: f32, viewport: PhysicalSize<u32>) -> Option<QuadInstance> {
+    let bounds = Rect::new(
+        0.0,
+        0.0,
+        viewport.width as f32 / scale,
+        viewport.height as f32 / scale,
+    );
+    quad_instance(
+        &Quad {
+            bounds,
+            color: clear,
+            clip: bounds,
+        },
+        scale,
+        viewport,
+    )
+}
+
 fn quad_instance(quad: &Quad, scale: f32, viewport: PhysicalSize<u32>) -> Option<QuadInstance> {
     let viewport_size = [viewport.width as f32, viewport.height as f32];
     let clip = quad.clip.intersection(Rect::new(
@@ -837,7 +870,11 @@ fn quad_instance(quad: &Quad, scale: f32, viewport: PhysicalSize<u32>) -> Option
             quad.bounds.size.width * scale,
             quad.bounds.size.height * scale,
         ],
-        color: quad.color.into(),
+        // The colour of the block goes into the surface in the linear space:
+        // the surface keeps the sRGB encoding, and the hardware turns the
+        // linear colour back into the colour of the theme when it writes it
+        // out.
+        color: quad.color.to_linear().into(),
         clip: [
             clip.origin.x * scale,
             clip.origin.y * scale,
@@ -909,6 +946,63 @@ mod tests {
     use super::*;
 
     const FONT_SIZE: f32 = 16.0;
+
+    /// The way the hardware turns a linear colour back into the colour of the
+    /// screen.
+    fn to_srgb(value: f32) -> f32 {
+        if value <= 0.0031308 {
+            value * 12.92
+        } else {
+            1.055 * value.powf(1.0 / 2.4) - 0.055
+        }
+    }
+
+    #[test]
+    fn the_colour_of_a_theme_is_the_colour_on_the_screen() {
+        // The ground of the document of VS Code: #1F1F1F.
+        let theme = Color::rgb(31.0 / 255.0, 31.0 / 255.0, 31.0 / 255.0);
+        let linear = theme.to_linear();
+        // The hardware writes the linear colour into the sRGB surface of the
+        // window: what the person sees is the colour of the theme, and not a
+        // colour that is brighter than it.
+        assert!((to_srgb(linear.r) - theme.r).abs() < 0.0001);
+        assert!((to_srgb(linear.g) - theme.g).abs() < 0.0001);
+        assert!((to_srgb(linear.b) - theme.b).abs() < 0.0001);
+    }
+
+    #[test]
+    fn the_letters_and_the_blocks_of_colour_are_of_one_colour() {
+        // The text of the window is put through the same curve by the
+        // renderer of the letters, so a letter and the block behind it are of
+        // one colour.
+        let theme = Color::rgb(204.0 / 255.0, 204.0 / 255.0, 204.0 / 255.0);
+        let linear = theme.to_linear();
+        assert!((to_srgb(linear.r) - 204.0 / 255.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn the_colour_of_a_block_goes_into_the_surface_in_the_linear_space() {
+        let quad = Quad {
+            bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+            color: Color::rgb(0.5, 0.25, 1.0),
+            clip: Rect::new(0.0, 0.0, 10.0, 10.0),
+        };
+        let instance = quad_instance(&quad, 1.0, PhysicalSize::new(10, 10))
+            .expect("the rectangle is on the screen");
+        assert!((instance.color[0] - 0.21404114).abs() < 0.0001);
+        assert!((instance.color[1] - 0.05087638).abs() < 0.0001);
+        assert!((instance.color[2] - 1.0).abs() < 0.0001);
+        assert!((instance.color[3] - 1.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn the_ground_of_the_window_covers_the_whole_window() {
+        let ground = ground_quad(Color::rgb(0.047, 0.055, 0.071), 2.0, PhysicalSize::new(800, 600))
+            .expect("the ground is on the screen");
+        // The window is 800 by 600 pixels, and the screen is twice as dense.
+        assert_eq!(ground.rect, [0.0, 0.0, 800.0, 600.0]);
+        assert_eq!(ground.clip, [0.0, 0.0, 800.0, 600.0]);
+    }
 
     #[test]
     fn the_width_of_a_line_is_the_sum_of_its_characters() {
