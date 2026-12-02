@@ -331,6 +331,7 @@ pub struct NativeApplication {
     /// A project of one folder has one tree; a workspace that names several
     /// folders has one tree for each of them.
     tree: Option<FileForest>,
+    folder_opened_explicitly: bool,
     /// The workspace that is open, when there is one.
     ///
     /// A workspace is a file that names the folders of a project. While one is
@@ -936,6 +937,7 @@ impl NativeApplication {
             panes,
             groups,
             tree,
+            folder_opened_explicitly: false,
             open_workspace: None,
             extensions: Vec::new(),
             extension_folder: None,
@@ -1945,7 +1947,7 @@ impl NativeApplication {
     /// that is open holds the tree instead: the folders it names do not change
     /// because another file was opened.
     fn show_tree_of(&mut self, path: &Path) {
-        if self.open_workspace.is_some() {
+        if self.open_workspace.is_some() || self.folder_opened_explicitly {
             return;
         }
         let Some(root) = path.parent() else {
@@ -2616,6 +2618,35 @@ impl NativeApplication {
         );
     }
 
+    fn open_the_folder_box(&mut self) {
+        if self.open_workspace.is_some() {
+            self.status = Some("当前已打开工作区，请使用「把文件夹加进工作区」".to_owned());
+            return;
+        }
+        self.git = None;
+        self.search = None;
+        self.add_folder_box = Some(RenameBox::message("打开文件夹"));
+        self.status = Some("输入文件夹路径，按 Enter 打开".to_owned());
+    }
+
+    fn open_project_folder(&mut self, path: &Path) -> bool {
+        let path = match std::path::absolute(path).and_then(|path| {
+            std::fs::read_dir(&path)?;
+            Ok(path)
+        }) {
+            Ok(path) => path,
+            Err(error) => {
+                self.status = Some(format!("无法打开文件夹 {}：{error}", path.display()));
+                return false;
+            }
+        };
+        self.tree = Some(FileForest::single(path.clone()));
+        self.folder_opened_explicitly = true;
+        self.explorer_selection = None;
+        self.status = Some(format!("已打开文件夹 {}", path.display()));
+        true
+    }
+
     /// Asks which folder of the workspace is taken out.
     ///
     /// A workspace may name several folders, so "take one out" cannot be
@@ -2719,15 +2750,19 @@ impl NativeApplication {
         let mut keep = true;
         match key {
             Key::Named(NamedKey::Escape) => {
-                self.status = Some("算了，没有加文件夹".to_owned());
+                self.status = Some("已取消文件夹操作".to_owned());
                 keep = false;
             }
             Key::Named(NamedKey::Enter) => {
                 let path = box_.text().trim().to_owned();
                 if path.is_empty() {
                     self.status = Some("要写文件夹的路径".to_owned());
-                } else if self.add_a_folder_to_the_workspace(&path) {
-                    keep = false;
+                } else {
+                    keep = !if self.open_workspace.is_some() {
+                        self.add_a_folder_to_the_workspace(&path)
+                    } else {
+                        self.open_project_folder(Path::new(&path))
+                    };
                 }
             }
             _ => {
@@ -3206,12 +3241,13 @@ impl NativeApplication {
     /// is not a click on a row.
     fn press_side_bar(&mut self, point: Point, sidebar: Rect, content: Rect) {
         let actions = self.the_actions_of_the_title_bar();
+        let title = self.sidebar_title();
         let buttons = {
             let Some(renderer) = self.renderer.as_mut() else {
                 return;
             };
             let mut measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
-            sidebar::title_buttons(sidebar, &actions, &mut measurer)
+            sidebar::title_buttons(sidebar, &title, &actions, &mut measurer)
         };
         self.press_the_side_bar(point, content, &buttons);
     }
@@ -6336,10 +6372,11 @@ impl NativeApplication {
         match &self.sidebar.section {
             Section::Builtin(Activity::Files) => match self.tree.as_ref() {
                 Some(tree) => sidebar::tree_rows(tree.nodes(), panel),
-                None => sidebar::list_rows(panel, vec![sidebar::Row::text(
-                    "没有工程",
-                    "打开一个文件夹，里面才有文件",
-                )]),
+                None => {
+                    let mut open = sidebar::Row::text("打开文件夹…", "");
+                    open.action = SideBarAction::RunCommand("workspace.openFolder".to_owned());
+                    sidebar::list_rows(panel, vec![open])
+                }
             },
             Section::Builtin(Activity::Search) => {
                 let mut rows = Vec::new();
@@ -6680,7 +6717,11 @@ impl NativeApplication {
         self.agent_panel_open = !self.agent_panel_open;
         self.agent_input_focused = self.agent_panel_open;
         self.status = Some(if self.agent_panel_open {
-            "AI 对话已打开；输入问题后按 Enter 发送".to_owned()
+            if self.agent.is_some() || self.endpoint.is_some() || EndpointSettings::from_env().is_some() {
+                "AI 对话已打开，输入问题后按 Enter 发送".to_owned()
+            } else {
+                "请设置 CODEWEAVER_ACP_COMMAND 和 CODEWEAVER_ACP_ARGS 后启动编辑器".to_owned()
+            }
         } else {
             "Agent 面板收起了".to_owned()
         });
@@ -8886,6 +8927,7 @@ impl NativeApplication {
             }
             "workbench.closeTab" => self.request_close(front_tab(&self.groups)),
             "workspace.save" => self.save_the_workspace(),
+            "workspace.openFolder" => self.open_the_folder_box(),
             "workspace.addFolder" => self.open_the_add_folder_box(),
             "workspace.removeFolder" => self.open_the_remove_root_box(),
             "workspace.gotoSymbol" => self.open_symbol_panel(),
@@ -11488,6 +11530,7 @@ fn build_scene(
         // text is the one of the panel.
         let buttons = sidebar::title_buttons(
             layout.sidebar,
+            &chrome.sidebar_title,
             chrome.sidebar_actions,
             &mut ui_measurer,
         );
@@ -18492,6 +18535,24 @@ mod tests {
     }
 
     #[test]
+    fn the_empty_explorer_opens_a_folder_and_keeps_its_root() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let panel = Rect::new(0.0, 0.0, 220.0, 300.0);
+        let rows = app.sidebar_rows(panel);
+        app.press_the_side_bar(rows[0].rect.origin, panel, &[]);
+        assert!(app.add_folder_box.is_some());
+
+        let root = scratch_dir("explorer-open-folder");
+        let file = root.join("notes.txt");
+        fs::write(&file, "notes").expect("the file is written");
+        assert!(!app.open_project_folder(&file));
+        assert!(app.tree.is_none());
+        assert!(app.open_project_folder(&root));
+        app.show_tree_of(&root.join("nested").join("notes.txt"));
+        assert_eq!(app.tree.as_ref().unwrap().roots()[0], root);
+    }
+
+    #[test]
     fn the_agent_panel_is_closed_until_it_is_opened() {
         let app = NativeApplication::new(None).expect("the application starts");
         let layout = app.window_layout(Size::new(1280.0, 800.0));
@@ -19466,7 +19527,7 @@ mod tests {
         // it, and the one that is there is pressed.
         let actions = app.the_actions_of_the_title_bar();
         let mut measurer = codeweaver_ui::MonospaceMeasurer::new(8.0);
-        let buttons = sidebar::title_buttons(layout.sidebar, &actions, &mut measurer);
+        let buttons = sidebar::title_buttons(layout.sidebar, &app.sidebar_title(), &actions, &mut measurer);
         assert_eq!(buttons.len(), 1);
         let button = &buttons[0];
         app.press_the_side_bar(

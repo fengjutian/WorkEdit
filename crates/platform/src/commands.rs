@@ -371,6 +371,7 @@ pub fn default_registry() -> CommandRegistry {
         command("workbench.save", "保存文件", "文件", "ctrl+s", When::HasFile),
         command("workbench.closeTab", "关闭标签页", "文件", "ctrl+w", When::Always),
         command("workspace.save", "保存工作区", "文件", "ctrl+shift+s", When::Always),
+        command("workspace.openFolder", "打开文件夹", "文件", "alt+o", When::Always),
         command("workspace.addFolder", "把文件夹加进工作区", "文件", "ctrl+shift+a", When::HasWorkspace),
         command("workspace.removeFolder", "把文件夹拿出工作区", "文件", "ctrl+shift+r", When::HasWorkspace),
         command("explorer.refresh", "刷新资源管理器", "文件", "ctrl+alt+shift+e", When::Always),

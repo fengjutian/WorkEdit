@@ -143,14 +143,17 @@ pub struct TitleButton {
 /// a button that cannot be pressed.
 pub fn title_buttons(
     panel: Rect,
+    title: &str,
     actions: &[TitleAction],
     measurer: &mut dyn TextMeasurer,
 ) -> Vec<TitleButton> {
     let mut buttons = Vec::new();
     let mut right = panel.max_x() - PADDING;
+    let title_width = measurer.measure(title, 12.0).width.min(panel.size.width * 0.5);
+    let left = panel.origin.x + 2.0 * PADDING + title_width;
     for action in actions {
         let width = measurer.measure(&action.title, 12.0).width + 14.0;
-        if right - width < panel.origin.x + PADDING {
+        if right - width < left {
             break;
         }
         right -= width;
@@ -273,22 +276,22 @@ pub fn draw(
         Color::rgb(0.12, 0.14, 0.18),
         viewport,
     );
-    scene.push_text(
-        title,
-        Rect::new(
-            panel.origin.x + PADDING,
-            panel.origin.y + 6.0,
-            (panel.size.width - PADDING * 2.0).max(1.0),
-            18.0,
-        ),
-        TextStyle {
-            clip: viewport,
-            color: TITLE_COLOR,
-            font_size: 12.0,
-            line_height: 16.0,
-            family: TextFamily::SansSerif,
-        },
-    );
+    let title_x = panel.origin.x + PADDING;
+    let title_right = buttons.last().map_or(panel.max_x(), |button| button.rect.origin.x) - PADDING;
+    let title_bounds = Rect::new(title_x, panel.origin.y + 6.0, (title_right - title_x).max(0.0), 18.0);
+    if title_bounds.size.width > 0.0 {
+        scene.push_text(
+            title,
+            title_bounds,
+            TextStyle {
+                clip: title_bounds,
+                color: TITLE_COLOR,
+                font_size: 12.0,
+                line_height: 16.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+    }
 
     // The buttons of the title bar are on the right of the title: they are
     // what the person can do with the section that is on screen.
@@ -524,7 +527,7 @@ mod tests {
     fn the_buttons_of_the_title_bar_come_from_the_right() {
         let mut measurer = MonospaceMeasurer::new(8.0);
         let actions = vec![an_action("一", "one.go"), an_action("二", "two.go")];
-        let buttons = title_buttons(panel(), &actions, &mut measurer);
+        let buttons = title_buttons(panel(), "文件", &actions, &mut measurer);
         assert_eq!(buttons.len(), 2);
         // The first one in the list is the one nearest to the edge of the
         // window, the way VS Code puts it.
@@ -534,12 +537,20 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_title_bar_reserves_space_for_its_title() {
+        let mut measurer = MonospaceMeasurer::new(8.0);
+        let narrow = Rect::new(40.0, 0.0, 90.0, 200.0);
+        let actions = [an_action("新文件夹", "explorer.newFolder")];
+        assert!(title_buttons(narrow, "资源管理器", &actions, &mut measurer).is_empty());
+    }
+
+    #[test]
     fn a_button_that_does_not_fit_is_left_out() {
         let mut measurer = MonospaceMeasurer::new(8.0);
         let actions: Vec<TitleAction> = (0..8)
             .map(|number| an_action("一个按钮", &format!("command{number}")))
             .collect();
-        let buttons = title_buttons(panel(), &actions, &mut measurer);
+        let buttons = title_buttons(panel(), "资源管理器", &actions, &mut measurer);
         assert!(
             buttons.len() < actions.len(),
             "the buttons that do not fit are left out"
@@ -556,7 +567,7 @@ mod tests {
     fn the_button_under_the_point_is_the_one_that_was_pressed() {
         let mut measurer = MonospaceMeasurer::new(8.0);
         let actions = vec![an_action("刷新", "one.go")];
-        let buttons = title_buttons(panel(), &actions, &mut measurer);
+        let buttons = title_buttons(panel(), "文件", &actions, &mut measurer);
         let button = &buttons[0];
         let point = Point {
             x: button.rect.origin.x + 2.0,
