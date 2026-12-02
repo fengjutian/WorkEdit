@@ -1432,6 +1432,13 @@ impl NativeApplication {
     /// The entry point of the editor sets this; a test leaves it alone, and
     /// then nothing is read and nothing is written.
     pub fn set_session_path(&mut self, path: PathBuf) {
+        if let Ok(data) = std::fs::read(path.with_file_name("bottom-panel.json"))
+            && let Ok(preferences) = serde_json::from_slice::<bottom_panel::Preferences>(&data)
+        {
+            self.bottom_tab = Some(preferences.tab);
+            self.bottom_hidden = preferences.hidden;
+            self.bottom_height = preferences.height.filter(|height| height.is_finite() && *height >= 100.0);
+        }
         let recent = path.with_file_name("recent-projects.json");
         if let Ok(data) = std::fs::read(recent)
             && let Ok(paths) = serde_json::from_slice::<Vec<PathBuf>>(&data)
@@ -4602,6 +4609,46 @@ impl NativeApplication {
         let layout = self.window_layout(size);
         if !self.a_modal_is_open() && let Some(edge) = panel_edge_at(&layout, cursor) {
             self.resizing_panel = Some(edge);
+            if matches!(edge, PanelEdge::Bottom) {
+                self.bottom_tab = self.visible_bottom_tab();
+            }
+            return;
+        }
+        if let Some(tab) = self.visible_bottom_tab()
+            && layout.bottom_height > bottom_panel::HEADER
+            && task_panel_rect(size, layout.bottom_height).contains(cursor)
+        {
+            let panel = task_panel_rect(size, layout.bottom_height);
+            match bottom_panel::hit(panel, cursor) {
+                Some(bottom_panel::Action::Hide) => self.hide_bottom_panel(),
+                Some(bottom_panel::Action::Select(selected)) => {
+                    self.select_bottom_tab(selected);
+                    match selected {
+                        BottomTab::Terminal if self.terminal_input.is_none() => self.open_terminal(),
+                        BottomTab::DebugConsole if self.debug.is_some() => self.open_console(),
+                        _ => {}
+                    }
+                }
+                None if tab == BottomTab::Problems => {
+                    let rows = self.problem_rows(bottom_panel::content(panel));
+                    if let Some(row) = sidebar::hit(&rows, cursor)
+                        && let SideBarAction::OpenFileAt { path, line } = &row.action
+                    {
+                        self.jump_to_place(NavigationPlace { path: path.clone(), line: *line }, true);
+                    }
+                }
+                None if tab == BottomTab::DebugConsole => {
+                    self.console_has_focus = self.console.is_some();
+                    self.agent_input_focused = false;
+                    self.press_the_debug_panel(cursor, size);
+                }
+                None if tab == BottomTab::Terminal => {
+                    self.activity_focus = false;
+                    self.agent_input_focused = false;
+                    self.terminal_has_focus = self.terminal_input.is_some();
+                }
+                None => {}
+            }
             return;
         }
         // The bar with the activities is on the left of the window: a click
@@ -4617,20 +4664,11 @@ impl NativeApplication {
             self.focus_agent_input();
             return;
         }
-        if self.terminal_input.is_some()
-            && layout.bottom_height > 0.0
-            && cursor.y >= layout.status_bar.origin.y - layout.bottom_height
-            && cursor.y < layout.status_bar.origin.y
-        {
-            self.activity_focus = false;
-            self.agent_input_focused = false;
-            self.terminal_has_focus = true;
-            return;
-        }
         // Which column is the click in? The click gives the keyboard to the
         // column it is in: that is what the person means.
         let column = self.column_of_the_click(cursor, &layout);
         if let Some(column) = column {
+            self.console_has_focus = false;
             self.activity_focus = false;
             self.agent_input_focused = false;
             self.take_the_keyboard_from_the_terminal();
@@ -4666,11 +4704,6 @@ impl NativeApplication {
         }
         if layout.sidebar.size.width > 0.0 && layout.sidebar.contains(cursor) {
             self.press_side_bar(cursor, layout.sidebar, layout.sidebar_content());
-            return;
-        }
-        // The panel of the debugger is at the bottom of the window: a click
-        // on a frame of the stack picks that frame.
-        if self.press_the_debug_panel(cursor, size) {
             return;
         }
         // The text of the document is in the column that was clicked.
@@ -4882,7 +4915,7 @@ impl NativeApplication {
     /// Returns whether the click was on a frame: a click that was not is
     /// none of the panel's business.
     fn press_the_debug_panel(&mut self, cursor: Point, size: Size) -> bool {
-        if self.task_panel || self.console.is_some() {
+        if self.visible_bottom_tab() != Some(BottomTab::DebugConsole) || self.console.is_some() {
             // The panel of the task is drawn over the panel of the
             // debugger: the click is not on a frame.
             return false;
@@ -4894,7 +4927,8 @@ impl NativeApplication {
             return false;
         }
         let frames = debug.frames.len();
-        let Some(index) = debug::frame_at_height(cursor, size, frames, self.window_layout(size).bottom_height) else {
+        let height = self.window_layout(size).bottom_height - bottom_panel::HEADER;
+        let Some(index) = debug::frame_at_height(cursor, size, frames, height) else {
             return false;
         };
         // Two clicks in a row on the same frame are a double click.
@@ -5699,6 +5733,7 @@ impl NativeApplication {
     }
     /// The room that is kept at the bottom of the window for the output of a
     /// task.
+    #[cfg(test)]
     fn task_panel_height(&self) -> f32 {
         if self.task_panel {
             TASK_PANEL_HEIGHT
@@ -5707,23 +5742,66 @@ impl NativeApplication {
         }
     }
 
-    /// The room that is kept at the bottom of the window for the panels.
-    ///
-    /// The output of the task and the panel of the debugger cannot both be
-    /// there at once: the taller one gets the room.
-    fn bottom_panel_height(&self) -> f32 {
-        // The console takes the bottom of the window while it is open, the
-        // way the panels of the task and of the debugger do.
-        if self.console.is_some() {
-            return console::HEIGHT;
+    fn visible_bottom_tab(&self) -> Option<BottomTab> {
+        if self.bottom_hidden {
+            return None;
         }
-        let task = self.task_panel_height();
-        let debug = if self.debug.is_some() {
-            debug::DEBUG_PANEL_HEIGHT
+        self.bottom_tab.or_else(|| {
+            if self.console.is_some() || (self.debug.is_some() && !self.task_panel) {
+                Some(BottomTab::DebugConsole)
+            } else if self.terminal_input.is_some() {
+                Some(BottomTab::Terminal)
+            } else if self.task_panel {
+                Some(BottomTab::Output)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn save_bottom_panel(&self) {
+        let (Some(session), Some(tab)) = (&self.session_path, self.bottom_tab) else { return; };
+        let preferences = bottom_panel::Preferences { tab, hidden: self.bottom_hidden, height: self.bottom_height };
+        if let (Some(parent), Ok(data)) = (session.parent(), serde_json::to_vec(&preferences))
+            && let Err(error) = std::fs::create_dir_all(parent)
+                .and_then(|()| std::fs::write(session.with_file_name("bottom-panel.json"), data))
+        {
+            self.note(&format!("无法保存底部面板布局：{error}"));
+        }
+    }
+
+    fn select_bottom_tab(&mut self, tab: BottomTab) {
+        self.bottom_tab = Some(tab);
+        self.bottom_hidden = false;
+        self.agent_input_focused = false;
+        self.activity_focus = false;
+        self.terminal_has_focus = tab == BottomTab::Terminal && self.terminal_input.is_some();
+        self.console_has_focus = tab == BottomTab::DebugConsole && self.console.is_some();
+        self.save_bottom_panel();
+    }
+
+    fn hide_bottom_panel(&mut self) {
+        self.bottom_tab = self.visible_bottom_tab().or(self.bottom_tab);
+        self.bottom_hidden = true;
+        self.console_has_focus = false;
+        self.terminal_has_focus = false;
+        self.save_bottom_panel();
+    }
+
+    fn toggle_bottom_panel(&mut self) {
+        if self.visible_bottom_tab().is_some() {
+            self.hide_bottom_panel();
         } else {
-            0.0
-        };
-        task.max(debug)
+            self.select_bottom_tab(self.bottom_tab.unwrap_or(BottomTab::Problems));
+        }
+    }
+
+    fn bottom_panel_height(&self) -> f32 {
+        match self.visible_bottom_tab() {
+            Some(BottomTab::DebugConsole) => debug::DEBUG_PANEL_HEIGHT + bottom_panel::HEADER,
+            Some(_) => TASK_PANEL_HEIGHT + bottom_panel::HEADER,
+            None => 0.0,
+        }
     }
 
     /// Handles the keys of the task.
@@ -5731,15 +5809,9 @@ impl NativeApplication {
     /// Esc closes the output panel; the task keeps running. Ctrl+Shift+B is
     /// the key of a command, and the command route builds the project.
     fn handle_task_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
-        if self.task_panel && matches!(key, Key::Named(NamedKey::Escape)) {
-            if self.terminal_input.is_some() {
-                // The second Esc closes the terminal and stops the shell.
-                self.close_terminal();
-                self.task_panel = false;
-                self.status = Some("终端关了".to_owned());
-            } else {
-                self.task_panel = false;
-            }
+        if self.visible_bottom_tab().is_some() && matches!(key, Key::Named(NamedKey::Escape)) {
+            self.hide_bottom_panel();
+            self.task_panel = false;
             return true;
         }
         false
@@ -5751,12 +5823,6 @@ impl NativeApplication {
     /// that has no manifest has nothing to build, and the editor says so
     /// instead of doing nothing.
     fn start_build_task(&mut self) {
-        if self.terminal_input.is_some() {
-            // The terminal and the tasks share one place: a build would take
-            // the place of the terminal.
-            self.status = Some("终端开着呢，先把它关了（Esc）".to_owned());
-            return;
-        }
         if let Some(task) = self.task.as_ref()
             && task.is_running()
         {
@@ -5785,6 +5851,7 @@ impl NativeApplication {
                 self.task_output = TaskOutput::default();
                 self.task_title = title.clone();
                 self.task_panel = true;
+                self.select_bottom_tab(BottomTab::Output);
                 self.status = Some(format!("正在跑：{title}"));
             }
             Err(error) => {
@@ -5799,31 +5866,41 @@ impl NativeApplication {
     /// The task talks on a thread of its own, so what it has said is
     /// collected once per frame, the way the output of the agent is.
     fn pump_task(&mut self) -> bool {
+        let terminal_changed = self.pump_terminal();
         let Some(task) = self.task.as_ref() else {
-            return false;
+            return terminal_changed;
         };
         let output = task.output();
         if output == self.task_output {
-            return false;
+            return terminal_changed;
         }
         let state = output.state.clone();
         let lines = output.lines.len();
         self.task_output = output;
         if !matches!(state, TaskState::Running) {
             // The task is done: what it says is said once.
-            if self.terminal_input.is_some() {
-                // The shell is gone: the terminal goes with it.
-                self.close_terminal();
-                self.status = Some(format!("终端关了：{}", TaskPanel::state_text(&state)));
-            } else {
-                self.status = Some(TaskPanel::state_text(&state));
-            }
+            self.status = Some(TaskPanel::state_text(&state));
         } else if lines > 0 {
             self.status = Some(format!("正在跑…（{lines} 行）"));
         }
         true
     }
 
+    fn pump_terminal(&mut self) -> bool {
+        let Some(shell) = self.terminal_task.as_ref() else { return false; };
+        let output = shell.output();
+        if output == self.terminal_output {
+            return false;
+        }
+        let finished = !matches!(output.state, TaskState::Running);
+        self.terminal_output = output;
+        if finished {
+            self.terminal_task = None;
+            self.terminal_input = None;
+            self.terminal_has_focus = false;
+        }
+        true
+    }
 
 
     /// Opens the box that asks for the new name.
@@ -6901,7 +6978,19 @@ impl NativeApplication {
                     .collect();
                 sidebar::list_rows(panel, rows)
             }
-            Section::Builtin(Activity::Problems) => {
+            Section::Builtin(Activity::Problems) => self.problem_rows(panel),
+            Section::Builtin(Activity::Agent) => sidebar::list_rows(
+                panel,
+                vec![sidebar::Row::text(
+                    "AI 对话显示在窗口右侧",
+                    "按 Enter 聚焦输入框",
+                )],
+            ),
+            Section::View { id, name } => self.rows_of_a_view(id, name, panel),
+        }
+    }
+
+    fn problem_rows(&self, panel: Rect) -> Vec<SideBarRow> {
                 if self.diagnostics.is_empty() {
                     return sidebar::list_rows(panel, vec![sidebar::Row::text(
                         "没有问题",
@@ -6935,16 +7024,6 @@ impl NativeApplication {
                     }
                 }
                 sidebar::list_rows(panel, rows)
-            }
-            Section::Builtin(Activity::Agent) => sidebar::list_rows(
-                panel,
-                vec![sidebar::Row::text(
-                    "AI 对话显示在窗口右侧",
-                    "按 Enter 聚焦输入框",
-                )],
-            ),
-            Section::View { id, name } => self.rows_of_a_view(id, name, panel),
-        }
     }
 
     /// The rows of a view of an extension.
@@ -7537,7 +7616,6 @@ impl NativeApplication {
             || self.quick_open.is_some()
             || self.breakpoint_box.is_some()
             || self.debug_expression.is_some()
-            || self.console.is_some()
             || self.launch_picker.is_some()
             || self.git_box.is_some()
             || self.add_folder_box.is_some()
@@ -8261,9 +8339,14 @@ impl NativeApplication {
             self.status = Some("没有调试会话，打不开控制台".to_owned());
             return;
         }
-        self.take_the_keyboard_from_the_terminal();
-        self.console = Some(Console::new());
-        self.status = Some("写表达式，回车求值，Esc 关闭".to_owned());
+        self.console.get_or_insert_with(Console::new);
+        self.select_bottom_tab(BottomTab::DebugConsole);
+        self.status = Some("写表达式，回车求值，Esc 返回编辑器".to_owned());
+    }
+
+    fn console_receives_input(&self) -> bool {
+        self.visible_bottom_tab() == Some(BottomTab::DebugConsole)
+            && (self.console_has_focus || (self.bottom_tab.is_none() && self.console.is_some()))
     }
 
     /// Handles the keys of the console.
@@ -8271,6 +8354,9 @@ impl NativeApplication {
     /// While the console is open it takes every key: a letter that is typed
     /// into it is not a letter of the document behind it.
     fn handle_console_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
+        if !self.console_receives_input() {
+            return false;
+        }
         let Some(mut console) = self.console.take() else {
             return false;
         };
@@ -8279,9 +8365,14 @@ impl NativeApplication {
                 self.console = Some(console);
             }
             ConsoleCommand::Close => {
-                self.console = None;
-                self.completions_asked = None;
-                self.status = Some("控制台关掉了".to_owned());
+                if self.bottom_tab.is_some() {
+                    self.console = Some(console);
+                    self.console_has_focus = false;
+                    self.status = Some("键盘已返回编辑器".to_owned());
+                } else {
+                    self.completions_asked = None;
+                    self.status = Some("控制台关掉了".to_owned());
+                }
             }
             ConsoleCommand::Evaluate(expression) => {
                 self.console = Some(console);
@@ -9253,6 +9344,10 @@ impl NativeApplication {
             "search.findInFiles" => self.open_search_panel(false),
             "search.replaceInFiles" => self.open_search_panel(true),
             "terminal.toggle" => self.open_terminal(),
+            "terminal.close" => self.close_terminal(),
+            "view.toggleBottomPanel" => self.toggle_bottom_panel(),
+            "view.problemsPanel" => self.select_bottom_tab(BottomTab::Problems),
+            "view.outputPanel" => self.select_bottom_tab(BottomTab::Output),
             "terminal.runCommand" => {
                 self.command_box = Some(CommandBox::new());
                 self.status = Some("写命令，回车就跑，Esc 取消".to_owned());
@@ -9430,6 +9525,7 @@ impl NativeApplication {
                 self.task_output = TaskOutput::default();
                 self.task_title = title.clone();
                 self.task_panel = true;
+                self.select_bottom_tab(BottomTab::Output);
                 self.status = Some(format!("正在跑：{title}"));
             }
             Err(error) => {
@@ -9447,7 +9543,7 @@ impl NativeApplication {
     fn open_terminal(&mut self) {
         if self.terminal_input.is_some() {
             // The terminal is already there: it takes the keyboard back.
-            self.terminal_has_focus = true;
+            self.select_bottom_tab(BottomTab::Terminal);
             self.status = Some("终端拿到了键盘：写命令回车就跑".to_owned());
             return;
         }
@@ -9456,32 +9552,17 @@ impl NativeApplication {
             self.status = Some("有个面板开着，先把它关掉再开终端".to_owned());
             return;
         }
-        let Some(path) = self.panes[front_tab(&self.groups)]
-            .document
-            .as_ref()
-            .map(|document| document.path().to_path_buf())
-        else {
-            self.status = Some("这个文件不属于任何工程，不知道在哪儿开终端".to_owned());
+        let Some(root) = self.the_root_of_the_project() else {
+            self.status = Some("请先打开一个项目，再启动终端".to_owned());
             return;
         };
-        if let Some(task) = self.task.as_ref()
-            && task.is_running()
-        {
-            // The terminal and the tasks share one place: two of them at the
-            // same time would fight over the output panel.
-            self.status = Some("已经有任务在跑了（终端和任务共用一个地方）".to_owned());
-            return;
-        }
-        let root = lsp::workspace_root(&path);
         let (program, args) = task::shell_command();
         match Task::start_with_input(program, args.as_slice(), &root) {
             Ok(task) => {
-                self.task = Some(task);
-                self.task_output = TaskOutput::default();
-                self.task_title = format!("终端 · {program}");
-                self.task_panel = true;
+                self.terminal_task = Some(task);
+                self.terminal_output = TaskOutput::default();
                 self.terminal_input = Some(CommandBox::titled("终端"));
-                self.terminal_has_focus = true;
+                self.select_bottom_tab(BottomTab::Terminal);
                 self.status =
                     Some("终端开着：写命令回车就跑，Esc 把键盘还给编辑器".to_owned());
             }
@@ -9497,7 +9578,7 @@ impl NativeApplication {
     /// The shell is stopped: a shell that nobody is watching is a shell that
     /// nobody can kill.
     fn close_terminal(&mut self) {
-        if let Some(task) = self.task.as_ref() {
+        if let Some(task) = self.terminal_task.take() {
             task.stop();
         }
         self.terminal_input = None;
@@ -9605,7 +9686,7 @@ impl NativeApplication {
         if line.trim().is_empty() {
             return;
         }
-        let Some(task) = self.task.as_ref() else {
+        let Some(task) = self.terminal_task.as_ref() else {
             self.status = Some("没有终端可以写".to_owned());
             return;
         };
@@ -10483,7 +10564,7 @@ impl ApplicationHandler for NativeApplication {
                             condition.type_text(&text);
                         } else if let Some(expression) = self.debug_expression.as_mut() {
                             expression.type_text(&text);
-                        } else if let Some(mut console) = self.console.take() {
+                        } else if self.console_receives_input() && let Some(mut console) = self.console.take() {
                             // The console takes every key while it is open: the
                             // composed text goes into it, and not into the
                             // document behind it.
@@ -10563,7 +10644,9 @@ impl ApplicationHandler for NativeApplication {
                     match state {
                         ElementState::Pressed => self.press_body(scale_factor),
                         ElementState::Released => {
-                            self.resizing_panel = None;
+                            if matches!(self.resizing_panel.take(), Some(PanelEdge::Bottom)) {
+                                self.save_bottom_panel();
+                            }
                             self.finish_tab_drag(scale_factor);
                             self.panes[front_tab(&self.groups)].view.release();
                         }

@@ -14,6 +14,13 @@ pub enum Tab {
 
 const TABS: [Tab; 4] = [Tab::Problems, Tab::Output, Tab::Terminal, Tab::DebugConsole];
 
+#[derive(Deserialize, Serialize)]
+pub struct Preferences {
+    pub tab: Tab,
+    pub hidden: bool,
+    pub height: Option<f32>,
+}
+
 impl Tab {
     pub fn label(self) -> &'static str {
         match self {
@@ -44,6 +51,11 @@ fn buttons(panel: Rect) -> impl Iterator<Item = (Action, Rect)> {
 
 pub fn hit(panel: Rect, point: Point) -> Option<Action> {
     buttons(panel).find_map(|(action, rect)| rect.contains(point).then_some(action))
+}
+
+pub fn content(panel: Rect) -> Rect {
+    Rect::new(panel.origin.x, panel.origin.y + HEADER, panel.size.width,
+        (panel.size.height - HEADER).max(0.0))
 }
 
 pub fn draw(scene: &mut FrameScene, panel: Rect, active: Tab, problems: usize) {
