@@ -12,7 +12,7 @@ use codeweaver_render::{Color, FrameScene, Rect, Renderer, TextFamily, TextShape
 use codeweaver_syntax::{Highlight, HighlightKind};
 use codeweaver_text::{Buffer, TextOffset};
 use codeweaver_ui::{
-    LineMetrics, TextLayout, TextMeasurer, ViewState, VisualLine, VisualPosition, WrapAffinity,
+    InlineHint, LineMetrics, TextLayout, TextMeasurer, ViewState, VisualLine, VisualPosition, WrapAffinity,
     selection_rects,
 };
 
@@ -151,6 +151,9 @@ pub struct EditorView {
     pub view: ViewState,
     /// The layout of the text that is on screen.
     layout: TextLayout,
+    inline_hints: Vec<InlineHint>,
+    hints_version: Option<u64>,
+    hints_revision: u64,
     /// Visual side and preferred x for the active selection heads.
     caret_positions: BTreeMap<usize, (WrapAffinity, Option<f32>)>,
     /// The map of the whole document.
@@ -178,6 +181,7 @@ pub struct EditorView {
 /// scroll position or the size of the body changes.
 #[derive(Clone, Debug, PartialEq)]
 struct Built {
+    hints_revision: u64,
     version: u64,
     width: f32,
     height: f32,
@@ -199,6 +203,9 @@ impl EditorView {
         EditorView {
             view: ViewState::new(),
             layout: TextLayout::default(),
+            inline_hints: Vec::new(),
+            hints_version: None,
+            hints_revision: 0,
             caret_positions: BTreeMap::new(),
             minimap: Minimap::default(),
             minimap_version: u64::MAX,
@@ -207,6 +214,7 @@ impl EditorView {
             zoom: Zoom::default(),
             folded: Vec::new(),
             built: Built {
+                hints_revision: 0,
                 version: u64::MAX,
                 width: 0.0,
                 height: 0.0,
@@ -230,6 +238,16 @@ impl EditorView {
         self.zoom = zoom;
     }
 
+    pub fn set_inline_hints(&mut self, version: u64, hints: Vec<InlineHint>) -> bool {
+        if self.hints_version == Some(version) && self.inline_hints == hints {
+            return false;
+        }
+        self.hints_version = Some(version);
+        self.inline_hints = hints;
+        self.hints_revision += 1;
+        true
+    }
+
     /// Rebuilds the layout when the text, the scroll position or the size of
     /// the body changed.
     pub fn layout(
@@ -240,6 +258,7 @@ impl EditorView {
         measurer: &mut dyn TextMeasurer,
     ) {
         let built = Built {
+            hints_revision: self.hints_revision,
             version: buffer.version(),
             width,
             height,
@@ -252,12 +271,14 @@ impl EditorView {
         }
         if built.version != self.built.version || built.width != self.built.width
             || built.zoom != self.built.zoom || built.folded != self.built.folded
+            || built.hints_revision != self.built.hints_revision
         {
             self.caret_positions.clear();
         }
         let line_height = self.zoom.line_height();
         let lines = ((height / line_height).floor() as usize).max(1);
-        self.layout = TextLayout::build(
+        let hints = if self.hints_version == Some(buffer.version()) { self.inline_hints.as_slice() } else { &[] };
+        self.layout = TextLayout::build_with_hints(
             buffer,
             self.view.first_line,
             lines,
@@ -265,6 +286,7 @@ impl EditorView {
             self.zoom.font_size(),
             line_height,
             &hidden_lines(&self.folded),
+            hints,
             measurer,
         );
         self.built = built;
@@ -759,7 +781,7 @@ impl EditorView {
             None => 0.0,
         };
         for piece in pieces {
-            let mut x = body.origin.x + line.offset_at(piece.start);
+            let mut x = body.origin.x + line.text_offset_at(piece.start);
             // The text after the composition is pushed to the right by it.
             if let Some(split) = split
                 && piece.start >= split
@@ -767,6 +789,11 @@ impl EditorView {
                 x += width;
             }
             push_piece(scene, line, &piece, x, y, body, clip, font_size, line_height);
+        }
+        for hint in &line.hints {
+            let composition = if split.is_some_and(|at| at <= hint.offset) { width } else { 0.0 };
+            push_text(scene, &hint.text, body.origin.x + hint.x + composition, y, body, clip,
+                Color::rgb(0.55, 0.59, 0.66), font_size, line_height);
         }
         if let Some(split) = split {
             push_text(
@@ -834,23 +861,25 @@ fn pieces_of(line: &VisualLine, highlights: &[Highlight], split: Option<usize>) 
         });
     }
 
-    let Some(split) = split else {
+    if split.is_none() && line.hints.is_empty() {
         return pieces;
-    };
+    }
+    let mut splits: Vec<_> = line.hints.iter().map(|hint| hint.offset).chain(split).collect();
+    splits.sort_unstable();
+    splits.dedup();
     let mut split_pieces: Vec<Piece> = Vec::with_capacity(pieces.len() + 1);
-    for piece in pieces {
-        if piece.start < split && split < piece.end {
+    for mut piece in pieces {
+        for &split in &splits {
+            if split <= piece.start || split >= piece.end {
+                continue;
+            }
             split_pieces.push(Piece {
                 end: split,
                 ..piece
             });
-            split_pieces.push(Piece {
-                start: split,
-                ..piece
-            });
-        } else {
-            split_pieces.push(piece);
+            piece.start = split;
         }
+        split_pieces.push(piece);
     }
     split_pieces
 }
