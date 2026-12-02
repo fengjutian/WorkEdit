@@ -1,0 +1,24 @@
+[package]
+name = "zed-path"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+license = "Apache-2.0"
+
+[lib]
+path = "src/path.rs"
+doctest = false
+
+[features]
+test-support = []
+
+[dependencies]
+anyhow.workspace = true
+dunce = "1.0"
+serde = { workspace = true, features = ["derive"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+tendril = "0.5"
+
+[dev-dependencies]
+tempfile = "3.20.0"

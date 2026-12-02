@@ -9,3 +9,4 @@ rust-version.workspace = true
 codeweaver-syntax = { path = "../syntax" }
 regex = "=1.13.1"
 thiserror.workspace = true
+zed-path = { path = "../zed-path" }

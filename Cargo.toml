@@ -13,11 +13,13 @@ members = [
     "crates/platform",
     "crates/render",
     "crates/sum_tree",
+    "crates/streaming-diff",
     "crates/syntax",
     "crates/text",
     "crates/ui",
     "crates/workbench",
     "crates/workspace",
+    "crates/zed-path",
 ]
 default-members = ["crates/app"]
 

@@ -227,7 +227,9 @@ fn language_of(path: &Path) -> Option<Language> {
 /// Two roots that name the same folder in two ways are one folder: the
 /// paths are compared by what they are, not by the way they are written.
 fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    zed_path::abs_path::AbsPathBuf::canonicalize(path)
+        .map(|canonical| canonical.as_std_path().to_path_buf())
+        .unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(test)]
