@@ -376,6 +376,7 @@ pub fn draw_rows(
                     file_icons::SIZE,
                 ),
                 kind,
+                theme,
             );
         }
         scene.push_text(
@@ -432,7 +433,7 @@ mod tests {
     fn theme() -> Palette {
         let window = crate::theme::Window::from_colors(&std::collections::BTreeMap::new());
         Palette {
-            text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+            text: crate::theme::Text::from_colors(&std::collections::HashMap::new(), &window),
             window,
         }
     }

@@ -556,13 +556,13 @@ impl Page {
     /// Returns the setting that changed and the value it has now.
     pub fn pick_choice(&mut self) -> Option<(&'static str, Value)> {
         let open = self.open?;
-        let setting = self.settings.get(open.setting)?;
-        let Control::Choice { options, .. } = &setting.control else {
+        let id = self.settings.get(open.setting)?.id;
+        let Control::Choice { options, .. } = &self.settings.get(open.setting)?.control else {
             return None;
         };
         let value = options.get(open.choice)?.value.clone();
-        let id = setting.id;
         self.open = None;
+        let setting = self.settings.get_mut(open.setting)?;
         if !setting.control.set(&Value::Text(value.clone())) {
             return None;
         }
@@ -605,7 +605,10 @@ impl Page {
     ///
     /// This is how the values that are in the files reach the page.
     pub fn set_value(&mut self, id: &str, value: &Value) -> bool {
-        let Some(setting) = self.settings.iter_mut().find(|setting| setting.id == id) else {
+        let Some(index) = self.settings.iter().position(|setting| setting.id == id) else {
+            return false;
+        };
+        let Some(setting) = self.settings.get_mut(index) else {
             return false;
         };
         setting.control.set(value)
@@ -795,33 +798,39 @@ fn choice_rect(page: &Page, layout: &Layout, open: Open) -> Option<Rect> {
 }
 
 /// The colors the page is drawn with.
+///
+/// The colors come from the theme that is in force, so that the page looks
+/// the way the editor looks.
 struct Colors {
     background: Color,
     tree: Color,
     foreground: Color,
     description: Color,
-    name: Color,
     input: Color,
+    widget: Color,
     border: Color,
     placeholder: Color,
     picked: Color,
+    picked_foreground: Color,
+    row: Color,
     accent: Color,
-    dim: Color,
 }
 
-fn colors() -> Colors {
+fn colors(theme: &crate::theme::Palette) -> Colors {
+    let window = &theme.window;
     Colors {
-        background: Color::rgb(0.012, 0.013, 0.016),
-        tree: Color::rgb(0.055, 0.063, 0.082),
-        foreground: Color::rgb(0.86, 0.89, 0.94),
-        description: Color::rgb(0.55, 0.60, 0.68),
-        name: Color::rgb(0.40, 0.44, 0.52),
-        input: Color::rgb(0.10, 0.11, 0.15),
-        border: Color::rgb(0.24, 0.26, 0.31),
-        placeholder: Color::rgb(0.38, 0.42, 0.50),
-        picked: Color::rgb(0.13, 0.22, 0.38),
-        accent: Color::rgb(0.30, 0.58, 0.96),
-        dim: Color::rgb(0.30, 0.33, 0.39),
+        background: window.editor_background,
+        tree: window.side_bar_background,
+        foreground: window.foreground,
+        description: window.description_foreground,
+        input: window.input_background,
+        widget: window.widget_background,
+        border: window.input_border,
+        placeholder: window.input_placeholder_foreground,
+        picked: window.list_active_selection_background,
+        picked_foreground: window.list_active_selection_foreground,
+        row: window.list_inactive_selection_background,
+        accent: window.focus_border,
     }
 }
 
@@ -832,9 +841,10 @@ pub fn draw(
     body: Rect,
     page: &Page,
     measurer: &mut dyn TextMeasurer,
+    theme: &crate::theme::Palette,
 ) {
     let layout = layout(body);
-    let colors = colors();
+    let colors = colors(theme);
     scene.push_quad(body, colors.background, viewport);
 
     draw_header(scene, viewport, &layout, page, &colors, measurer);
@@ -867,7 +877,7 @@ fn draw_choices(
     let Control::Choice { options, .. } = &setting.control else {
         return;
     };
-    scene.push_quad(rect, Color::rgb(0.10, 0.11, 0.15), viewport);
+    scene.push_quad(rect, colors.widget, viewport);
     stroke(scene, viewport, rect, colors.border);
     for (index, option) in options.iter().enumerate() {
         let y = rect.origin.y + index as f32 * CHOICE_HEIGHT;
@@ -1014,7 +1024,7 @@ fn draw_tree(
             TextStyle {
                 clip: viewport,
                 color: if picked {
-                    colors.foreground
+                    colors.picked_foreground
                 } else {
                     colors.description
                 },
@@ -1048,7 +1058,7 @@ fn draw_list(
         if picked {
             scene.push_quad(
                 Rect::new(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height),
-                Color::rgb(0.05, 0.055, 0.07),
+                colors.row,
                 viewport,
             );
         }
@@ -1103,7 +1113,7 @@ fn draw_list(
             ),
             TextStyle {
                 clip: viewport,
-                color: colors.name,
+                color: colors.description,
                 font_size: 11.0,
                 line_height: 14.0,
                 family: TextFamily::SansSerif,
@@ -1189,7 +1199,6 @@ fn draw_control(
                 .unwrap_or_else(|| value.clone());
             scene.push_quad(rect, colors.input, viewport);
             stroke(scene, viewport, rect, colors.border);
-            let width = measurer.measure(&title, 13.0).width;
             scene.push_text(
                 title,
                 Rect::new(
@@ -1335,9 +1344,9 @@ mod tests {
     #[test]
     fn the_search_looks_at_the_name_of_the_setting_too() {
         let mut page = Page::new(catalog(&values()));
-        page.type_text("cursorStyle");
+        page.type_text("colorTheme");
         assert_eq!(page.visible().len(), 1);
-        assert_eq!(page.setting(CURSOR_STYLE).unwrap().title, "光标样式");
+        assert_eq!(page.setting(COLOR_THEME).unwrap().title, "颜色主题");
     }
 
     #[test]
@@ -1430,6 +1439,7 @@ mod tests {
         assert!(layout.list.contains(Point { x: 600.0, y: 100.0 }));
         // The search box is above the tree, not inside it.
         assert!(layout.search.max_y() <= layout.tree.origin.y);
+        assert_eq!(page.categories().len(), 2, "the tree has the kinds of settings");
     }
 
     #[test]

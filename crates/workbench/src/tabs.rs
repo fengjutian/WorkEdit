@@ -753,6 +753,38 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_opened_once_and_comes_to_the_front_again() {
+        let mut bar = TabBar::new();
+        let first = bar.open_page("设置", TabKind::Settings);
+        let again = bar.open_page("设置", TabKind::Settings);
+
+        assert_eq!(first, again, "the page is opened once");
+        assert_eq!(bar.len(), 1, "there is one page in the strip");
+        let tab = bar.tab(first).expect("the page is open");
+        assert_eq!(tab.kind, TabKind::Settings);
+        assert!(tab.path.is_none(), "a page has no file behind it");
+
+        // A file that is opened after the page comes in front of it, and the
+        // page comes back when it is asked for.
+        let file = bar.open("a.rs", "a.rs");
+        assert_eq!(bar.active().map(|tab| tab.id), Some(file));
+        bar.open_page("设置", TabKind::Settings);
+        assert_eq!(bar.active().map(|tab| tab.id), Some(first));
+        assert_eq!(bar.len(), 2, "the file is still open behind the page");
+    }
+
+    #[test]
+    fn two_pages_of_different_kinds_are_two_tabs() {
+        let mut bar = TabBar::new();
+        let settings = bar.open_page("设置", TabKind::Settings);
+        let keys = bar.open_page("键盘快捷方式", TabKind::Shortcuts);
+
+        assert_ne!(settings, keys);
+        assert_eq!(bar.len(), 2);
+        assert_eq!(bar.active().map(|tab| tab.id), Some(keys));
+    }
+
+    #[test]
     fn cycling_with_one_tab_stays_put() {
         let mut bar = TabBar::new();
         let id = bar.open("a.rs", "a.rs");

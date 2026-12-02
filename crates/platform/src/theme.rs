@@ -93,6 +93,13 @@ pub struct Palette {
 /// The colors of the parts of the window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Window {
+    /// The color the window is cleared with before anything is drawn on it.
+    ///
+    /// It is the color of the places that no part of the window covers: the
+    /// gaps between the parts, and the screen of the review that replaces
+    /// the whole window.
+    pub window_background: Color,
+
     // The bar of the application menu, across the top.
     pub title_bar_background: Color,
     pub title_bar_border: Color,
@@ -134,6 +141,8 @@ pub struct Window {
     // The panel at the bottom of the window, and the tabs of its sections.
     pub panel_background: Color,
     pub panel_border: Color,
+    /// The row of the tabs of the sections of the panel.
+    pub panel_header_background: Color,
     pub panel_title_active_foreground: Color,
     pub panel_title_inactive_foreground: Color,
 
@@ -167,6 +176,22 @@ pub struct Window {
     pub editor_warning_foreground: Color,
     pub editor_info_foreground: Color,
     pub editor_hint_foreground: Color,
+    /// The lamp that says there is something to do on this line.
+    pub editor_light_bulb_foreground: Color,
+    /// The dot of a breakpoint.
+    pub editor_breakpoint_foreground: Color,
+    /// The dot of a breakpoint that only stops the program sometimes.
+    pub editor_breakpoint_conditional_foreground: Color,
+    /// The number that says how many times the program stopped here.
+    pub gutter_hit_count_foreground: Color,
+    /// The cross that closes a tab.
+    pub tab_close_foreground: Color,
+    /// A line that is taken away in a change.
+    pub diff_removed_foreground: Color,
+    /// A line that is put in by a change.
+    pub diff_added_foreground: Color,
+    /// The accent of the editor when it is brighter than the rest.
+    pub accent_bright: Color,
 
     // The lists: the files of the project, the results of a search, the
     // changes of the repository, the symbols of the project.
@@ -458,6 +483,12 @@ impl Window {
     /// draws in a different way — and those names start with `codeweaver.`.
     pub fn from_colors(colors: &BTreeMap<String, Color>) -> Window {
         Window {
+            window_background: slot(
+                colors,
+                "codeweaver.window.background",
+                "editor.background",
+                rgb(12, 14, 18),
+            ),
             title_bar_background: slot(
                 colors,
                 "titleBar.activeBackground",
@@ -605,6 +636,12 @@ impl Window {
                 "panel.border",
                 "editorGroup.border",
                 rgb(41, 46, 56),
+            ),
+            panel_header_background: slot(
+                colors,
+                "codeweaver.panel.headerBackground",
+                "editorGroupHeader.tabsBackground",
+                rgb(28, 33, 43),
             ),
             panel_title_active_foreground: slot(
                 colors,
@@ -775,6 +812,54 @@ impl Window {
                 "editorHint.foreground",
                 "descriptionForeground",
                 rgb(115, 179, 115),
+            ),
+            editor_light_bulb_foreground: slot(
+                colors,
+                "editorLightBulb.foreground",
+                "editorHint.foreground",
+                rgb(242, 191, 51),
+            ),
+            editor_breakpoint_foreground: slot(
+                colors,
+                "editorDebugIcon.breakpointForeground",
+                "errorForeground",
+                rgb(230, 89, 89),
+            ),
+            editor_breakpoint_conditional_foreground: slot(
+                colors,
+                "editorDebugIcon.breakpointConditionalForeground",
+                "warningForeground",
+                rgb(242, 173, 64),
+            ),
+            gutter_hit_count_foreground: slot(
+                colors,
+                "codeweaver.gutter.hitCountForeground",
+                "descriptionForeground",
+                rgb(230, 148, 122),
+            ),
+            tab_close_foreground: slot(
+                colors,
+                "codeweaver.tab.closeForeground",
+                "tab.inactiveForeground",
+                rgb(140, 153, 178),
+            ),
+            diff_removed_foreground: slot(
+                colors,
+                "codeweaver.diff.removedForeground",
+                "gitDeleted",
+                rgb(250, 166, 168),
+            ),
+            diff_added_foreground: slot(
+                colors,
+                "codeweaver.diff.addedForeground",
+                "gitAdded",
+                rgb(161, 230, 184),
+            ),
+            accent_bright: slot(
+                colors,
+                "codeweaver.accent.bright",
+                "focusBorder",
+                rgb(107, 173, 255),
             ),
 
             list_background: slot(

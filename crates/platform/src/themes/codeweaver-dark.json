@@ -1,6 +1,7 @@
 {
 	"name": "CodeWeaver Dark",
 	"colors": {
+		"codeweaver.window.background": "#0C0E12",
 		"titleBar.activeBackground": "#13161C",
 		"titleBar.border": "#292E38",
 		"titleBar.inactiveForeground": "#B8BFCC",
@@ -59,6 +60,14 @@
 		"editorWarning.foreground": "#D98C1A",
 		"editorInfo.foreground": "#3399D9",
 		"editorHint.foreground": "#73B373",
+		"editorLightBulb.foreground": "#F2BF33",
+		"editorDebugIcon.breakpointForeground": "#E65959",
+		"editorDebugIcon.breakpointConditionalForeground": "#F2AD40",
+		"codeweaver.gutter.hitCountForeground": "#E6947A",
+		"codeweaver.tab.closeForeground": "#8C99B2",
+		"codeweaver.diff.removedForeground": "#FAA6A8",
+		"codeweaver.diff.addedForeground": "#A1E6B8",
+		"codeweaver.accent.bright": "#6BADFF",
 
 		"codeweaver.list.background": "#1A1F29",
 		"list.foreground": "#DBE3F0",

@@ -255,6 +255,9 @@ pub fn hit(page: &Page, layout: &Layout, point: Point) -> Hit {
 }
 
 /// The colors the page is drawn with.
+///
+/// The colors come from the theme that is in force, so that the page looks
+/// the way the editor looks.
 struct Colors {
     background: Color,
     foreground: Color,
@@ -266,16 +269,17 @@ struct Colors {
     accent: Color,
 }
 
-fn colors() -> Colors {
+fn colors(theme: &crate::theme::Palette) -> Colors {
+    let window = &theme.window;
     Colors {
-        background: Color::rgb(0.012, 0.013, 0.016),
-        foreground: Color::rgb(0.86, 0.89, 0.94),
-        description: Color::rgb(0.55, 0.60, 0.68),
-        input: Color::rgb(0.10, 0.11, 0.15),
-        border: Color::rgb(0.24, 0.26, 0.31),
-        placeholder: Color::rgb(0.38, 0.42, 0.50),
-        picked: Color::rgb(0.13, 0.22, 0.38),
-        accent: Color::rgb(0.30, 0.58, 0.96),
+        background: window.editor_background,
+        foreground: window.foreground,
+        description: window.description_foreground,
+        input: window.input_background,
+        border: window.input_border,
+        placeholder: window.input_placeholder_foreground,
+        picked: window.list_active_selection_background,
+        accent: window.focus_border,
     }
 }
 
@@ -286,9 +290,10 @@ pub fn draw(
     body: Rect,
     page: &Page,
     measurer: &mut dyn TextMeasurer,
+    theme: &crate::theme::Palette,
 ) {
     let layout = layout(body);
-    let colors = colors();
+    let colors = colors(theme);
     scene.push_quad(body, colors.background, viewport);
 
     // The box the letters are written in.
@@ -334,7 +339,7 @@ pub fn draw(
         if index == page.selected_index() {
             scene.push_quad(
                 Rect::new(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height),
-                Color::rgb(0.05, 0.055, 0.07),
+                colors.picked,
                 viewport,
             );
         }
@@ -386,7 +391,6 @@ pub fn draw(
         } else {
             row.key.clone()
         };
-        let key_width = measurer.measure(&key, 13.0).width;
         scene.push_text(
             key,
             Rect::new(

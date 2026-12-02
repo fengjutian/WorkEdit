@@ -6,16 +6,16 @@
 //! file of its own, `settings.json`, in the folder of the user:
 //!
 //! ```json
-//! { "fontSize": 120 }
+//! { "editor.fontSize": 16 }
 //! ```
 //!
-//! The number is a percentage of the usual size: 100 is the size the editor
-//! has always had, 120 is a fifth bigger, 80 a fifth smaller.
+//! The number is a **pixel**, the way VS Code writes it: 16 pixels is the
+//! usual size. The number the editor works with is a percentage of its own
+//! usual size, and the change between the two is made here, in one place.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use serde_json::Value;
+use crate::user_settings::{UserSettings, FILE_NAME};
 
 /// The size the text is drawn at when nothing says otherwise.
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
@@ -27,8 +27,6 @@ pub const MIN: f32 = 80.0;
 pub const MAX: f32 = 300.0;
 /// How much one notch of the wheel changes the size, in percent.
 pub const STEP: f32 = 10.0;
-/// The name of the file the size is remembered in.
-pub const FILE_NAME: &str = "settings.json";
 
 /// The sizes the setting of the panel offers, from the smallest to the largest.
 pub const STEPS: [u32; 10] = [80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -111,15 +109,11 @@ impl Zoom {
         }
         nearest
     }
-}
 
-/// What the file says, and what was wrong with it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Loaded {
-    /// The size the file asks for.
-    pub zoom: Zoom,
-    /// What could not be read, one line per mistake.
-    pub errors: Vec<String>,
+    /// The size in pixels, the way the file of the settings writes it.
+    pub fn pixels(self) -> f64 {
+        self.font_size() as f64
+    }
 }
 
 /// The place the file of the user lives in.
@@ -134,75 +128,27 @@ pub fn user_path() -> Option<PathBuf> {
     if let Some(base) = std::env::var_os("XDG_CONFIG_HOME") {
         return Some(PathBuf::from(base).join("CodeWeaver").join(FILE_NAME));
     }
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config").join("CodeWeaver").join(FILE_NAME))
+    std::env::var_os("HOME").map(|home| {
+        PathBuf::from(home)
+            .join(".config")
+            .join("CodeWeaver")
+            .join(FILE_NAME)
+    })
 }
 
-/// Reads the size from the text of a file.
+/// The size the file of the user asks for.
 ///
-/// A file that cannot be read is not a reason to refuse to start: the editor
-/// uses the usual size and says what was wrong with the file.
-pub fn parse(text: &str) -> Loaded {
-    let value: Value = match serde_json::from_str(text) {
-        Ok(value) => value,
-        Err(error) => {
-            return Loaded {
-                zoom: Zoom::default(),
-                errors: vec![format!("设置文件读不出来：{error}")],
-            };
-        }
-    };
-    let mut errors = Vec::new();
-    let mut zoom = Zoom::default();
-    match value.get("fontSize") {
-        None => {}
-        Some(size) => match size.as_u64() {
-            Some(percent) => zoom = Zoom::of(percent as f32),
-            None => errors.push("设置文件里的 fontSize 不是一个数字，没有用上".to_owned()),
-        },
+/// The file says `editor.fontSize` in pixels, the way VS Code writes it. The
+/// `fontSize` of an older version of the editor was a percentage, and it is
+/// still read: a file written by an older version keeps working.
+pub fn from_settings(settings: &UserSettings) -> Zoom {
+    if let Some(pixels) = settings.number("editor.fontSize") {
+        return Zoom::of(pixels as f32 / DEFAULT_FONT_SIZE * 100.0);
     }
-    Loaded { zoom, errors }
-}
-
-/// Reads the size from a file.
-///
-/// A file that is not there is not a mistake: the editor starts with the usual
-/// size.
-pub fn read(path: &Path) -> Loaded {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Loaded {
-                zoom: Zoom::default(),
-                errors: Vec::new(),
-            };
-        }
-        Err(error) => {
-            return Loaded {
-                zoom: Zoom::default(),
-                errors: vec![format!("{} 读不出来：{error}", path.display())],
-            };
-        }
-    };
-    let mut loaded = parse(&text);
-    if !loaded.errors.is_empty() {
-        let name = path.display().to_string();
-        loaded.errors = loaded
-            .errors
-            .into_iter()
-            .map(|error| format!("{name}：{error}"))
-            .collect();
+    if let Some(percent) = settings.number("fontSize") {
+        return Zoom::of(percent as f32);
     }
-    loaded
-}
-
-/// Writes the size into a file.
-pub fn write(path: &Path, zoom: Zoom) -> Result<(), String> {
-    let text = format!("{{\n  \"fontSize\": {}\n}}\n", zoom.percent.round() as i32);
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)
-            .map_err(|error| format!("{} 建不出来：{error}", folder.display()))?;
-    }
-    std::fs::write(path, text).map_err(|error| format!("{} 写不进去：{error}", path.display()))
+    Zoom::default()
 }
 
 #[cfg(test)]
@@ -262,34 +208,6 @@ mod tests {
         assert!(zoom.gutter_font_size() < zoom.font_size());
     }
 
-    #[test]
-    fn the_size_is_read_from_the_text_of_the_file() {
-        let loaded = parse("{\n  \"fontSize\": 150\n}\n");
-        assert_eq!(loaded.zoom.percent, 150.0);
-        assert!(loaded.errors.is_empty());
-    }
-
-    #[test]
-    fn a_file_without_a_size_leaves_the_usual_size() {
-        let loaded = parse("{}");
-        assert_eq!(loaded.zoom.percent, 100.0);
-        assert!(loaded.errors.is_empty());
-    }
-
-    #[test]
-    fn a_file_that_cannot_be_read_is_named_and_the_usual_size_is_used() {
-        let loaded = parse("{ not a file");
-        assert_eq!(loaded.zoom.percent, 100.0);
-        assert_eq!(loaded.errors.len(), 1);
-    }
-
-    #[test]
-    fn a_size_that_is_not_a_number_is_named() {
-        let loaded = parse("{ \"fontSize\": \"big\" }");
-        assert_eq!(loaded.zoom.percent, 100.0);
-        assert_eq!(loaded.errors.len(), 1);
-    }
-
     /// A folder the test may write in.
     ///
     /// The folder of the system is not one: the test binary of the workspace
@@ -302,19 +220,6 @@ mod tests {
             .parent()
             .expect("the test binary is in a folder")
             .join("zoom-write-test")
-    }
-
-    #[test]
-    fn the_size_that_is_written_can_be_read_again() {
-        let folder = a_folder_to_write_in();
-        let path = folder.join(FILE_NAME);
-        let _ = std::fs::remove_file(&path);
-        write(&path, Zoom::of(125.0)).expect("the size is written");
-        let loaded = read(&path);
-        assert_eq!(loaded.zoom.percent, 125.0);
-        assert!(loaded.errors.is_empty());
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_dir(&folder);
     }
 
     #[test]

@@ -40,6 +40,7 @@ mod rename;
 mod search;
 mod session;
 mod settings;
+mod shortcuts;
 mod smart_edit;
 mod shell;
 mod sidebar;
@@ -50,6 +51,7 @@ mod tab_menu;
 mod theme;
 #[cfg(test)]
 mod testing;
+mod user_settings;
 mod workspace_box;
 pub mod workspace_file;
 pub mod workspace_settings;
@@ -77,7 +79,7 @@ use codeweaver_ui::TextMeasurer;
 use codeweaver_workspace::{
     ChangeDetector, Document, ExternalChange, FileForest, SearchHit, SymbolEntry, Workspace,
 };
-use codeweaver_workbench::{close_decision, CloseDecision, Tab, TabBar, TabId};
+use codeweaver_workbench::{close_decision, CloseDecision, Tab, TabBar, TabId, TabKind};
 use code_action::ActionPopup;
 use command::CommandBox;
 use command_palette::{CommandPalette, PaletteCommand};
@@ -126,7 +128,9 @@ struct NavigationPlace {
     line: usize,
 }
 use session::Session;
-use settings::{KeyRow, Kind as SettingKind, Settings};
+use settings::{Page as SettingsPage, Scope as SettingScope, Value as SettingValue};
+use shortcuts::Page as ShortcutsPage;
+use user_settings::UserSettings;
 use sidebar::{Action as SideBarAction, Row as SideBarRow};
 use status_bar::StatusBar;
 use symbol_panel::{SymbolCommand, SymbolPanel};
@@ -506,8 +510,20 @@ pub struct NativeApplication {
     detector: ChangeDetector,
     /// The question the window is asking the user, if it is asking one.
     prompt: Option<Prompt>,
-    /// The settings panel, when it is open.
-    settings: Option<Settings>,
+    /// The page of the settings, when it is open.
+    settings_page: Option<SettingsPage>,
+    /// The page of the keys of the commands, when it is open.
+    shortcuts_page: Option<ShortcutsPage>,
+    /// The settings of the user, as the file of the user writes them.
+    user_settings: UserSettings,
+    /// The sizes at which the highlighter gives up.
+    ///
+    /// The sizes belong to the window and not to a file: every file is
+    /// highlighted the same way.
+    policy: HighlightPolicy,
+    /// Whether the spaces at the end of a line are taken away when a file
+    /// is saved.
+    trim_trailing_whitespace: bool,
     /// The formatting request that is on its way, and the version of the
     /// text it is about.
     ///
@@ -641,7 +657,7 @@ pub struct NativeApplication {
     /// It is the file of the user, next to the file of the keys. A test may
     /// point it somewhere else: a test that changes the size must not write
     /// into the settings of the person who runs the tests.
-    zoom_path: Option<PathBuf>,
+    settings_path: Option<PathBuf>,
     /// Where the shape of the window is remembered.
     ///
     /// It is `None` until the entry point of the editor says otherwise: a
@@ -938,13 +954,14 @@ impl NativeApplication {
         let mut commands = commands::default_registry();
         // The size of the text the person chose is remembered in a file of the
         // user, next to the file of the keys.
-        let zoom_path = zoom::user_path();
-        let settings = zoom_path.as_deref().map(zoom::read);
-        let zoom = settings.as_ref().map(|loaded| loaded.zoom).unwrap_or_default();
-        let settings_errors = settings
-            .as_ref()
-            .map(|loaded| loaded.errors.clone())
-            .unwrap_or_default();
+        let settings_path = zoom::user_path();
+        let user_settings = UserSettings::read(settings_path.clone());
+        let zoom = zoom::from_settings(&user_settings);
+        let settings_errors = user_settings.errors().to_vec();
+        // The way the files are saved.
+        let trim_trailing_whitespace = user_settings
+            .flag(settings::TRIM_TRAILING_WHITESPACE)
+            .unwrap_or(false);
         // The keys in the file of the user and the file of the project are
         // put over the ones the editor was built with, before anything is
         // read from the registry: what the editor starts with is what the
@@ -1088,7 +1105,11 @@ impl NativeApplication {
             remove_root_box: None,
             detector,
             prompt: None,
-            settings: None,
+            settings_page: None,
+            shortcuts_page: None,
+            user_settings,
+            policy: HighlightPolicy::default(),
+            trim_trailing_whitespace,
             formatting: None,
             on_type_formatting: None,
             on_type_off: false,
@@ -1123,7 +1144,7 @@ impl NativeApplication {
             zoom,
             user_zoom: zoom,
             settings_in_force: workspace_settings::Resolved::default(),
-            zoom_path,
+            settings_path,
             session_path: None,
             last_title: None,
             activity_focus: false,
@@ -1141,6 +1162,13 @@ impl NativeApplication {
         }
         // The text is drawn at the size the person chose.
         application.apply_the_zoom();
+        // The theme the person chose is in force from the start: the file of
+        // the settings says which one it is.
+        if let Some(id) = application.user_settings.text(settings::COLOR_THEME)
+            && !id.is_empty()
+        {
+            application.theme = theme::builtin::registry().by_id_or_first(id).clone();
+        }
         // A workspace that was named on the command line is opened now: the
         // window is there, so what went wrong can be said out loud.
         if let Some(path) = workspace_file_to_open {
@@ -1312,6 +1340,7 @@ impl NativeApplication {
     /// is still edited, saved and searched. The policy applies to every file
     /// that is open, and to the files that are opened later.
     pub fn set_highlight_policy(&mut self, policy: HighlightPolicy) {
+        self.policy = policy;
         for pane in &mut self.panes {
             pane.set_policy(policy);
         }
@@ -3114,8 +3143,7 @@ impl NativeApplication {
             return;
         }
         self.user_zoom = zoom;
-        if let Some(path) = self.zoom_path.clone()
-            && let Err(error) = zoom::write(&path, zoom)
+        if let Err(error) = self.write_the_setting_of_the_user(settings::FONT_SIZE, zoom.pixels())
         {
             self.status = Some(format!("字号没有记住：{error}"));
         }
@@ -3239,154 +3267,226 @@ impl NativeApplication {
         true
     }
 
-    /// Opens the settings panel.
+    /// Opens the page of the settings.
     ///
-    /// The panel starts on the values that are in force now, so what the user
-    /// sees is what the editor is doing.
+    /// The page is a tab of its own, the way VS Code opens its settings: the
+    /// file that was open before is still open behind it, and the page is
+    /// closed like any other tab.
     fn open_settings(&mut self) {
-        let policy = self.panes[front_tab(&self.groups)].policy;
-        self.settings = Some(Settings::with_keys(
-            policy,
-            self.zoom,
-            self.command_keys(),
-        ));
+        self.open_the_page(TabKind::Settings, "设置");
     }
 
-    /// The key each command has now, for the panel of the settings.
-    fn command_keys(&self) -> Vec<KeyRow> {
+    /// Opens the page of the keys of the commands.
+    ///
+    /// The keys are not settings: they say how the editor is driven, not how
+    /// it looks. VS Code keeps the two apart too, and so does this editor.
+    fn open_shortcuts(&mut self) {
+        self.open_the_page(TabKind::Shortcuts, "键盘快捷方式");
+    }
+
+    /// Opens a page of the editor, or brings the one that is open forward.
+    fn open_the_page(&mut self, kind: TabKind, title: &str) {
+        if let Some(index) = self.page_tab(kind) {
+            self.groups.add(index);
+            self.activate_tab(index);
+            return;
+        }
+        let tab = self.tabs.open_page(title, kind);
+        let index = self
+            .tabs
+            .index_of(tab)
+            .expect("the page was just opened, so it is in the strip");
+        self.panes.push(EditorPane::scratch(tab, None));
+        // The page starts on the values the editor has now.
+        let values = self.settings_values();
+        match kind {
+            TabKind::Settings => {
+                self.settings_page = Some(SettingsPage::new(settings::catalog(&values)));
+            }
+            TabKind::Shortcuts => {
+                self.shortcuts_page = Some(ShortcutsPage::new(self.command_rows()));
+            }
+            _ => {}
+        }
+        self.groups.add(index);
+        self.activate_tab(index);
+    }
+
+    /// The place of the page of that kind, if it is open.
+    fn page_tab(&self, kind: TabKind) -> Option<usize> {
+        self.tabs.tabs().iter().position(|tab| tab.kind == kind)
+    }
+
+    /// The kind of page the tab in front is, when it is a page.
+    fn page_in_front(&self) -> Option<TabKind> {
+        let front = front_tab(&self.groups);
+        self.tabs.tabs().get(front).map(|tab| tab.kind)
+    }
+
+    /// The commands of the editor, as the page of the keys shows them.
+    fn command_rows(&self) -> Vec<shortcuts::Row> {
         self.commands
             .all()
             .iter()
-            .map(|command| KeyRow {
+            .map(|command| shortcuts::Row {
                 command: command.id.clone(),
-                title: format!("{} · {}", command.category, command.title),
+                title: command.title.clone(),
+                category: command.category.clone(),
                 key: command.key_text().unwrap_or_default(),
             })
             .collect()
     }
 
-    /// Handles the keys of the settings panel.
+    /// The values the editor has now, as the page of the settings shows them.
+    fn settings_values(&self) -> settings::Values {
+        settings::Values {
+            font_size: self.zoom.font_size() as f64,
+            max_lines: self.policy.max_lines,
+            max_bytes: self.policy.max_bytes,
+            trim_trailing_whitespace: self.trim_trailing_whitespace,
+            color_theme: self.theme.id.clone(),
+        }
+    }
+
+    /// Handles the keys of the pages of the editor.
     ///
-    /// While the panel is open it takes every key: a setting that can be
-    /// changed by typing into the document is not a setting.
-    ///
-    /// Returns `true` when the key belonged to the panel, so the caller does
-    /// not also feed it to the editor.
-    fn handle_settings_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
-        if self.settings.is_none() {
-            // Ctrl+, opens the panel.
-            if self.modifiers.control_key() && is_comma(key) {
+    /// Ctrl+, opens the settings and Ctrl+K the keys of the commands. A page
+    /// takes every key while it is in front: what is typed is typed into the
+    /// page, not into the document behind it.
+    fn handle_page_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
+        if self.modifiers.control_key() {
+            if is_comma(key) {
                 self.open_settings();
                 return true;
             }
-            return false;
-        }
-
-        // While the panel is waiting for a key, the next key is the answer:
-        // a key that is given to a command is not a key of the panel.
-        if self.settings.as_ref().is_some_and(Settings::recording) {
-            return self.take_the_new_key(key);
-        }
-
-        // The panel closes on Escape, and on Enter when the row is not one of
-        // the keys: a key row waits for the key that is to replace its own.
-        if matches!(key, Key::Named(NamedKey::Escape)) {
-            self.settings = None;
-            return true;
-        }
-        if matches!(key, Key::Named(NamedKey::Enter)) {
-            let recording = self
-                .settings
-                .as_mut()
-                .map(Settings::begin_recording)
-                .unwrap_or(false);
-            if recording {
-                self.status = Some("按新的键，Esc 取消".to_owned());
-            } else {
-                self.settings = None;
-            }
-            return true;
-        }
-
-        // What was changed matters: the size of the text is a setting of its
-        // own, and changing the limit of the highlighter must not change it.
-        let (changed, changed_kind, policy, zoom) = {
-            let Some(settings) = self.settings.as_mut() else {
+            if key_letter(key).is_some_and(|letter| letter.eq_ignore_ascii_case(&'k')) {
+                self.open_shortcuts();
                 return true;
-            };
-            let mut changed_kind = None;
-            let changed = match key {
-                Key::Named(NamedKey::ArrowUp) => {
-                    settings.move_selection(-1);
-                    false
-                }
-                Key::Named(NamedKey::ArrowDown) => {
-                    settings.move_selection(1);
-                    false
-                }
-                Key::Named(NamedKey::ArrowLeft) => {
-                    let kind = settings.kind_of_the_picked();
-                    if settings.change_value(-1) {
-                        changed_kind = kind;
-                        true
-                    } else {
-                        false
-                    }
-                }
-                Key::Named(NamedKey::ArrowRight) => {
-                    let kind = settings.kind_of_the_picked();
-                    if settings.change_value(1) {
-                        changed_kind = kind;
-                        true
-                    } else {
-                        false
-                    }
-                }
-                _ => false,
-            };
-            (changed, changed_kind, settings.policy(), settings.zoom())
-        };
-        // A new value is put in force at once: a setting that has to be
-        // confirmed before it counts is a setting nobody changes.
-        if changed {
-            self.set_highlight_policy(policy);
-            if changed_kind == Some(SettingKind::FontSize) {
-                self.set_zoom(zoom);
-                self.say_the_size();
-            } else {
-                self.status = Some(format!(
-                    "高亮上限：{} 字节 / {} 行",
-                    policy.max_bytes, policy.max_lines
-                ));
             }
         }
-        true
+        match self.page_in_front() {
+            Some(TabKind::Settings) => {
+                self.handle_the_settings_page(key, text);
+                true
+            }
+            Some(TabKind::Shortcuts) => {
+                self.handle_the_shortcuts_page(key);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Handles the keys of the page of the settings.
+    fn handle_the_settings_page<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) {
+        let Some(mut page) = self.settings_page.take() else {
+            return;
+        };
+        // The list of choices that is open takes the keys first.
+        if page.open().is_some() {
+            match key {
+                Key::Named(NamedKey::Escape) => page.close_choices(),
+                Key::Named(NamedKey::ArrowUp) => page.move_in_choices(-1),
+                Key::Named(NamedKey::ArrowDown) => page.move_in_choices(1),
+                Key::Named(NamedKey::Enter) => {
+                    if let Some((id, value)) = page.pick_choice() {
+                        self.put_the_setting(&id, &value);
+                    }
+                }
+                _ => {}
+            }
+            self.settings_page = Some(page);
+            return;
+        }
+        match key {
+            Key::Named(NamedKey::Escape) => page.clear_search(),
+            Key::Named(NamedKey::Backspace) => page.backspace(),
+            Key::Named(NamedKey::ArrowUp) => page.move_selection(-1),
+            Key::Named(NamedKey::ArrowDown) => page.move_selection(1),
+            Key::Named(NamedKey::ArrowLeft) => {
+                if let Some((id, value)) = page.change_number(-1) {
+                    self.put_the_setting(&id, &value);
+                }
+            }
+            Key::Named(NamedKey::ArrowRight) => {
+                if let Some((id, value)) = page.change_number(1) {
+                    self.put_the_setting(&id, &value);
+                }
+            }
+            Key::Named(NamedKey::Enter) => {
+                page.open_choices();
+            }
+            Key::Named(NamedKey::Space) => {
+                if let Some((id, value)) = page.toggle_selected() {
+                    self.put_the_setting(&id, &value);
+                }
+            }
+            _ => {
+                // The letters go into the search box: the list follows them.
+                if let Some(text) = text {
+                    page.type_text(text);
+                } else if let Some(letter) = key_letter(key) {
+                    page.type_text(&letter.to_string());
+                }
+            }
+        }
+        self.settings_page = Some(page);
+    }
+
+    /// Handles the keys of the page of the keys.
+    fn handle_the_shortcuts_page<T: AsRef<str>>(&mut self, key: &Key<T>) {
+        let Some(mut page) = self.shortcuts_page.take() else {
+            return;
+        };
+        // While the page is waiting for a key, the next key is the answer: a
+        // key that is given to a command is not a key of the page.
+        if page.recording() {
+            self.shortcuts_page = Some(page);
+            self.take_the_new_key(key);
+            return;
+        }
+        match key {
+            Key::Named(NamedKey::Escape) => page.clear_search(),
+            Key::Named(NamedKey::ArrowUp) => page.move_selection(-1),
+            Key::Named(NamedKey::ArrowDown) => page.move_selection(1),
+            Key::Named(NamedKey::Enter) => {
+                page.begin_recording();
+                self.status = Some("按新的键，Esc 取消".to_owned());
+            }
+            Key::Named(NamedKey::Backspace) => page.backspace(),
+            _ => {
+                if let Some(letter) = key_letter(key) {
+                    page.type_text(&letter.to_string());
+                }
+            }
+        }
+        self.shortcuts_page = Some(page);
     }
 
     /// Gives the picked command the key that was just pressed.
     ///
     /// A key that cannot be read and a command that is not there are said out
-    /// loud: the panel does not close on a change it could not make. A key
+    /// loud: the page does not close on a change it could not make. A key
     /// that two commands want is said out loud as well, but it is still the
     /// key of the command that was picked — the last one to ask wins, the way
     /// it does in a file.
     fn take_the_new_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
         if matches!(key, Key::Named(NamedKey::Escape)) {
-            if let Some(settings) = self.settings.as_mut() {
-                settings.cancel_recording();
+            if let Some(page) = self.shortcuts_page.as_mut() {
+                page.cancel_recording();
             }
             self.status = Some("没有改键位".to_owned());
             return true;
         }
-        // A modifier on its own is not a key: the panel keeps waiting for
-        // one that is.
+        // A modifier on its own is not a key: the page keeps waiting for one
+        // that is.
         let Some(text) = keybinding_text(self.modifiers, key) else {
             return true;
         };
         let Some(row) = self
-            .settings
+            .shortcuts_page
             .as_ref()
-            .and_then(Settings::selected_key)
+            .and_then(|page| page.selected())
             .cloned()
         else {
             return true;
@@ -3401,8 +3501,8 @@ impl NativeApplication {
         let written = binding.text();
         if let Err(said) = self.commands.rebind(&row.command, binding) {
             self.status = Some(said);
-            if let Some(settings) = self.settings.as_mut() {
-                settings.cancel_recording();
+            if let Some(page) = self.shortcuts_page.as_mut() {
+                page.cancel_recording();
             }
             return true;
         }
@@ -3411,8 +3511,8 @@ impl NativeApplication {
             .conflicts()
             .into_iter()
             .find(|conflict| conflict.first == row.command || conflict.second == row.command);
-        if let Some(settings) = self.settings.as_mut() {
-            settings.set_key(&row.command, &written);
+        if let Some(page) = self.shortcuts_page.as_mut() {
+            page.set_key(&row.command, &written);
         }
         self.status = Some(match conflict {
             Some(conflict) => format!(
@@ -3422,6 +3522,168 @@ impl NativeApplication {
             None => format!("{} 的键位改成 {written}", row.title),
         });
         true
+    }
+
+    /// Puts a setting in force, and writes it down.
+    ///
+    /// The value is in force at once: a setting that has to be confirmed
+    /// before it counts is a setting nobody changes.
+    fn put_the_setting(&mut self, id: &str, value: &SettingValue) {
+        match id {
+            settings::FONT_SIZE => {
+                if let Some(pixels) = value.number() {
+                    self.set_zoom(Zoom::of(pixels as f32 / zoom::DEFAULT_FONT_SIZE * 100.0));
+                }
+            }
+            settings::MAX_LINES => {
+                let mut policy = self.policy;
+                if let Some(lines) = value.number() {
+                    policy.max_lines = lines.max(1.0) as usize;
+                }
+                self.set_highlight_policy(policy);
+            }
+            settings::MAX_BYTES => {
+                let mut policy = self.policy;
+                if let Some(bytes) = value.number() {
+                    policy.max_bytes = bytes.max(1.0) as usize;
+                }
+                self.set_highlight_policy(policy);
+            }
+            settings::TRIM_TRAILING_WHITESPACE => {
+                if let Some(flag) = value.flag() {
+                    self.trim_trailing_whitespace = flag;
+                }
+            }
+            settings::COLOR_THEME => {
+                if let SettingValue::Text(id) = value {
+                    // The theme of the window is changed at once: the person
+                    // sees the theme they picked.
+                    self.theme = theme::builtin::registry().by_id_or_first(id).clone();
+                }
+            }
+            _ => {}
+        }
+        // The page says what the setting is now, so that the person sees the
+        // value that is in force.
+        let now = self
+            .settings_page
+            .as_ref()
+            .and_then(|page| page.value_of(id))
+            .map(|value| match value {
+                SettingValue::Flag(flag) => {
+                    if flag {
+                        "开".to_owned()
+                    } else {
+                        "关".to_owned()
+                    }
+                }
+                SettingValue::Number(number) => format!("{}", number.round() as i64),
+                SettingValue::Text(text) => text,
+            });
+        if let Some(now) = now {
+            self.status = Some(format!("{id}：{now}"));
+        }
+        self.write_the_setting(id, value);
+    }
+
+    /// Writes a setting into the file of the user.
+    ///
+    /// The file is read again before it is written: the settings the editor
+    /// does not know have to stay, and the file may have been changed by
+    /// another program since the editor read it.
+    fn write_the_setting_of_the_user(
+        &mut self,
+        id: &str,
+        value: impl Into<serde_json::Value>,
+    ) -> Result<(), String> {
+        let mut settings = UserSettings::read(self.settings_path.clone());
+        let result = settings.set(id, value.into());
+        self.user_settings = settings;
+        result
+    }
+
+    /// Puts the values of the file of the scope into the page.
+    ///
+    /// The page shows the values of the scope that is being looked at: the
+    /// values of the person, or the values of the project. The values that
+    /// the file does not say are left alone: they are the ones the editor
+    /// has of its own.
+    fn reload_the_settings_page(&mut self) {
+        let Some(page) = self.settings_page.as_mut() else {
+            return;
+        };
+        let scope = page.scope();
+        let ids: Vec<&'static str> = page.settings().iter().map(|setting| setting.id).collect();
+        for id in ids {
+            let written = match scope {
+                SettingScope::User => self.user_settings.get(id).cloned(),
+                SettingScope::Workspace => self
+                    .open_workspace
+                    .as_ref()
+                    .and_then(|workspace| workspace.settings.get(id))
+                    .map(|value| serde_json::Value::from(value.clone())),
+            };
+            let Some(written) = written else {
+                continue;
+            };
+            let value = match written {
+                serde_json::Value::Bool(flag) => SettingValue::Flag(flag),
+                serde_json::Value::Number(number) => {
+                    SettingValue::Number(number.as_f64().unwrap_or_default())
+                }
+                serde_json::Value::String(text) => SettingValue::Text(text),
+                _ => continue,
+            };
+            // A value the setting cannot take is not taken: the setting keeps
+            // the value it has.
+            let takes = match page.setting(id) {
+                Some(setting) => matches!(
+                    (setting.control.value(), &value),
+                    (SettingValue::Flag(_), SettingValue::Flag(_))
+                        | (SettingValue::Number(_), SettingValue::Number(_))
+                        | (SettingValue::Text(_), SettingValue::Text(_))
+                ),
+                None => false,
+            };
+            if !takes {
+                continue;
+            }
+            page.set_value(id, &value);
+        }
+    }
+
+    /// Writes a setting down, in the file of the user or in the file of the
+    /// workspace.
+    fn write_the_setting(&mut self, id: &str, value: &SettingValue) {
+        let scope = self
+            .settings_page
+            .as_ref()
+            .map(|page| page.scope())
+            .unwrap_or(SettingScope::User);
+        let result = match scope {
+            SettingScope::User => {
+                self.write_the_setting_of_the_user(id, value.to_json())
+            }
+            SettingScope::Workspace => self.write_the_setting_of_the_workspace(id, value),
+        };
+        if let Err(error) = result {
+            self.status = Some(error);
+        }
+    }
+
+    /// Writes a setting into the file of the workspace.
+    fn write_the_setting_of_the_workspace(
+        &mut self,
+        id: &str,
+        value: &SettingValue,
+    ) -> Result<(), String> {
+        let Some(mut workspace) = self.open_workspace.clone() else {
+            return Err("没有打开工作区，这个设置没有地方可写".to_owned());
+        };
+        workspace
+            .settings
+            .insert(id.to_owned(), value.to_json().to_string());
+        workspace_file::write(&workspace.path, &workspace.contents())
     }
 
     /// Reads the file of a tab again, throwing away the changes in the buffer.
@@ -4803,6 +5065,73 @@ impl NativeApplication {
         Some(column)
     }
 
+    /// Handles a click in a page of the editor.
+    fn press_the_page(&mut self, cursor: Point, place: &ColumnLayout, kind: TabKind) {
+        let area = page_area(place);
+        match kind {
+            TabKind::Settings => {
+                let Some(mut page) = self.settings_page.take() else {
+                    return;
+                };
+                let layout = settings::layout(area);
+                let mut scope_changed = false;
+                match settings::hit(&page, &layout, cursor) {
+                    settings::Hit::ScopeUser => {
+                        page.set_scope(SettingScope::User);
+                        scope_changed = true;
+                    }
+                    settings::Hit::ScopeWorkspace => {
+                        page.set_scope(SettingScope::Workspace);
+                        scope_changed = true;
+                    }
+                    settings::Hit::Category(index) => page.pick_category(Some(index)),
+                    settings::Hit::Setting(index) => page.select(index),
+                    settings::Hit::Control(index) => {
+                        page.select(index);
+                        // A switch is flipped at once; a list of choices opens.
+                        let is_a_switch = matches!(
+                            page.selected_setting().map(|setting| &setting.control),
+                            Some(settings::Control::Toggle { .. })
+                        );
+                        if is_a_switch {
+                            if let Some((id, value)) = page.toggle_selected() {
+                                self.put_the_setting(&id, &value);
+                            }
+                        } else {
+                            page.open_choices();
+                        }
+                    }
+                    settings::Hit::Choice(choice) => {
+                        if let Some(open) = page.open() {
+                            page.move_in_choices(choice as isize - open.choice as isize);
+                            if let Some((id, value)) = page.pick_choice() {
+                                self.put_the_setting(&id, &value);
+                            }
+                        }
+                    }
+                    settings::Hit::Search | settings::Hit::Nothing => {}
+                }
+                self.settings_page = Some(page);
+                if scope_changed {
+                    self.reload_the_settings_page();
+                }
+            }
+            TabKind::Shortcuts => {
+                let Some(mut page) = self.shortcuts_page.take() else {
+                    return;
+                };
+                let layout = shortcuts::layout(area);
+                if let shortcuts::Hit::Key(index) = shortcuts::hit(&page, &layout, cursor) {
+                    page.move_selection(index as isize - page.selected_index() as isize);
+                    page.begin_recording();
+                    self.status = Some("按新的键，Esc 取消".to_owned());
+                }
+                self.shortcuts_page = Some(page);
+            }
+            _ => {}
+        }
+    }
+
     /// Handles a mouse press in the editor body.
     ///
     /// Ctrl+click adds a caret instead of moving the one that is there.
@@ -4921,6 +5250,16 @@ impl NativeApplication {
             let Some(place) = layout.columns.get(column) else {
                 return;
             };
+            // A page of the editor is not text: a click in it belongs to the
+            // page, not to the document behind it.
+            let front = self.groups.front_of(column);
+            let kind = front
+                .and_then(|tab| self.tabs.tabs().get(tab))
+                .map(|tab| tab.kind);
+            if let Some(kind @ (TabKind::Settings | TabKind::Shortcuts)) = kind {
+                self.press_the_page(cursor, place, kind);
+                return;
+            }
             // The tab strip and the file tree are around the text: a click
             // there is not a click in the document.
             if place.tab_bar.contains(cursor) {
@@ -6800,11 +7139,16 @@ impl NativeApplication {
                 .and_then(|tab| self.uri_of_a_pane(tab))
                 .map(|uri| self.breakpoint_marks_of(&uri))
                 .unwrap_or_default();
+            let kind = tab
+                .and_then(|tab| self.tabs.tabs().get(tab))
+                .map(|tab| tab.kind)
+                .unwrap_or(TabKind::File);
             columns.push(ColumnData {
                 tab,
                 tabs,
                 active,
                 breakpoints,
+                kind,
             });
         }
         columns
@@ -9601,7 +9945,6 @@ impl NativeApplication {
         // Only one panel at a time: the panel that lists the commands and
         // the settings panel give up their place.
         self.palette = None;
-        self.settings = None;
         self.developer = Some(DeveloperPanel::new());
         self.status = Some("开发者面板：↑↓ 翻页，Esc 关掉".to_owned());
     }
@@ -9831,6 +10174,7 @@ impl NativeApplication {
                 self.save_session();
             }
             "workbench.settings" => self.open_settings(),
+            "workbench.keybindings" => self.open_shortcuts(),
             "view.zoomIn" => {
                 // The size of the user is the one that is changed: the size
                 // that is on the screen may be the size of the workspace.
@@ -11397,9 +11741,9 @@ impl ApplicationHandler for NativeApplication {
                     window.request_redraw();
                     return;
                 }
-                // The settings panel takes every key while it is open, and
-                // Ctrl+, opens it.
-                if self.handle_settings_key(&event.logical_key.as_ref()) {
+                // The pages of the editor take every key while they are in
+                // front, and Ctrl+, opens the settings.
+                if self.handle_page_key(&event.logical_key.as_ref(), event.text.as_deref()) {
                     window.request_redraw();
                     return;
                 }
@@ -11838,7 +12182,8 @@ impl ApplicationHandler for NativeApplication {
                         task_panel,
                         active_column: self.groups.active(),
                         prompt: prompt_text.as_deref(),
-                        settings: self.settings.as_ref(),
+                        settings_page: self.settings_page.as_ref(),
+                        shortcuts_page: self.shortcuts_page.as_ref(),
                         git: self.git.as_ref(),
                         commit: self.commit_box.as_ref(),
                         git_box: self.git_box.as_ref(),
@@ -12063,8 +12408,10 @@ struct Chrome<'a> {
     active_column: usize,
     /// The question the window is asking, if it is asking one.
     prompt: Option<&'a str>,
-    /// The settings panel, when it is open.
-    settings: Option<&'a Settings>,
+    /// The page of the settings, when a column shows it.
+    settings_page: Option<&'a SettingsPage>,
+    /// The page of the keys of the commands, when a column shows it.
+    shortcuts_page: Option<&'a ShortcutsPage>,
     /// The panel of the changes of the repository, when it is open.
     git: Option<&'a GitPanel>,
     /// The box that asks for the message of a commit, when it is open.
@@ -12231,7 +12578,7 @@ fn push_the_chrome_of_a_column(
     theme: &theme::Palette,
 ) {
     let strip = shell::TabStrip::layout(tabs, active, layout.tab_bar, ui_measurer);
-    push_tab_bar(scene, viewport, layout.tab_bar, &strip.items);
+    push_tab_bar(scene, viewport, layout.tab_bar, &strip.items, theme);
 
     // The path of the file that is on screen is above the text: it says where
     // the person is, and every piece of it is a place that can be clicked.
@@ -12283,10 +12630,10 @@ fn push_the_text_of_a_column(
     // The highlights were made on the highlighter's own thread; they are the
     // ones that belong to the text that is on screen.
     // Quad colors are linear and the window surface encodes them as sRGB.
-    scene.push_quad(body, Color::rgb(0.012, 0.013, 0.016), viewport);
+    scene.push_quad(body, theme.window.editor_background, viewport);
     scene.push_quad(
         Rect::new(body.origin.x, body.origin.y, 3.0, body.size.height),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
 
@@ -12342,6 +12689,7 @@ fn push_the_text_of_a_column(
             bracket: matching.as_ref().cloned(),
         },
         measurer,
+        theme,
     );
 
     let caret_line = editor.buffer().line_of_offset(editor.caret().0);
@@ -12353,7 +12701,7 @@ fn push_the_text_of_a_column(
             Rect::new(layout.gutter.origin.x + layout.gutter.size.width - 20.0, body.origin.y + y, 18.0, view.zoom().line_height()),
             TextStyle {
                 clip: layout.gutter,
-                color: Color::rgb(0.95, 0.75, 0.20),
+                color: theme.window.editor_light_bulb_foreground,
                 font_size: 13.0,
                 line_height: view.zoom().line_height(),
                 family: TextFamily::SansSerif,
@@ -12373,9 +12721,9 @@ fn push_the_text_of_a_column(
         let offset = editor.buffer().line_range(index - 1).start.0;
         if let Some((_, y)) = view.point_of(offset) {
             let colour = if mark.conditional {
-                Color::rgb(0.95, 0.68, 0.25)
+                theme.window.editor_breakpoint_conditional_foreground
             } else {
-                Color::rgb(0.90, 0.35, 0.35)
+                theme.window.editor_breakpoint_foreground
             };
             scene.push_quad(
                 Rect::new(layout.gutter.origin.x + 4.0, body.origin.y + y + 6.0, 8.0, 8.0),
@@ -12403,7 +12751,7 @@ fn push_the_text_of_a_column(
                     ),
                     TextStyle {
                         clip: layout.gutter,
-                        color: Color::rgb(0.90, 0.58, 0.48),
+                        color: theme.window.gutter_hit_count_foreground,
                         font_size: 10.0,
                         line_height: 14.0,
                         family: TextFamily::SansSerif,
@@ -12429,6 +12777,11 @@ struct ColumnData {
     /// The breakpoints of the file that the column shows, as they are drawn
     /// in its margin.
     breakpoints: Vec<BreakpointMark>,
+    /// What kind of thing the tab in front is.
+    ///
+    /// A page of the editor is not text: the column that shows it draws the
+    /// page and not a document.
+    kind: TabKind,
 }
 
 fn build_scene(
@@ -12447,8 +12800,12 @@ fn build_scene(
     // every part of the window is drawn with them.
     let theme = chrome.theme;
 
+    // The window is cleared with the color of the theme, so the places that
+    // no part of the window covers are not the color of some other theme.
+    scene.clear = theme.window.window_background;
+
     if let Some(review) = chrome.replace_review {
-        draw_replace_review(&mut scene, viewport, review);
+        draw_replace_review(&mut scene, viewport, review, theme);
         return scene;
     }
 
@@ -12466,15 +12823,10 @@ fn build_scene(
     // The renderer draws every rectangle first and every text after it, so a
     // text that lies under the panel would be drawn *on* it. The window under
     // the panel is therefore left out of the picture, not covered by it.
-    if let Some(settings) = chrome.settings {
-        push_settings(&mut scene, viewport, size, settings);
-        return scene;
-    }
-
     // The panel that shows what the editor is doing inside covers the
     // window, the way the settings do.
     if let Some(panel) = chrome.developer {
-        developer::draw(&mut scene, viewport, size, panel, chrome.developer_lines);
+        developer::draw(&mut scene, viewport, size, panel, chrome.developer_lines, theme);
         return scene;
     }
 
@@ -12501,12 +12853,12 @@ fn build_scene(
         if chrome.commit.is_some() || chrome.git_box.is_some() {
             // Only the ground of the panel is drawn while a box is open: the
             // text of the panel would lie on top of the box.
-            git::draw_background(&mut scene, viewport);
+            git::draw_background(&mut scene, viewport, theme);
         } else {
-            git::draw_panel(&mut scene, viewport, size, panel, &mut ui_measurer);
+            git::draw_panel(&mut scene, viewport, size, panel, &mut ui_measurer, theme);
         }
         // The box that asks for the message of the commit floats over it.
-        push_rename_box(&mut scene, size, body, chrome.commit, &mut ui_measurer);
+        push_rename_box(&mut scene, size, body, chrome.commit, &mut ui_measurer, theme);
         // The box that asks git something floats over it as well: the name of
         // a branch and the question about a push are written there.
         push_rename_box(
@@ -12515,6 +12867,7 @@ fn build_scene(
             body,
             chrome.git_box.map(|box_| &box_.input),
             &mut ui_measurer,
+            theme,
         );
         return scene;
     }
@@ -12572,6 +12925,44 @@ fn build_scene(
     // The text of the columns. Each of them has its own text, its own line
     // numbers and its own map of the document: a window with two columns
     // shows two files, not one file twice.
+    // The pages of the editor are drawn first: they are not text, they fill
+    // the column of the tab they belong to, the way VS Code fills it.
+    {
+        let mut page_measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
+        for (index, column) in columns.iter().enumerate() {
+            let Some(place) = layout.columns.get(index) else {
+                continue;
+            };
+            match column.kind {
+                TabKind::Settings => {
+                    if let Some(page) = chrome.settings_page {
+                        settings::draw(
+                            &mut scene,
+                            viewport,
+                            page_area(place),
+                            page,
+                            &mut page_measurer,
+                            theme,
+                        );
+                    }
+                }
+                TabKind::Shortcuts => {
+                    if let Some(page) = chrome.shortcuts_page {
+                        shortcuts::draw(
+                            &mut scene,
+                            viewport,
+                            page_area(place),
+                            page,
+                            &mut page_measurer,
+                            theme,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     {
         // Only the renderer knows how the text is shaped, so the layout is
         // measured through it.
@@ -12583,6 +12974,14 @@ fn build_scene(
             let Some(tab) = column.tab else {
                 continue;
             };
+            // A page of the editor is not text: the column that shows it has
+            // no document in it.
+            if matches!(
+                column.kind,
+                TabKind::Settings | TabKind::Shortcuts
+            ) {
+                continue;
+            }
             let Some(pane) = panes.get_mut(tab) else {
                 continue;
             };
@@ -12618,7 +13017,7 @@ fn build_scene(
         // by side is vertical; a line between a column and the one under it
         // is horizontal.
         for line in &layout.separators {
-            scene.push_quad(*line, Color::rgb(0.16, 0.18, 0.22), viewport);
+            scene.push_quad(*line, theme.window.panel_border, viewport);
         }
     }
 
@@ -12634,6 +13033,7 @@ fn build_scene(
             chrome.agent_input,
             chrome.agent_input_focused,
             chrome.conflicts.as_ref(),
+            theme,
         );
     }
 
@@ -12699,10 +13099,10 @@ fn build_scene(
 
     // The question the window is asking is drawn last, over everything.
     if let Some(prompt) = chrome.prompt {
-        push_prompt(&mut scene, viewport, size, prompt);
+        push_prompt(&mut scene, viewport, size, prompt, theme);
     }
 
-    push_find_bar(&mut scene, size, body, chrome.find, &mut ui_measurer);
+    push_find_bar(&mut scene, size, body, chrome.find, &mut ui_measurer, theme);
 
     // The box that asks for the new name floats over the body. The box that
     // asks for a command, the box that asks for the condition of a
@@ -12723,20 +13123,21 @@ fn build_scene(
             .or(chrome.add_folder)
             .or(chrome.explorer_edit),
         &mut ui_measurer,
+        theme,
     );
     if let (Some(input), Some(rect)) = (chrome.extension_box, install_box) {
-        draw_rename_box(&mut scene, viewport, rect, input, &mut ui_measurer);
+        draw_rename_box(&mut scene, viewport, rect, input, &mut ui_measurer, theme);
     }
 
     // The box that asks which folder of the workspace is taken out floats over
     // the body as well: it is a list of the roots, and the picked one is the
     // one that goes.
-    push_root_box(&mut scene, size, body, chrome.remove_root, &mut ui_measurer);
+    push_root_box(&mut scene, size, body, chrome.remove_root, &mut ui_measurer, theme);
 
     // The box that asks which extension is taken away floats over the body as
     // well: it is a list of the extensions, and the picked one is the one
     // that goes.
-    push_extension_box(&mut scene, size, body, chrome.extension_pick, &mut ui_measurer);
+    push_extension_box(&mut scene, size, body, chrome.extension_pick, &mut ui_measurer, theme);
 
     // The panel that lists the symbols floats over the body as well.
     if let Some(panel) = chrome.symbol_panel {
@@ -12755,10 +13156,10 @@ fn build_scene(
     }
 
     if let Some(menu) = chrome.explorer_menu {
-        explorer_menu::draw(&mut scene, viewport, menu);
+        explorer_menu::draw(&mut scene, viewport, menu, theme);
     }
     if let Some(menu) = chrome.tab_menu {
-        tab_menu::draw(&mut scene, viewport, menu);
+        tab_menu::draw(&mut scene, viewport, menu, theme);
     }
 
     // The list of completions floats under the caret. It belongs to the column
@@ -12776,6 +13177,7 @@ fn build_scene(
             popup,
             point,
             &mut ui_measurer,
+            theme,
         );
     }
 
@@ -12784,7 +13186,7 @@ fn build_scene(
         && let Some(pane) = panes.get_mut(tab)
         && let Some(point) = pane.view.point_of(pane.editor.caret().0)
     {
-        push_hover(&mut scene, viewport, body, point, text);
+        push_hover(&mut scene, viewport, body, point, text, theme);
     }
 
     // The list of the things the server offers floats under the caret as
@@ -12801,6 +13203,7 @@ fn build_scene(
             popup,
             point,
             &mut ui_measurer,
+            theme,
         );
     }
     // The console of the debugger takes the bottom of the window while it is
@@ -12809,7 +13212,7 @@ fn build_scene(
     if layout.bottom_height > bottom_panel::HEADER && let Some(tab) = chrome.bottom_tab {
         let panel = task_panel_rect(size, layout.bottom_height);
         let body = bottom_panel::content(panel);
-        scene.push_quad(body, Color::rgb(0.055, 0.063, 0.082), viewport);
+        scene.push_quad(body, theme.window.panel_background, viewport);
         match tab {
             BottomTab::Problems => {
                 sidebar::draw_rows(
@@ -12823,31 +13226,51 @@ fn build_scene(
             }
             BottomTab::Output | BottomTab::Terminal => {
                 if let Some(task) = chrome.task_panel {
-                    push_task_panel(&mut scene, size, body.size.height, &task, &mut ui_measurer);
+                    push_task_panel(&mut scene, size, body.size.height, &task, &mut ui_measurer, theme);
                 } else {
                     let message = if tab == BottomTab::Output { "暂无任务输出" } else { "点击终端标签启动会话" };
-                    bottom_panel::draw_message(&mut scene, body, message);
+                    bottom_panel::draw_message(&mut scene, body, message, theme);
                 }
             }
             BottomTab::DebugConsole => {
                 if let Some(console) = chrome.console {
-                    console::draw(&mut scene, viewport, size, body.size.height, console,
-                        chrome.console_output, &mut ui_measurer);
+                    console::draw(
+                        &mut scene,
+                        viewport,
+                        size,
+                        body.size.height,
+                        console,
+                        chrome.console_output,
+                        &mut ui_measurer,
+                        theme,
+                    );
                 } else if let Some(debug) = chrome.debug {
-                    debug::draw_panel(&mut scene, viewport, size, body.size.height, &debug);
+                    debug::draw_panel(
+                        &mut scene,
+                        viewport,
+                        size,
+                        body.size.height,
+                        &debug,
+                        theme,
+                    );
                 } else {
-                    bottom_panel::draw_message(&mut scene, body, "启动调试会话后即可查看输出和求值");
+                    bottom_panel::draw_message(
+                        &mut scene,
+                        body,
+                        "启动调试会话后即可查看输出和求值",
+                        theme,
+                    );
                 }
             }
         }
-        bottom_panel::draw(&mut scene, panel, tab, chrome.badges.problems);
+        bottom_panel::draw(&mut scene, panel, tab, chrome.badges.problems, theme);
     }
     if let Some(area) = chrome.focus_bounds
         && area.size.width > 0.0 && area.size.height > 0.0
     {
         scene.push_quad(
             Rect::new(area.origin.x, area.origin.y, area.size.width, 2.0),
-            Color::rgb(0.30, 0.58, 0.96),
+            theme.window.focus_border,
             viewport,
         );
     }
@@ -12869,7 +13292,14 @@ fn build_scene(
 }
 
 /// Draws language information beside the caret.
-fn push_hover(scene: &mut FrameScene, viewport: Rect, body: Rect, caret: (f32, f32), text: &str) {
+fn push_hover(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    body: Rect,
+    caret: (f32, f32),
+    text: &str,
+    theme: &theme::Palette,
+) {
     let width = 460.0_f32.min(body.size.width.max(1.0));
     let lines = text.lines().count().clamp(1, 12) as f32;
     let height = lines * 19.0 + 20.0;
@@ -12880,14 +13310,14 @@ fn push_hover(scene: &mut FrameScene, viewport: Rect, body: Rect, caret: (f32, f
     // The tip floats over the text of the document: it is drawn in the round
     // that comes after the text, or the text of the document would be
     // painted over it.
-    scene.push_overlay_quad(panel, Color::rgb(0.09, 0.10, 0.13), viewport);
-    scene.push_overlay_quad(Rect::new(x, y, width, 1.0), Color::rgb(0.30, 0.58, 0.96), viewport);
+    scene.push_overlay_quad(panel, theme.window.widget_background, viewport);
+    scene.push_overlay_quad(Rect::new(x, y, width, 1.0), theme.window.focus_border, viewport);
     scene.push_overlay_text(
         text.to_owned(),
         Rect::new(x + 10.0, y + 8.0, width - 20.0, height - 16.0),
         TextStyle {
             clip: panel,
-            color: Color::rgb(0.86, 0.89, 0.94),
+            color: theme.window.list_foreground,
             font_size: 13.0,
             line_height: 19.0,
             family: TextFamily::Monospace,
@@ -12941,26 +13371,27 @@ fn push_tab_bar(
     viewport: Rect,
     strip: Rect,
     items: &[shell::TabItem],
+    theme: &theme::Palette,
 ) {
-    scene.push_quad(strip, Color::rgb(0.019, 0.021, 0.025), viewport);
+    scene.push_quad(strip, theme.window.tab_bar_background, viewport);
     scene.push_quad(
         Rect::new(strip.origin.x, strip.origin.y + strip.size.height - 1.0, strip.size.width, 1.0),
-        Color::rgb(0.20, 0.23, 0.29),
+        theme.window.tab_active_background,
         viewport,
     );
 
     for item in items {
         let rect = item.rect;
         let background = if item.active {
-            Color::rgb(0.032, 0.036, 0.045)
+            theme.window.tab_inactive_background
         } else {
-            Color::rgb(0.019, 0.021, 0.025)
+            theme.window.tab_bar_background
         };
         scene.push_quad(rect, background, viewport);
         if item.active {
             scene.push_quad(
                 Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 2.0),
-                Color::rgb(0.30, 0.58, 0.96),
+                theme.window.focus_border,
                 viewport,
             );
         }
@@ -12976,9 +13407,9 @@ fn push_tab_bar(
             TextStyle {
                 clip: viewport,
                 color: if item.active {
-                    Color::rgb(0.88, 0.90, 0.94)
+                    theme.window.tab_active_foreground
                 } else {
-                    Color::rgb(0.58, 0.62, 0.70)
+                    theme.window.tab_inactive_foreground
                 },
                 font_size: 13.0,
                 line_height: 18.0,
@@ -12996,7 +13427,7 @@ fn push_tab_bar(
                 ),
                 TextStyle {
                     clip: viewport,
-                    color: Color::rgb(0.30, 0.58, 0.96),
+                    color: theme.window.focus_border,
                     font_size: 11.0,
                     line_height: 16.0,
                     family: TextFamily::SansSerif,
@@ -13015,7 +13446,7 @@ fn push_tab_bar(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.55, 0.60, 0.70),
+                color: theme.window.tab_close_foreground,
                 font_size: 14.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
@@ -13028,7 +13459,13 @@ fn push_tab_bar(
 ///
 /// The question is drawn over everything else, because a question that can be
 /// missed is not a question.
-fn push_prompt(scene: &mut FrameScene, viewport: Rect, size: Size, text: &str) {
+fn push_prompt(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    size: Size,
+    text: &str,
+    theme: &theme::Palette,
+) {
     let width = (size.width * 0.6).clamp(320.0, 720.0);
     let height = 132.0;
     let box_rect = Rect::new(
@@ -13039,8 +13476,8 @@ fn push_prompt(scene: &mut FrameScene, viewport: Rect, size: Size, text: &str) {
     );
     // The window behind the question is dimmed, so the question is the thing
     // the eye goes to.
-    scene.push_quad(viewport, Color::rgb(0.02, 0.03, 0.05), viewport);
-    scene.push_quad(box_rect, Color::rgb(0.13, 0.15, 0.20), viewport);
+    scene.push_quad(viewport, theme.window.panel_background, viewport);
+    scene.push_quad(box_rect, theme.window.widget_background, viewport);
     scene.push_quad(
         Rect::new(
             box_rect.origin.x,
@@ -13048,7 +13485,7 @@ fn push_prompt(scene: &mut FrameScene, viewport: Rect, size: Size, text: &str) {
             box_rect.size.width,
             3.0,
         ),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
     scene.push_text(
@@ -13061,7 +13498,7 @@ fn push_prompt(scene: &mut FrameScene, viewport: Rect, size: Size, text: &str) {
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.90, 0.92, 0.96),
+            color: theme.window.panel_title_active_foreground,
             font_size: 14.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -13069,116 +13506,18 @@ fn push_prompt(scene: &mut FrameScene, viewport: Rect, size: Size, text: &str) {
     );
 }
 
-/// Draws the settings panel.
+/// The place a page of the editor takes in a column.
 ///
-/// The panel is drawn over everything else, because a setting that cannot be
-/// seen is a setting that cannot be changed.
-fn push_settings(scene: &mut FrameScene, viewport: Rect, size: Size, settings: &Settings) {
-    let rows = settings.visible_rows();
-    let width = (size.width * 0.42).clamp(360.0, 560.0);
-    let height = 46.0 + rows.len() as f32 * 30.0 + 32.0;
-    let box_rect = Rect::new(
-        (size.width - width) / 2.0,
-        (size.height - height) / 2.0,
-        width,
-        height,
-    );
-    // The window behind the panel is dimmed, so the panel is the thing the
-    // eye goes to.
-    scene.push_quad(viewport, Color::rgb(0.02, 0.03, 0.05), viewport);
-    scene.push_quad(box_rect, Color::rgb(0.13, 0.15, 0.20), viewport);
-    scene.push_quad(
-        Rect::new(
-            box_rect.origin.x,
-            box_rect.origin.y,
-            box_rect.size.width,
-            3.0,
-        ),
-        Color::rgb(0.30, 0.58, 0.96),
-        viewport,
-    );
-    scene.push_text(
-        settings.title().to_owned(),
-        Rect::new(
-            box_rect.origin.x + 20.0,
-            box_rect.origin.y + 14.0,
-            (box_rect.size.width - 40.0).max(1.0),
-            24.0,
-        ),
-        TextStyle {
-            clip: viewport,
-            color: Color::rgb(0.90, 0.92, 0.96),
-            font_size: 16.0,
-            line_height: 22.0,
-            family: TextFamily::SansSerif,
-        },
-    );
-
-    // One line per setting: the name on the left, the value on the right.
-    let mut y = box_rect.origin.y + 48.0;
-    for row in &rows {
-        let color = if row.selected {
-            Color::rgb(0.95, 0.97, 1.00)
-        } else {
-            Color::rgb(0.60, 0.65, 0.74)
-        };
-        let title = if row.selected {
-            format!("› {}", row.title)
-        } else {
-            format!("  {}", row.title)
-        };
-        scene.push_text(
-            title,
-            Rect::new(
-                box_rect.origin.x + 20.0,
-                y,
-                (box_rect.size.width * 0.55).max(1.0),
-                26.0,
-            ),
-            TextStyle {
-                clip: viewport,
-                color,
-                font_size: 14.0,
-                line_height: 20.0,
-                family: TextFamily::SansSerif,
-            },
-        );
-        scene.push_text(
-            row.value.clone(),
-            Rect::new(
-                box_rect.origin.x + box_rect.size.width * 0.58,
-                y,
-                (box_rect.size.width * 0.38).max(1.0),
-                26.0,
-            ),
-            TextStyle {
-                clip: viewport,
-                color,
-                font_size: 14.0,
-                line_height: 20.0,
-                family: TextFamily::SansSerif,
-            },
-        );
-        y += 30.0;
-    }
-
-    // The keys the panel takes are written under it.
-    scene.push_text(
-        settings.hint().to_owned(),
-        Rect::new(
-            box_rect.origin.x + 20.0,
-            y + 2.0,
-            (box_rect.size.width - 40.0).max(1.0),
-            24.0,
-        ),
-        TextStyle {
-            clip: viewport,
-            color: Color::rgb(0.52, 0.57, 0.66),
-            font_size: 13.0,
-            line_height: 18.0,
-            family: TextFamily::SansSerif,
-        },
-    );
+/// The page fills the column under the strip of tabs: it has no line numbers
+/// and no path above it, the way the settings of VS Code have none.
+fn page_area(place: &ColumnLayout) -> Rect {
+    let top = place.tab_bar.max_y();
+    Rect::new(
+        place.column.origin.x,
+        top,
+        place.column.size.width,
+        (place.column.max_y() - top).max(1.0),
+    )
 }
 
 /// The place the find bar in the corner of the editor body.
@@ -13203,6 +13542,7 @@ fn push_find_bar(
     body: Rect,
     find: Option<&FindBar>,
     measurer: &mut dyn TextMeasurer,
+    theme: &theme::Palette,
 ) {
     let Some(find) = find else {
         return;
@@ -13212,10 +13552,10 @@ fn push_find_bar(
     let width = bar.size.width;
     let height = bar.size.height;
 
-    scene.push_quad(bar, Color::rgb(0.10, 0.12, 0.16), viewport);
+    scene.push_quad(bar, theme.window.list_background, viewport);
     scene.push_quad(
         Rect::new(bar.origin.x, bar.origin.y, bar.size.width, 1.0),
-        Color::rgb(0.22, 0.25, 0.31),
+        theme.window.input_border,
         viewport,
     );
 
@@ -13229,6 +13569,7 @@ fn push_find_bar(
         find.field() == FindField::Query,
         "查找",
         measurer,
+        theme,
     );
     if find.replacing() {
         let replacement_field =
@@ -13241,6 +13582,7 @@ fn push_find_bar(
             find.field() == FindField::Replacement,
             "替换为",
             measurer,
+            theme,
         );
     }
 
@@ -13256,7 +13598,7 @@ fn push_find_bar(
         status,
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.72, 0.76, 0.84),
+            color: theme.window.text_quiet,
             font_size: 13.0,
             line_height: 18.0,
             family: TextFamily::SansSerif,
@@ -13273,7 +13615,7 @@ fn push_find_bar(
         hints,
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.45, 0.50, 0.58),
+            color: theme.window.text_faint,
             font_size: 12.0,
             line_height: 16.0,
             family: TextFamily::SansSerif,
@@ -13290,14 +13632,15 @@ fn push_find_field(
     active: bool,
     placeholder: &str,
     measurer: &mut dyn TextMeasurer,
+    theme: &theme::Palette,
 ) {
-    scene.push_quad(field, Color::rgb(0.06, 0.07, 0.09), viewport);
+    scene.push_quad(field, theme.window.input_background, viewport);
     scene.push_quad(
         Rect::new(field.origin.x, field.origin.y, field.size.width, 1.0),
         if active {
-            Color::rgb(0.30, 0.58, 0.96)
+            theme.window.focus_border
         } else {
-            Color::rgb(0.18, 0.20, 0.25)
+            theme.window.input_border
         },
         viewport,
     );
@@ -13315,9 +13658,9 @@ fn push_find_field(
         TextStyle {
             clip: field,
             color: if empty {
-                Color::rgb(0.38, 0.42, 0.50)
+                theme.window.text_ghost
             } else {
-                Color::rgb(0.86, 0.89, 0.94)
+                theme.window.input_foreground
             },
             font_size: 14.0,
             line_height: 20.0,
@@ -13333,7 +13676,7 @@ fn push_find_field(
                 1.5,
                 (field.size.height - 8.0).max(1.0),
             ),
-            Color::rgb(0.30, 0.58, 0.96),
+            theme.window.focus_border,
             field,
         );
     }
@@ -13361,12 +13704,13 @@ fn push_rename_box(
     body: Rect,
     rename: Option<&RenameBox>,
     measurer: &mut dyn TextMeasurer,
+    theme: &theme::Palette,
 ) {
     let Some(rename) = rename else {
         return;
     };
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
-    draw_rename_box(scene, viewport, rename_box_rect(body), rename, measurer);
+    draw_rename_box(scene, viewport, rename_box_rect(body), rename, measurer, theme);
 }
 
 fn draw_rename_box(
@@ -13375,11 +13719,12 @@ fn draw_rename_box(
     box_: Rect,
     rename: &RenameBox,
     measurer: &mut dyn TextMeasurer,
+    theme: &theme::Palette,
 ) {
-    scene.push_quad(box_, Color::rgb(0.026, 0.029, 0.036), viewport);
+    scene.push_quad(box_, theme.window.panel_background, viewport);
     scene.push_quad(
         Rect::new(box_.origin.x, box_.origin.y, box_.size.width, 1.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
 
@@ -13396,7 +13741,7 @@ fn draw_rename_box(
         ),
         TextStyle {
             clip: Rect::new(box_.origin.x + 12.0, box_.origin.y, label_width + 4.0, box_.size.height),
-            color: Color::rgb(0.72, 0.75, 0.81),
+            color: theme.window.text_quiet,
             font_size: 13.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -13410,10 +13755,10 @@ fn draw_rename_box(
         (box_.size.width - label_width - 32.0).max(1.0),
         24.0,
     );
-    scene.push_quad(field, Color::rgb(0.013, 0.015, 0.019), viewport);
+    scene.push_quad(field, theme.window.input_background, viewport);
     scene.push_quad(
         Rect::new(field.origin.x, field.origin.y, field.size.width, 1.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
 
@@ -13430,7 +13775,7 @@ fn draw_rename_box(
         ),
         TextStyle {
             clip: field,
-            color: Color::rgb(0.86, 0.89, 0.94),
+            color: theme.window.input_foreground,
             font_size: 14.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -13444,7 +13789,7 @@ fn draw_rename_box(
             1.5,
             (field.size.height - 8.0).max(1.0),
         ),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         field,
     );
 }
@@ -13486,6 +13831,7 @@ fn push_extension_box(
     body: Rect,
     box_: Option<&ExtensionBox>,
     measurer: &mut dyn TextMeasurer,
+    theme: &theme::Palette,
 ) {
     let Some(box_) = box_ else {
         return;
@@ -13494,10 +13840,10 @@ fn push_extension_box(
     let items = box_.items();
     let rect = extension_box_rect(body, items.len());
 
-    scene.push_quad(rect, Color::rgb(0.10, 0.12, 0.16), viewport);
+    scene.push_quad(rect, theme.window.list_background, viewport);
     scene.push_quad(
         Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
 
@@ -13514,7 +13860,7 @@ fn push_extension_box(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.55, 0.60, 0.68),
+            color: theme.window.description_foreground,
             font_size: 13.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -13533,7 +13879,7 @@ fn push_extension_box(
                     (rect.size.width - 8.0).max(1.0),
                     EXTENSION_ROW_HEIGHT,
                 ),
-                Color::rgb(0.18, 0.30, 0.52),
+                theme.window.list_active_selection_background,
                 viewport,
             );
         }
@@ -13547,7 +13893,7 @@ fn push_extension_box(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.86, 0.89, 0.94),
+                color: theme.window.list_foreground,
                 font_size: 13.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
@@ -13572,9 +13918,9 @@ fn push_extension_box(
             TextStyle {
                 clip: viewport,
                 color: if item.removable {
-                    Color::rgb(0.45, 0.49, 0.57)
+                    theme.window.text_faint
                 } else {
-                    Color::rgb(0.80, 0.60, 0.35)
+                    theme.window.text_soft
                 },
                 font_size: 11.0,
                 line_height: 14.0,
@@ -13596,6 +13942,7 @@ fn push_root_box(
     body: Rect,
     box_: Option<&RootBox>,
     measurer: &mut dyn TextMeasurer,
+    theme: &theme::Palette,
 ) {
     let Some(box_) = box_ else {
         return;
@@ -13604,10 +13951,10 @@ fn push_root_box(
     let roots = box_.roots();
     let rect = root_box_rect(body, roots.len());
 
-    scene.push_quad(rect, Color::rgb(0.10, 0.12, 0.16), viewport);
+    scene.push_quad(rect, theme.window.list_background, viewport);
     scene.push_quad(
         Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),
-        Color::rgb(0.30, 0.58, 0.96),
+        theme.window.focus_border,
         viewport,
     );
 
@@ -13624,7 +13971,7 @@ fn push_root_box(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.55, 0.60, 0.68),
+            color: theme.window.description_foreground,
             font_size: 13.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -13643,7 +13990,7 @@ fn push_root_box(
                     (rect.size.width - 8.0).max(1.0),
                     ROOT_ROW_HEIGHT,
                 ),
-                Color::rgb(0.18, 0.30, 0.52),
+                theme.window.list_active_selection_background,
                 viewport,
             );
         }
@@ -13652,7 +13999,7 @@ fn push_root_box(
             Rect::new(rect.origin.x + 12.0, y + 1.0, rect.size.width - 24.0, 20.0),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.86, 0.89, 0.94),
+                color: theme.window.list_foreground,
                 font_size: 13.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
@@ -13685,13 +14032,14 @@ fn push_task_panel(
     height: f32,
     panel: &TaskPanel<'_>,
     measurer: &mut dyn TextMeasurer,
+    theme: &theme::Palette,
 ) {
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
     let rect = task_panel_rect(size, height);
-    scene.push_quad(rect, Color::rgb(0.055, 0.063, 0.082), viewport);
+    scene.push_quad(rect, theme.window.panel_background, viewport);
     scene.push_quad(
         Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),
-        Color::rgb(0.16, 0.18, 0.22),
+        theme.window.panel_border,
         viewport,
     );
 
@@ -13712,9 +14060,9 @@ fn push_task_panel(
         TextStyle {
             clip: viewport,
             color: if failed {
-                Color::rgb(0.93, 0.58, 0.55)
+                theme.window.git_deleted
             } else {
-                Color::rgb(0.72, 0.78, 0.88)
+                theme.window.text_quiet
             },
             font_size: 13.0,
             line_height: 18.0,
@@ -13742,7 +14090,7 @@ fn push_task_panel(
             ),
             TextStyle {
                 clip: viewport,
-                color: Color::rgb(0.78, 0.81, 0.87),
+                color: theme.window.text_quiet,
                 font_size: 13.0,
                 line_height: 18.0,
                 family: TextFamily::SansSerif,
@@ -13766,10 +14114,10 @@ fn push_task_panel(
             TextStyle {
                 clip: viewport,
                 color: if panel.focused {
-                    Color::rgb(0.86, 0.89, 0.94)
+                    theme.window.list_foreground
                 } else {
                     // The keyboard is not here: the line is dimmer.
-                    Color::rgb(0.48, 0.52, 0.60)
+                    theme.window.text_dim
                 },
                 font_size: 13.0,
                 line_height: 18.0,
@@ -13787,22 +14135,27 @@ fn push_task_panel(
                     1.5,
                     16.0,
                 ),
-                Color::rgb(0.30, 0.58, 0.96),
+                theme.window.focus_border,
                 rect,
             );
         }
     }
 }
 
-fn draw_replace_review(scene: &mut FrameScene, viewport: Rect, review: &ReplaceReview) {
-    scene.push_quad(viewport, Color::rgb(0.065, 0.079, 0.105), viewport);
+fn draw_replace_review(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    review: &ReplaceReview,
+    theme: &theme::Palette,
+) {
+    scene.push_quad(viewport, theme.window.panel_background, viewport);
     let mut row = |y: f32, value: String, color: Color| {
         let rect = Rect::new(28.0, y, (viewport.size.width - 56.0).max(1.0), 25.0);
         scene.push_text(value, rect, TextStyle {
             clip: rect, color, font_size: 15.0, line_height: 22.0, family: TextFamily::SansSerif,
         });
     };
-    let foreground = Color::rgb(0.86, 0.90, 0.96);
+    let foreground = theme.window.list_foreground;
     let accepted = review.files.iter().map(|file| file.accepted.len()).sum::<usize>();
     row(36.0, format!("全局替换预览 · 已选择 {accepted} 处"), foreground);
     let Some(file) = review.files.get(review.file) else {
@@ -13817,8 +14170,8 @@ fn draw_replace_review(scene: &mut FrameScene, viewport: Rect, review: &ReplaceR
     let after = suffix.split('\n').next().unwrap_or("");
     row(72.0, format!("{} · 第 {line} 行 · {}/{}", file.path.display(), review.edit + 1, file.edits.len()), foreground);
     let flatten = |value: &str| value.replace('\r', "").replace('\n', "↵");
-    row(112.0, format!("− {}", flatten(&format!("{before}{}{after}", &file.original[range.clone()]))), Color::rgb(0.98, 0.65, 0.66));
-    row(145.0, format!("+ {}", flatten(&format!("{before}{replacement}{after}"))), Color::rgb(0.63, 0.90, 0.72));
+    row(112.0, format!("− {}", flatten(&format!("{before}{}{after}", &file.original[range.clone()]))), theme.window.diff_removed_foreground);
+    row(145.0, format!("+ {}", flatten(&format!("{before}{replacement}{after}"))), theme.window.diff_added_foreground);
     row(195.0, "Enter 选中这一处 · → 跳过 · Esc 取消全部".to_owned(), foreground);
 }
 
@@ -13929,6 +14282,7 @@ fn push_agent_panel(
     input: &RenameBox,
     input_focused: bool,
     conflict: Option<&ConflictView>,
+    theme: &theme::Palette,
 ) {
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
     let panel = layout.agent_panel;
@@ -13939,10 +14293,10 @@ fn push_agent_panel(
         (panel.size.height - 142.0).max(1.0),
     );
 
-    scene.push_quad(panel, Color::rgb(0.019, 0.021, 0.025), viewport);
+    scene.push_quad(panel, theme.window.side_bar_background, viewport);
     scene.push_quad(
         Rect::new(panel.origin.x, 0.0, 1.0, panel.size.height),
-        Color::rgb(0.16, 0.18, 0.22),
+        theme.window.side_bar_border,
         viewport,
     );
 
@@ -13962,7 +14316,7 @@ fn push_agent_panel(
         ),
         TextStyle {
             clip: viewport,
-            color: Color::rgb(0.72, 0.78, 0.88),
+            color: theme.window.text_quiet,
             font_size: 14.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -14095,7 +14449,7 @@ fn push_agent_panel(
         content,
         TextStyle {
             clip: content,
-            color: Color::rgb(0.84, 0.87, 0.92),
+            color: theme.window.text_soft,
             font_size: 14.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -14108,10 +14462,10 @@ fn push_agent_panel(
         (panel.size.width - 24.0).max(1.0),
         48.0,
     );
-    scene.push_quad(input_box, Color::rgb(0.029, 0.032, 0.039), panel);
+    scene.push_quad(input_box, theme.window.input_background, panel);
     scene.push_quad(
         Rect::new(input_box.origin.x, input_box.origin.y, input_box.size.width, 1.0),
-        if input_focused { Color::rgb(0.30, 0.58, 0.96) } else { Color::rgb(0.22, 0.24, 0.29) },
+        if input_focused { theme.window.focus_border } else { theme.window.input_border },
         panel,
     );
     let question = if input.text().is_empty() {
@@ -14124,7 +14478,7 @@ fn push_agent_panel(
         Rect::new(input_box.origin.x + 10.0, input_box.origin.y + 8.0, input_box.size.width - 76.0, 24.0),
         TextStyle {
             clip: input_box,
-             color: if input.text().is_empty() { Color::rgb(0.64, 0.68, 0.75) } else { Color::rgb(0.88, 0.90, 0.94) },
+             color: if input.text().is_empty() { theme.window.text_muted } else { theme.window.input_foreground },
             font_size: 13.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -14135,7 +14489,7 @@ fn push_agent_panel(
         Rect::new(input_box.max_x() - 62.0, input_box.origin.y + 8.0, 54.0, 24.0),
         TextStyle {
             clip: input_box,
-            color: Color::rgb(0.42, 0.68, 1.0),
+            color: theme.window.accent_bright,
             font_size: 12.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -14812,7 +15166,7 @@ mod tests {
         let mut app = NativeApplication::new(Some(file)).expect("the application starts");
         // The size is remembered in the file of the check, not in the file of
         // the person who runs the checks.
-        app.zoom_path = Some(directory.join("settings.json"));
+        app.settings_path = Some(directory.join("settings.json"));
 
         assert_eq!(app.zoom.percent, 100.0);
         assert!(app.run_named_command("view.zoomIn"));
@@ -14821,7 +15175,11 @@ mod tests {
         assert!((size - 15.4).abs() < 0.01, "the text is bigger, got {size}");
         let written = fs::read_to_string(directory.join("settings.json"))
             .expect("the size is remembered in the file");
-        assert!(written.contains("110"), "got {written}");
+        assert!(
+            written.contains("editor.fontSize"),
+            "the size is written the way VS Code writes it, got {written}"
+        );
+        assert!(written.contains("15.4"), "got {written}");
 
         assert!(app.run_named_command("view.zoomOut"));
         assert_eq!(app.zoom.percent, 100.0);
@@ -14830,45 +15188,26 @@ mod tests {
     }
 
     #[test]
-    fn the_size_of_the_text_is_changed_in_the_panel_and_the_limits_are_left_alone() {
-        let directory = scratch_dir("zoom-panel");
+    fn the_size_of_the_text_is_changed_in_the_page_and_the_limits_are_left_alone() {
+        let directory = scratch_dir("zoom-page");
         let file = directory.join("main.rs");
         fs::write(&file, "one\ntwo\nthree").unwrap();
         let mut app = NativeApplication::new(Some(file)).expect("the application starts");
-        app.zoom_path = Some(directory.join("settings.json"));
+        app.settings_path = Some(directory.join("settings.json"));
 
         app.open_settings();
-        // The rows are: the limit of the bytes, the limit of the lines, the
-        // size of the text, and then the keys.
-        app.handle_settings_key(&named(NamedKey::ArrowDown));
-        app.handle_settings_key(&named(NamedKey::ArrowDown));
-        assert_eq!(
-            app.settings
-                .as_ref()
-                .expect("the panel is open")
-                .kind_of_the_picked(),
-            Some(SettingKind::FontSize),
-            "the size of the text is the third row"
+        // The size of the text is found by its name.
+        let page = app.settings_page.as_mut().expect("the page is open");
+        page.type_text("字号");
+        assert_eq!(page.visible().len(), 1, "only the size is left");
+        app.handle_page_key(&named(NamedKey::ArrowRight), None);
+        assert!(
+            (app.zoom.font_size() - 15.0).abs() < 0.01,
+            "the text is bigger, got {}",
+            app.zoom.font_size()
         );
-        app.handle_settings_key(&named(NamedKey::ArrowRight));
-        assert_eq!(app.zoom.percent, 110.0, "the text is bigger");
         let size = app.panes[0].view.zoom().font_size();
-        assert!((size - 15.4).abs() < 0.01, "the text is drawn bigger, got {size}");
-
-        // The limit of the bytes is changed: the size of the text stays where
-        // the person put it.
-        app.handle_settings_key(&named(NamedKey::ArrowUp));
-        app.handle_settings_key(&named(NamedKey::ArrowUp));
-        assert_eq!(
-            app.settings
-                .as_ref()
-                .expect("the panel is open")
-                .kind_of_the_picked(),
-            Some(SettingKind::Bytes),
-            "the limit of the bytes is the first row"
-        );
-        app.handle_settings_key(&named(NamedKey::ArrowRight));
-        assert_eq!(app.zoom.percent, 110.0, "the size of the text did not change");
+        assert!((size - 15.0).abs() < 0.01, "the text is drawn bigger, got {size}");
     }
 
     #[test]
@@ -14879,7 +15218,7 @@ mod tests {
         fs::write(&first, "one\ntwo").unwrap();
         fs::write(&second, "three\nfour").unwrap();
         let mut app = NativeApplication::new(Some(first)).expect("the application starts");
-        app.zoom_path = Some(directory.join("settings.json"));
+        app.settings_path = Some(directory.join("settings.json"));
         app.run_named_command("view.zoomIn");
 
         assert!(app.open_file(&second));
@@ -14897,7 +15236,7 @@ mod tests {
         let file = directory.join("main.rs");
         fs::write(&file, "one\ntwo\nthree").unwrap();
         let mut app = NativeApplication::new(Some(file)).expect("the application starts");
-        app.zoom_path = Some(directory.join("settings.json"));
+        app.settings_path = Some(directory.join("settings.json"));
         app.run_named_command("view.zoomIn");
 
         let window = WindowLayout::of(Size::new(1280.0, 800.0), 0.0, true, &Shape::leaf());
@@ -16575,7 +16914,7 @@ mod tests {
             "{ \"editor.fontSize\": 20 }",
         );
         let mut app = NativeApplication::new(None).expect("the application starts");
-        app.zoom_path = Some(scratch_dir("workspace-settings-user").join("settings.json"));
+        app.settings_path = Some(scratch_dir("workspace-settings-user").join("settings.json"));
 
         app.open_file(&file);
 
@@ -16594,7 +16933,7 @@ mod tests {
             a_workspace_file_with_settings("workspace-settings-user", "{ \"editor.fontSize\": 20 }");
         let mut app = NativeApplication::new(None).expect("the application starts");
         let user_settings = directory.join("user-settings.json");
-        app.zoom_path = Some(user_settings.clone());
+        app.settings_path = Some(user_settings.clone());
 
         app.open_file(&file);
 
@@ -16654,7 +16993,7 @@ mod tests {
         let (_, file) =
             a_workspace_file_with_settings("workspace-fixed-size", "{ \"editor.fontSize\": 20 }");
         let mut app = NativeApplication::new(None).expect("the application starts");
-        app.zoom_path = Some(scratch_dir("workspace-fixed-user").join("settings.json"));
+        app.settings_path = Some(scratch_dir("workspace-fixed-user").join("settings.json"));
         app.open_file(&file);
 
         assert!(app.run_named_command("view.zoomIn"));
@@ -16674,7 +17013,7 @@ mod tests {
         let (directory, file) =
             a_workspace_file_with_settings("workspace-lets-go", "{ \"editor.fontSize\": 20 }");
         let mut app = NativeApplication::new(None).expect("the application starts");
-        app.zoom_path = Some(directory.join("user-settings.json"));
+        app.settings_path = Some(directory.join("user-settings.json"));
         app.user_zoom = Zoom::of(120.0);
         app.zoom = Zoom::of(120.0);
         app.open_file(&file);
@@ -17854,7 +18193,7 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_panel_starts_on_the_values_in_force() {
+    fn the_settings_page_starts_on_the_values_in_force() {
         let mut app = NativeApplication::new(None).expect("the application starts");
         app.set_highlight_policy(HighlightPolicy {
             max_bytes: 500_000,
@@ -17862,47 +18201,49 @@ mod tests {
         });
 
         app.modifiers = ModifiersState::CONTROL;
-        assert!(app.handle_settings_key(&character(",")));
+        assert!(app.handle_page_key(&character(","), None));
 
-        let settings = app.settings.as_ref().expect("the panel is open");
+        let values = app.settings_values();
         assert_eq!(
-            settings.policy().max_bytes,
-            500_000,
-            "the panel shows the limit that is in force"
+            values.max_bytes, 500_000,
+            "the page shows the limit that is in force"
         );
-        assert_eq!(settings.policy().max_lines, 20_000);
+        assert_eq!(values.max_lines, 20_000);
     }
 
     #[test]
-    fn the_settings_panel_changes_the_limit_at_once() {
+    fn the_settings_page_changes_the_limit_at_once() {
         let mut app = NativeApplication::new(None).expect("the application starts");
         app.modifiers = ModifiersState::CONTROL;
-        assert!(app.handle_settings_key(&character(",")));
+        assert!(app.handle_page_key(&character(","), None));
 
         app.modifiers = ModifiersState::default();
-        assert!(app.handle_settings_key(&named(NamedKey::ArrowRight)));
+        // The limit of the size of a file is found by its name.
+        let page = app.settings_page.as_mut().expect("the page is open");
+        page.type_text("大小上限");
+        assert_eq!(page.visible().len(), 1, "only the limit is left");
+        assert!(app.handle_page_key(&named(NamedKey::ArrowRight), None));
 
         assert_eq!(
             app.panes[front_tab(&app.groups)].policy.max_bytes,
-            2_000_000,
+            1_100_000,
             "the new limit is in force at once"
         );
-
-        // The panel closes on Enter.
-        assert!(app.handle_settings_key(&named(NamedKey::Enter)));
-        assert!(app.settings.is_none(), "the panel is closed");
     }
 
     #[test]
-    fn the_settings_panel_takes_every_key_while_it_is_open() {
+    fn the_settings_page_takes_every_key_while_it_is_in_front() {
         let mut app = NativeApplication::new(None).expect("the application starts");
         app.modifiers = ModifiersState::CONTROL;
-        assert!(app.handle_settings_key(&character(",")));
+        assert!(app.handle_page_key(&character(","), None));
+        app.modifiers = ModifiersState::default();
 
-        // A key that is not one of the panel's is swallowed by the panel.
-        assert!(app.handle_settings_key(&character("x")));
+        // A key that is not one of the page's goes into the search box of the
+        // page, and not into the document behind it.
+        assert!(app.handle_page_key(&character("x"), Some("x")));
         assert_eq!(app.editor().text(), "", "the text is not touched");
-        assert!(app.settings.is_some(), "the panel stays open");
+        let page = app.settings_page.as_ref().expect("the page stays open");
+        assert_eq!(page.search(), "x", "the letter is in the search box");
     }
 
     #[test]
@@ -18436,7 +18777,7 @@ mod tests {
         // Enter runs it: the settings panel opens.
         app.handle_palette_key(&named(NamedKey::Enter), None);
         assert!(app.palette.is_none(), "the panel of the commands is closed");
-        assert!(app.settings.is_some(), "the command ran");
+        assert!(app.settings_page.is_some(), "the command ran");
     }
 
     #[test]
@@ -18554,49 +18895,53 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_panel_lists_the_keys_of_the_commands() {
+    fn the_page_of_the_keys_lists_the_commands_with_their_keys() {
         let mut app = NativeApplication::new(None).expect("the application starts");
-        app.open_settings();
-        let settings = app.settings.as_ref().expect("the panel is open");
-        let rows = settings.all_rows();
-        assert!(rows.len() > 2, "the settings and the keys are there");
+        app.open_shortcuts();
+        let page = app.shortcuts_page.as_ref().expect("the page is open");
+        let rows = page.rows();
+        assert!(rows.len() > 2, "the commands are there");
         assert!(
             rows.iter().any(|row| row.title.contains("格式化文档")),
-            "a command is listed with its group"
+            "a command is listed with its name"
         );
         assert!(
-            rows.iter().any(|row| row.value.contains("Alt+Shift+F")),
+            rows.iter().any(|row| row.key.contains("Alt+Shift+F")),
             "the key of the command is there"
         );
         assert!(
-            rows.iter().any(|row| row.value.contains("Ctrl+Shift+P")),
+            rows.iter().any(|row| row.key.contains("Ctrl+Shift+P")),
             "the key of the palette is there"
         );
     }
 
     #[test]
-    fn a_key_is_given_to_a_command_in_the_settings_panel() {
+    fn a_key_is_given_to_a_command_on_the_page_of_the_keys() {
         let mut app = NativeApplication::new(None).expect("the application starts");
-        app.open_settings();
+        app.open_shortcuts();
         let index = app
-            .settings
+            .shortcuts_page
             .as_ref()
-            .expect("the panel is open")
-            .all_rows()
+            .expect("the page is open")
+            .rows()
             .iter()
             .position(|row| row.title.contains("格式化文档"))
             .expect("the command is listed");
+        let page = app.shortcuts_page.as_mut().expect("the page is open");
         for _ in 0..index {
-            app.handle_settings_key(&named(NamedKey::ArrowDown));
+            page.move_selection(1);
         }
         // Enter waits for the new key.
-        app.handle_settings_key(&named(NamedKey::Enter));
+        app.handle_page_key(&named(NamedKey::Enter), None);
         assert!(
-            app.settings.as_ref().expect("the panel is open").recording(),
-            "the panel waits for a key"
+            app.shortcuts_page
+                .as_ref()
+                .expect("the page is open")
+                .recording(),
+            "the page waits for a key"
         );
         app.modifiers = ModifiersState::CONTROL | ModifiersState::ALT;
-        assert!(app.handle_settings_key(&character("k")));
+        assert!(app.handle_page_key(&character("k"), None));
         app.modifiers = ModifiersState::default();
 
         let pressed = commands::PressedKey {
@@ -18613,8 +18958,11 @@ mod tests {
         let said = app.status.clone().expect("the editor says what it did");
         assert!(said.contains("Ctrl+Alt+K"), "got {said}");
         assert!(
-            !app.settings.as_ref().expect("the panel is open").recording(),
-            "the panel has its answer"
+            !app.shortcuts_page
+                .as_ref()
+                .expect("the page is open")
+                .recording(),
+            "the page has its answer"
         );
     }
 

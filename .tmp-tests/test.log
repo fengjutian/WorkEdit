@@ -1,0 +1,291 @@
+﻿cargo :    Compiling codeweaver-syntax v0.12.0 (D:\github\DocuFlowAI\editor\crates\syntax)
+所在位置 行:1 字符: 105
++ ... =$env:TEMP; cargo test --manifest-path D:\github\DocuFlowAI\editor\Ca ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling co...\crates\syntax):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   Compiling reqwest_client v0.1.0 (D:\github\DocuFlowAI\editor\crates\reqwest-client)
+   Compiling codeweaver-workbench v0.12.0 (D:\github\DocuFlowAI\editor\crates\workbench)
+   Compiling codeweaver-dap v0.12.0 (D:\github\DocuFlowAI\editor\crates\dap)
+   Compiling codeweaver-agent-ui v0.12.0 (D:\github\DocuFlowAI\editor\crates\agent-ui)
+   Compiling codeweaver-agent-acp v0.12.0 (D:\github\DocuFlowAI\editor\crates\agent-acp)
+   Compiling codeweaver-lsp v0.12.0 (D:\github\DocuFlowAI\editor\crates\lsp)
+   Compiling codeweaver-extension-host v0.12.0 (D:\github\DocuFlowAI\editor\crates\extension-host)
+   Compiling codeweaver-text v0.12.0 (D:\github\DocuFlowAI\editor\crates\text)
+   Compiling codeweaver-editor-core v0.12.0 (D:\github\DocuFlowAI\editor\crates\editor-core)
+   Compiling codeweaver-ui v0.12.0 (D:\github\DocuFlowAI\editor\crates\ui)
+   Compiling codeweaver-workspace v0.12.0 (D:\github\DocuFlowAI\editor\crates\workspace)
+   Compiling codeweaver-extensions v0.12.0 (D:\github\DocuFlowAI\editor\crates\extensions)
+   Compiling codeweaver-platform v0.12.0 (D:\github\DocuFlowAI\editor\crates\platform)
+warning: method `status_line` is never used
+    --> crates\platform\src\lib.rs:7076:8
+     |
+ 826 | impl NativeApplication {
+     | ---------------------- method in this implementation
+...
+7076 |     fn status_line(&self) -> String {
+     |        ^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `is_empty` and `len` are never used
+   --> crates\platform\src\folding.rs:141:12
+    |
+ 54 | impl Folds {
+    | ---------- methods in this implementation
+...
+141 |     pub fn is_empty(&self) -> bool {
+    |            ^^^^^^^^
+...
+146 |     pub fn len(&self) -> usize {
+    |            ^^^
+
+warning: associated functions `of`, `with_agent`, and `with_panel_widths` are never used
+   --> crates\platform\src\layout.rs:174:12
+    |
+162 | impl WindowLayout {
+    | ----------------- associated functions in this implementation
+...
+174 |     pub fn of(size: Size, bottom: f32, sidebar_open: bool, shape: &Shape) -> Self {
+    |            ^^
+...
+184 |     pub fn with_agent(
+    |            ^^^^^^^^^^
+...
+202 |     pub fn with_panel_widths(
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: method `label` is never used
+  --> crates\platform\src\theme.rs:71:12
+   |
+53 | impl Kind {
+   | --------- method in this implementation
+...
+71 |     pub fn label(self) -> &'static str {
+   |            ^^^^^
+
+warning: associated function `new` is never used
+   --> crates\platform\src\theme.rs:392:12
+    |
+390 | impl Theme {
+    | ---------- associated function in this implementation
+391 |     /// A theme of a name, with colors of its own.
+392 |     pub fn new(id: impl Into<String>, label: impl Into<String>, kind: Kind, palette: Palette) -> Theme {
+    |            ^^^
+
+warning: function `color_of` is never used
+   --> crates\platform\src\theme.rs:443:8
+    |
+443 | pub fn color_of(colors: &BTreeMap<String, Color>, id: &str) -> Option<Color> {
+    |        ^^^^^^^^
+
+error[E0308]: mismatched types
+   --> crates\platform\src\breadcrumbs.rs:302:51
+    |
+302 |             text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+    |                   ------------------------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&HashMap<Highlight
+Kind, Color>`, found `&BTreeMap<_, _>`
+    |                   |
+    |                   arguments to this function are incorrect
+    |
+    = note: expected reference `&HashMap<codeweaver_syntax::HighlightKind, codeweaver_render::Color>`
+               found reference `&std::collections::BTreeMap<_, _>`
+note: associated function defined here
+   --> crates\platform\src\theme.rs:330:12
+    |
+330 |     pub fn from_colors(colors: &HashMap<HighlightKind, Color>, window: &Window) -> Text {
+    |            ^^^^^^^^^^^ --------------------------------------
+
+error[E0061]: this method takes 7 arguments but 6 arguments were supplied
+    --> crates\platform\src\editor_view.rs:1160:14
+     |
+1160 |           view.draw(
+     |  ______________^^^^-
+1161 | |             &mut scene,
+1162 | |             &editor,
+1163 | |             "",
+...    |
+1166 | |             &mut measurer,
+1167 | |         );
+     | |_________- argument #7 of type `&theme::Palette` is missing
+     |
+note: method defined here
+    --> crates\platform\src\editor_view.rs:485:12
+     |
+ 485 |     pub fn draw(
+     |            ^^^^
+...
+ 493 |         theme: &Palette,
+     |         ---------------
+help: provide the argument
+     |
+1160 |         view.draw(
+ ...
+1166 |             &mut measurer,
+1167 ~             /* &theme::Palette */,
+1168 ~         );
+     |
+
+error[E0061]: this method takes 7 arguments but 6 arguments were supplied
+    --> crates\platform\src\editor_view.rs:1192:14
+     |
+1192 |           view.draw(
+     |  ______________^^^^-
+1193 | |             &mut scene,
+1194 | |             &editor,
+1195 | |             "",
+...    |
+1198 | |             &mut measurer,
+1199 | |         );
+     | |_________- argument #7 of type `&theme::Palette` is missing
+     |
+note: method defined here
+    --> crates\platform\src\editor_view.rs:485:12
+     |
+ 485 |     pub fn draw(
+     |            ^^^^
+...
+ 493 |         theme: &Palette,
+     |         ---------------
+help: provide the argument
+     |
+1192 |         view.draw(
+ ...
+1198 |             &mut measurer,
+1199 ~             /* &theme::Palette */,
+1200 ~         );
+     |
+
+error[E0308]: mismatched types
+   --> crates\platform\src\file_icons.rs:128:51
+    |
+128 |             text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+    |                   ------------------------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&HashMap<Highlight
+Kind, Color>`, found `&BTreeMap<_, _>`
+    |                   |
+    |                   arguments to this function are incorrect
+    |
+    = note: expected reference `&HashMap<codeweaver_syntax::HighlightKind, codeweaver_render::Color>`
+               found reference `&std::collections::BTreeMap<_, _>`
+note: associated function defined here
+   --> crates\platform\src\theme.rs:330:12
+    |
+330 |     pub fn from_colors(colors: &HashMap<HighlightKind, Color>, window: &Window) -> Text {
+    |            ^^^^^^^^^^^ --------------------------------------
+
+error[E0308]: mismatched types
+   --> crates\platform\src\gutter.rs:159:51
+    |
+159 |             text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+    |                   ------------------------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&HashMap<Highlight
+Kind, Color>`, found `&BTreeMap<_, _>`
+    |                   |
+    |                   arguments to this function are incorrect
+    |
+    = note: expected reference `&HashMap<codeweaver_syntax::HighlightKind, codeweaver_render::Color>`
+               found reference `&std::collections::BTreeMap<_, _>`
+note: associated function defined here
+   --> crates\platform\src\theme.rs:330:12
+    |
+330 |     pub fn from_colors(colors: &HashMap<HighlightKind, Color>, window: &Window) -> Text {
+    |            ^^^^^^^^^^^ --------------------------------------
+
+error[E0308]: mismatched types
+   --> crates\platform\src\minimap.rs:190:51
+    |
+190 |             text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+    |                   ------------------------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&HashMap<Highlight
+Kind, Color>`, found `&BTreeMap<_, _>`
+    |                   |
+    |                   arguments to this function are incorrect
+    |
+    = note: expected reference `&HashMap<codeweaver_syntax::HighlightKind, codeweaver_render::Color>`
+               found reference `&std::collections::BTreeMap<_, _>`
+note: associated function defined here
+   --> crates\platform\src\theme.rs:330:12
+    |
+330 |     pub fn from_colors(colors: &HashMap<HighlightKind, Color>, window: &Window) -> Text {
+    |            ^^^^^^^^^^^ --------------------------------------
+
+error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+   --> crates\platform\src\menu_bar.rs:740:9
+    |
+740 |         draw_menu(&mut scene, viewport(), bar(), &menu, &mut measurer);
+    |         ^^^^^^^^^----------------------------------------------------- argument #6 of type `&theme::Palette` is m
+issing
+    |
+note: function defined here
+   --> crates\platform\src\menu_bar.rs:471:8
+    |
+471 | pub fn draw_menu(
+    |        ^^^^^^^^^
+...
+477 |     theme: &Palette,
+    |     ---------------
+help: provide the argument
+    |
+740 |         draw_menu(&mut scene, viewport(), bar(), &menu, &mut measurer, /* &theme::Palette */);
+    |                                                                      +++++++++++++++++++++++
+
+error[E0599]: no method named `origin_y` found for struct `codeweaver_render::Rect` in the current scope
+    --> crates\platform\src\settings.rs:1441:54
+     |
+1441 |         assert!(layout.search.max_y() <= layout.tree.origin_y());
+     |                                                      ^^^^^^^^ method not found in `codeweaver_render::Rect`
+
+error[E0308]: mismatched types
+   --> crates\platform\src\sidebar.rs:436:51
+    |
+436 |             text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+    |                   ------------------------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&HashMap<Highlight
+Kind, Color>`, found `&BTreeMap<_, _>`
+    |                   |
+    |                   arguments to this function are incorrect
+    |
+    = note: expected reference `&HashMap<codeweaver_syntax::HighlightKind, codeweaver_render::Color>`
+               found reference `&std::collections::BTreeMap<_, _>`
+note: associated function defined here
+   --> crates\platform\src\theme.rs:330:12
+    |
+330 |     pub fn from_colors(colors: &HashMap<HighlightKind, Color>, window: &Window) -> Text {
+    |            ^^^^^^^^^^^ --------------------------------------
+
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+   --> crates\platform\src\sidebar.rs:526:20
+    |
+526 |         let code = file_icons::color_of(file_icons::Kind::Code);
+    |                    ^^^^^^^^^^^^^^^^^^^^------------------------ argument #2 of type `&theme::Palette` is missing
+    |
+note: function defined here
+   --> crates\platform\src\file_icons.rs:80:8
+    |
+ 80 | pub fn color_of(kind: Kind, theme: &Palette) -> Color {
+    |        ^^^^^^^^             ---------------
+help: provide the argument
+    |
+526 |         let code = file_icons::color_of(file_icons::Kind::Code, /* &theme::Palette */);
+    |                                                               +++++++++++++++++++++++
+
+error[E0308]: mismatched types
+   --> crates\platform\src\status_bar.rs:117:51
+    |
+117 |             text: crate::theme::Text::from_colors(&std::collections::BTreeMap::new(), &window),
+    |                   ------------------------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&HashMap<Highlight
+Kind, Color>`, found `&BTreeMap<_, _>`
+    |                   |
+    |                   arguments to this function are incorrect
+    |
+    = note: expected reference `&HashMap<codeweaver_syntax::HighlightKind, codeweaver_render::Color>`
+               found reference `&std::collections::BTreeMap<_, _>`
+note: associated function defined here
+   --> crates\platform\src\theme.rs:330:12
+    |
+330 |     pub fn from_colors(colors: &HashMap<HighlightKind, Color>, window: &Window) -> Text {
+    |            ^^^^^^^^^^^ --------------------------------------
+
+Some errors have detailed explanations: E0061, E0308, E0599.
+For more information about an error, try `rustc --explain E0061`.
+error: could not compile `codeweaver-platform` (lib test) due to 11 previous errors
+warning: build failed, waiting for other jobs to finish...
+warning: `codeweaver-platform` (lib) generated 6 warnings
