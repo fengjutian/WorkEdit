@@ -670,6 +670,20 @@ pub struct NativeApplication {
     /// that is told the same title sixty times a second is a window system
     /// that is being wasted.
     last_title: Option<String>,
+    /// Whether a frame has been drawn on the window.
+    ///
+    /// The window is made without being shown, so that the person does not
+    /// see a white rectangle while the GPU and the fonts are getting ready.
+    /// The window is shown when there is a frame to show.
+    first_frame_drawn: bool,
+    /// When the window was made.
+    ///
+    /// A window that never gets a frame is shown anyway after a moment: a
+    /// window that does not appear is worse than a window that appears with
+    /// an empty picture.
+    window_made_at: Option<Instant>,
+    /// Whether the window has been shown.
+    window_shown: bool,
     /// Whether the keyboard is on the activity bar.
     ///
     /// The keyboard is on one thing at a time: the terminal has it, the find
@@ -1147,6 +1161,9 @@ impl NativeApplication {
             settings_path,
             session_path: None,
             last_title: None,
+            first_frame_drawn: false,
+            window_made_at: None,
+            window_shown: false,
             activity_focus: false,
             agent_panel_open: false,
         };
@@ -7856,7 +7873,12 @@ impl NativeApplication {
             .with_title(WINDOW_TITLE)
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)))
-            .with_min_inner_size(LogicalSize::new(640.0, 480.0));
+            .with_min_inner_size(LogicalSize::new(640.0, 480.0))
+            // The window is made without being shown: a window that is shown
+            // before the first frame is a white rectangle, and the person sees
+            // that rectangle for as long as the GPU and the fonts take. The
+            // window is shown when there is a frame to show.
+            .with_visible(false);
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -7864,19 +7886,37 @@ impl NativeApplication {
         );
         let renderer = pollster::block_on(Renderer::new(window.clone()))
             .context("failed to initialize wgpu")?;
-        eprintln!(
-            "PROBE create_window inner={:?} scale={} outer={:?}",
-            window.inner_size(),
-            window.scale_factor(),
-            window.outer_size()
-        );
         window.set_ime_allowed(true);
         window.set_ime_purpose(ImePurpose::Normal);
         window.request_redraw();
 
+        self.window_made_at = Some(Instant::now());
         self.window = Some(window);
         self.renderer = Some(renderer);
         Ok(())
+    }
+
+    /// Shows the window when there is something to show in it.
+    ///
+    /// The window is made without being shown, so that the person does not
+    /// see a white rectangle while the GPU and the fonts are getting ready.
+    /// It is shown as soon as the first frame has been drawn, and in any case
+    /// after a moment: a window that never appears is worse than a window
+    /// that appears with an empty picture.
+    fn show_the_window_when_it_is_ready(&mut self) {
+        if self.window_shown {
+            return;
+        }
+        let waited = self
+            .window_made_at
+            .is_some_and(|made| made.elapsed() > Duration::from_millis(1500));
+        if !self.first_frame_drawn && !waited {
+            return;
+        }
+        self.window_shown = true;
+        if let Some(window) = self.window.as_ref() {
+            window.set_visible(true);
+        }
     }
 
     /// Opens the panel that shows what git knows about the files.
@@ -11425,6 +11465,8 @@ impl ApplicationHandler for NativeApplication {
     /// diagnostics of a file that was opened would only show up when the
     /// user typed something.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // The window is shown when there is a frame to show in it.
+        self.show_the_window_when_it_is_ready();
         // The agent answers on its own thread, so the window has to wake up
         // from time to time to hear what it said. Without this, the panel
         // stays as it was until the user happened to move the mouse.
@@ -11501,23 +11543,29 @@ impl ApplicationHandler for NativeApplication {
                 self.save_session();
                 event_loop.exit();
             }
-            WindowEvent::Resized(size) => {
-                eprintln!(
-                    "PROBE Resized {:?} scale={}",
-                    size,
-                    window.scale_factor()
-                );
+            WindowEvent::Resized(_) => {
+                // The size is asked of the window itself and not taken out of
+                // the event. An event can name a size the window has had for
+                // a while — the events of the system are queued, and the
+                // window may have been given another size in the meantime —
+                // and a surface that is given an old size throws away the
+                // frames that are on their way to the screen.
+                let size = window.inner_size();
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.resize(size);
                 }
                 window.request_redraw();
             }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                eprintln!(
-                    "PROBE ScaleFactorChanged {} inner={:?}",
-                    scale_factor,
-                    window.inner_size()
-                );
+            WindowEvent::ScaleFactorChanged { .. } => {
+                // The scale of the monitor changed: the window has a new size
+                // in physical pixels, and the surface has to be given it, or
+                // the window keeps showing a picture of the old size. The
+                // size of the text stays the size the person chose.
+                let size = window.inner_size();
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.resize(size);
+                }
+                window.request_redraw();
             }
             WindowEvent::Ime(ime) => {
                 match ime {
@@ -12040,11 +12088,6 @@ impl ApplicationHandler for NativeApplication {
                 window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
-                eprintln!(
-                    "PROBE RedrawRequested inner={:?} scale={}",
-                    window.inner_size(),
-                    window.scale_factor()
-                );
                 // The breakpoints follow the text: a breakpoint that was above
                 // a line that was added is on the line the text is on now.
                 self.follow_the_breakpoints();
@@ -12250,7 +12293,9 @@ impl ApplicationHandler for NativeApplication {
                 );
                 match renderer.render(&scene, scale_factor) {
                     Ok(()) => {
-                        eprintln!("PROBE frame drawn");
+                        // There is a frame on the screen now, so the window
+                        // can be shown.
+                        self.first_frame_drawn = true;
                     }
                     Err(RendererError::Surface(wgpu::SurfaceError::Lost)) => {
                         renderer.resize(window.inner_size());

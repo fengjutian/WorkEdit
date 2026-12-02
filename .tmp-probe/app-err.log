@@ -96,3 +96,133 @@ PROBE Resized PhysicalSize { width: 0, height: 0 } scale=1.25
 PROBE RedrawRequested inner=PhysicalSize { width: 0, height: 0 } scale=1.25
 PROBE render early-return size=PhysicalSize { width: 0, height: 0 }
 PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 0, height: 0 } scale=1.25
+PROBE render early-return size=PhysicalSize { width: 0, height: 0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 0, height: 0 } scale=1.25
+PROBE render early-return size=PhysicalSize { width: 0, height: 0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 0, height: 0 } scale=1.25
+PROBE render early-return size=PhysicalSize { width: 0, height: 0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 0, height: 0 } scale=1.25
+PROBE render early-return size=PhysicalSize { width: 0, height: 0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 0, height: 0 } scale=1.25
+PROBE render early-return size=PhysicalSize { width: 0, height: 0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 0, height: 0 } scale=1.25
+PROBE render early-return size=PhysicalSize { width: 0, height: 0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 0, height: 0 } scale=1.25
+PROBE render early-return size=PhysicalSize { width: 0, height: 0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 0, height: 0 } scale=1.25
+PROBE render early-return size=PhysicalSize { width: 0, height: 0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 0, height: 0 } scale=1.25
+PROBE render early-return size=PhysicalSize { width: 0, height: 0 }
+PROBE frame drawn
+PROBE Resized PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1601, height: 1001 } scale=1.25
+PROBE render size=PhysicalSize { width: 1601, height: 1001 } quads=24 texts=69 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn

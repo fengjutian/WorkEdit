@@ -1,0 +1,10 @@
+PROBE create_window inner=PhysicalSize { width: 1600, height: 1000 } scale=1.25 outer=PhysicalSize { width: 1618, height: 1047 }
+PROBE Resized PhysicalSize { width: 1422, height: 693 } scale=1.25
+PROBE Resized PhysicalSize { width: 1600, height: 1000 } scale=1.25
+PROBE Resized PhysicalSize { width: 1600, height: 1000 } scale=1.25
+PROBE RedrawRequested inner=PhysicalSize { width: 1600, height: 1000 } scale=1.25
+PROBE render size=PhysicalSize { width: 1600, height: 1000 } quads=24 texts=59 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn
+PROBE RedrawRequested inner=PhysicalSize { width: 1600, height: 1000 } scale=1.25
+PROBE render size=PhysicalSize { width: 1600, height: 1000 } quads=24 texts=59 clear=Color { r: 0.12156863, g: 0.12156863, b: 0.12156863, a: 1.0 }
+PROBE frame drawn

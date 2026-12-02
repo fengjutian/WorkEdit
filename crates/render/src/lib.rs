@@ -575,11 +575,21 @@ impl Renderer {
         })
     }
 
+    /// Gives the surface the size the window has.
+    ///
+    /// A size the surface already has changes nothing: the buffers of the
+    /// surface are not thrown away, and the frames that are on their way to
+    /// the screen are not lost with them. A window is told about its size
+    /// more than once, and every one of those times would cost a new set of
+    /// buffers.
     pub fn resize(&mut self, size: PhysicalSize<u32>) {
-        self.size = size;
         if size.width == 0 || size.height == 0 {
             return;
         }
+        if size.width == self.size.width && size.height == self.size.height {
+            return;
+        }
+        self.size = size;
         self.config.width = size.width;
         self.config.height = size.height;
         self.surface.configure(&self.device, &self.config);
@@ -594,16 +604,8 @@ impl Renderer {
 
     pub fn render(&mut self, scene: &FrameScene, scale_factor: f64) -> Result<(), RendererError> {
         if self.size.width == 0 || self.size.height == 0 {
-            eprintln!("PROBE render early-return size={:?}", self.size);
             return Ok(());
         }
-        eprintln!(
-            "PROBE render size={:?} quads={} texts={} clear={:?}",
-            self.size,
-            scene.quads.len(),
-            scene.glyph_runs.len(),
-            scene.clear
-        );
         let scale = scale_factor as f32;
         let instances: Vec<_> = scene
             .quads

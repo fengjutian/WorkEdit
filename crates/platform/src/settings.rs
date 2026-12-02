@@ -1422,7 +1422,7 @@ mod tests {
         page.move_in_choices(1);
         let (id, value) = page.pick_choice().expect("the choice is taken");
         assert_eq!(id, COLOR_THEME);
-        assert_eq!(value, Value::Text("Default Dark Modern".to_owned()));
+        assert_eq!(value, Value::Text("Dark 2026".to_owned()));
     }
 
     #[test]
