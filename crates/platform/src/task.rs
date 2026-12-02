@@ -28,6 +28,8 @@ pub enum TaskState {
     ///
     /// A code of zero is a task that went well.
     Finished(i32),
+    /// The user ended the session.
+    Stopped,
     /// The task could not be run at all.
     Failed(String),
 }
@@ -67,6 +69,7 @@ impl TaskPanel<'_> {
         match state {
             TaskState::Running => "正在跑…".to_owned(),
             TaskState::Finished(0) => "跑完了".to_owned(),
+            TaskState::Stopped => "已结束".to_owned(),
             TaskState::Finished(code) => format!("失败了，退出码 {code}"),
             TaskState::Failed(reason) => format!("跑不起来：{reason}"),
         }
@@ -76,7 +79,7 @@ impl TaskPanel<'_> {
     pub fn is_failure(state: &TaskState) -> bool {
         match state {
             TaskState::Running => false,
-            TaskState::Finished(0) => false,
+            TaskState::Finished(0) | TaskState::Stopped => false,
             TaskState::Finished(_) | TaskState::Failed(_) => true,
         }
     }

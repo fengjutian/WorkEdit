@@ -334,6 +334,16 @@ pub fn draw(
         );
     }
 
+    draw_rows(scene, viewport, panel, rows, measurer);
+}
+
+pub fn draw_rows(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    panel: Rect,
+    rows: &[Row],
+    measurer: &mut dyn TextMeasurer,
+) {
     for row in rows {
         let indent = panel.origin.x + PADDING + row.depth as f32 * INDENT;
         let kind = kind_of(&row.action);

@@ -250,6 +250,7 @@ pub struct NativeApplication {
     bottom_height: Option<f32>,
     bottom_tab: Option<BottomTab>,
     bottom_hidden: bool,
+    problem_scroll: usize,
     console_has_focus: bool,
     /// The find bar, when it is open.
     find: Option<FindBar>,
@@ -947,6 +948,7 @@ impl NativeApplication {
             bottom_height: None,
             bottom_tab: None,
             bottom_hidden: false,
+            problem_scroll: 0,
             console_has_focus: false,
             find: None,
             server,
@@ -1433,11 +1435,11 @@ impl NativeApplication {
     /// then nothing is read and nothing is written.
     pub fn set_session_path(&mut self, path: PathBuf) {
         if let Ok(data) = std::fs::read(path.with_file_name("bottom-panel.json"))
-            && let Ok(preferences) = serde_json::from_slice::<bottom_panel::Preferences>(&data)
+            && let Some(preferences) = bottom_panel::Preferences::parse(&data)
         {
             self.bottom_tab = Some(preferences.tab);
             self.bottom_hidden = preferences.hidden;
-            self.bottom_height = preferences.height.filter(|height| height.is_finite() && *height >= 100.0);
+            self.bottom_height = preferences.height;
         }
         let recent = path.with_file_name("recent-projects.json");
         if let Ok(data) = std::fs::read(recent)
@@ -4630,7 +4632,7 @@ impl NativeApplication {
                     }
                 }
                 None if tab == BottomTab::Problems => {
-                    let rows = self.problem_rows(bottom_panel::content(panel));
+                    let rows = self.bottom_problem_rows(bottom_panel::content(panel));
                     if let Some(row) = sidebar::hit(&rows, cursor)
                         && let SideBarAction::OpenFileAt { path, line } = &row.action
                     {
@@ -5759,12 +5761,12 @@ impl NativeApplication {
         })
     }
 
-    fn save_bottom_panel(&self) {
+    fn save_bottom_panel(&mut self) {
         let (Some(session), Some(tab)) = (&self.session_path, self.bottom_tab) else { return; };
         let preferences = bottom_panel::Preferences { tab, hidden: self.bottom_hidden, height: self.bottom_height };
-        if let (Some(parent), Ok(data)) = (session.parent(), serde_json::to_vec(&preferences))
+        if let Some(parent) = session.parent()
             && let Err(error) = std::fs::create_dir_all(parent)
-                .and_then(|()| std::fs::write(session.with_file_name("bottom-panel.json"), data))
+                .and_then(|()| std::fs::write(session.with_file_name("bottom-panel.json"), preferences.to_json()))
         {
             self.note(&format!("无法保存底部面板布局：{error}"));
         }
@@ -5798,7 +5800,7 @@ impl NativeApplication {
 
     fn bottom_panel_height(&self) -> f32 {
         match self.visible_bottom_tab() {
-            Some(BottomTab::DebugConsole) => debug::DEBUG_PANEL_HEIGHT + bottom_panel::HEADER,
+            Some(BottomTab::DebugConsole) => console::HEIGHT + bottom_panel::HEADER,
             Some(_) => TASK_PANEL_HEIGHT + bottom_panel::HEADER,
             None => 0.0,
         }
@@ -6991,39 +6993,39 @@ impl NativeApplication {
     }
 
     fn problem_rows(&self, panel: Rect) -> Vec<SideBarRow> {
-                if self.diagnostics.is_empty() {
-                    return sidebar::list_rows(panel, vec![sidebar::Row::text(
-                        "没有问题",
-                        "语言服务器尚未报告诊断",
-                    )]);
+        sidebar::list_rows(panel, self.diagnostic_rows())
+    }
+
+    fn bottom_problem_rows(&self, panel: Rect) -> Vec<SideBarRow> {
+        let rows = self.diagnostic_rows();
+        let visible = (panel.size.height / sidebar::ROW_HEIGHT).floor() as usize;
+        let offset = self.problem_scroll.min(rows.len().saturating_sub(visible.max(1)));
+        sidebar::list_rows(panel, rows.into_iter().skip(offset).collect())
+    }
+
+    fn diagnostic_rows(&self) -> Vec<SideBarRow> {
+        if self.diagnostics.is_empty() {
+            return vec![sidebar::Row::text("没有问题", "语言服务器尚未报告诊断")];
+        }
+        let mut groups: Vec<_> = self.diagnostics.iter().collect();
+        groups.sort_by(|(left, _), (right, _)| left.cmp(right));
+        let mut rows = Vec::new();
+        for (uri, diagnostics) in groups {
+            let path = codeweaver_lsp::protocol::uri_to_path(uri);
+            let title = path.as_ref().and_then(|path| path.file_name())
+                .and_then(|name| name.to_str()).unwrap_or(uri);
+            rows.push(sidebar::Row::text(title, diagnostics.len().to_string()));
+            for diagnostic in diagnostics {
+                let line = diagnostic.range.start.line as usize + 1;
+                let mut row = sidebar::Row::text(diagnostic.message.clone(), format!("第 {line} 行"));
+                row.depth = 1;
+                if let Some(path) = &path {
+                    row.action = SideBarAction::OpenFileAt { path: path.clone(), line };
                 }
-                let mut groups: Vec<_> = self.diagnostics.iter().collect();
-                groups.sort_by(|(left, _), (right, _)| left.cmp(right));
-                let mut rows = Vec::new();
-                for (uri, diagnostics) in groups {
-                    let path = codeweaver_lsp::protocol::uri_to_path(uri);
-                    let title = path.as_ref()
-                        .and_then(|path| path.file_name())
-                        .and_then(|name| name.to_str())
-                        .unwrap_or(uri);
-                    rows.push(sidebar::Row::text(title, diagnostics.len().to_string()));
-                    for diagnostic in diagnostics {
-                        let line = diagnostic.range.start.line as usize + 1;
-                        rows.push(sidebar::Row {
-                            title: diagnostic.message.clone(),
-                            detail: format!("第 {line} 行"),
-                            depth: 1,
-                            directory: false,
-                            expanded: false,
-                            action: path.as_ref().map(|path| SideBarAction::OpenFileAt {
-                                path: path.clone(),
-                                line,
-                            }).unwrap_or(SideBarAction::None),
-                            rect: Rect::new(0.0, 0.0, 0.0, 0.0),
-                        });
-                    }
-                }
-                sidebar::list_rows(panel, rows)
+                rows.push(row);
+            }
+        }
+        rows
     }
 
     /// The rows of a view of an extension.
@@ -8200,6 +8202,7 @@ impl NativeApplication {
     /// that goes into the panel, not into the terminal.
     fn take_the_keyboard_from_the_terminal(&mut self) {
         self.terminal_has_focus = false;
+        self.console_has_focus = false;
     }
 
     /// Handles the keys of the box that asks for an expression.
@@ -8336,7 +8339,9 @@ impl NativeApplication {
     /// so instead of opening an empty panel.
     fn open_console(&mut self) {
         if self.debug.is_none() {
-            self.status = Some("没有调试会话，打不开控制台".to_owned());
+            self.select_bottom_tab(BottomTab::DebugConsole);
+            self.console_has_focus = false;
+            self.status = Some("没有调试会话，启动调试后可输入表达式".to_owned());
             return;
         }
         self.console.get_or_insert_with(Console::new);
@@ -8355,6 +8360,10 @@ impl NativeApplication {
     /// into it is not a letter of the document behind it.
     fn handle_console_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
         if !self.console_receives_input() {
+            return false;
+        }
+        if self.command_of_the_key(key).is_some() {
+            self.console_has_focus = false;
             return false;
         }
         let Some(mut console) = self.console.take() else {
@@ -8720,6 +8729,8 @@ impl NativeApplication {
         match Debugger::start_with(&config, request) {
             Ok(debugger) => {
                 self.debug = Some(debugger);
+                self.console = None;
+                self.select_bottom_tab(BottomTab::DebugConsole);
                 // The counts are of the session: a new session starts the
                 // counting again, even though the breakpoints are still there.
                 self.breakpoints.forget_the_hit_counts();
@@ -8867,6 +8878,7 @@ impl NativeApplication {
         debug.client.shutdown();
         // The question that was on its way is of no use now.
         self.completions_asked = None;
+        self.console_has_focus = false;
         self.status = Some("调试结束了".to_owned());
     }
 
@@ -9552,6 +9564,7 @@ impl NativeApplication {
             self.status = Some("有个面板开着，先把它关掉再开终端".to_owned());
             return;
         }
+        self.select_bottom_tab(BottomTab::Terminal);
         let Some(root) = self.the_root_of_the_project() else {
             self.status = Some("请先打开一个项目，再启动终端".to_owned());
             return;
@@ -9578,11 +9591,17 @@ impl NativeApplication {
     /// The shell is stopped: a shell that nobody is watching is a shell that
     /// nobody can kill.
     fn close_terminal(&mut self) {
+        let mut closed = false;
         if let Some(task) = self.terminal_task.take() {
             task.stop();
+            closed = true;
         }
         self.terminal_input = None;
         self.terminal_has_focus = false;
+        if closed {
+            self.terminal_output.state = TaskState::Stopped;
+        }
+        self.status = Some(if closed { "终端会话已结束" } else { "没有正在运行的终端" }.to_owned());
     }
 
     /// Handles the keys of the terminal.
@@ -10660,6 +10679,22 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.visible_bottom_tab() == Some(BottomTab::Problems) && let Some(point) = self.cursor {
+                    let size = self.window_size(window.scale_factor());
+                    let area = bottom_panel::content(task_panel_rect(size, self.window_layout(size).bottom_height));
+                    if area.size.height > 0.0 && area.contains(point) {
+                        let lines = match delta {
+                            MouseScrollDelta::LineDelta(_, lines) => (lines * 3.0).round() as isize,
+                            MouseScrollDelta::PixelDelta(pixels) => (pixels.y / f64::from(sidebar::ROW_HEIGHT)).round() as isize,
+                        };
+                        let visible = (area.size.height / sidebar::ROW_HEIGHT).floor() as usize;
+                        let maximum = self.diagnostic_rows().len().saturating_sub(visible.max(1));
+                        self.problem_scroll = self.problem_scroll.min(maximum)
+                            .saturating_add_signed(-lines).min(maximum);
+                        window.request_redraw();
+                        return;
+                    }
+                }
                 if self.modifiers.control_key() {
                     // The wheel with the control key held changes the size of
                     // the text instead of scrolling it.
@@ -11048,13 +11083,25 @@ impl ApplicationHandler for NativeApplication {
                 let developer_lines = self.developer.as_ref().map(|_| self.developer_lines());
                 // The output of the task is read before the renderer is
                 // borrowed as well.
-                let task_panel = self.task_panel.then(|| TaskPanel {
-                    lines: &self.task_output.lines,
-                    state: &self.task_output.state,
-                    title: &self.task_title,
-                    input: self.terminal_input.as_ref().map(|box_| box_.field()),
-                    focused: self.terminal_has_focus,
-                });
+                let bottom_tab = self.visible_bottom_tab();
+                let task_panel = match bottom_tab {
+                    Some(BottomTab::Output) if !self.task_title.is_empty() => Some(TaskPanel {
+                        lines: &self.task_output.lines,
+                        state: &self.task_output.state,
+                        title: &self.task_title,
+                        input: None,
+                        focused: false,
+                    }),
+                    Some(BottomTab::Terminal) if self.terminal_task.is_some()
+                        || !self.terminal_output.lines.is_empty() => Some(TaskPanel {
+                        lines: &self.terminal_output.lines,
+                        state: &self.terminal_output.state,
+                        title: "终端",
+                        input: self.terminal_input.as_ref().map(|box_| box_.field()),
+                        focused: self.terminal_has_focus,
+                    }),
+                    _ => None,
+                };
                 // The panel of the debugger is read before the renderer is
                 // borrowed as well.
                 let debug_panel = self.debug.as_ref().map(|debug| DebugPanel {
@@ -11079,12 +11126,17 @@ impl ApplicationHandler for NativeApplication {
                     Some(layout.agent_panel)
                 } else if self.activity_focus {
                     Some(layout.activity_bar)
-                } else if self.terminal_has_focus {
+                } else if self.terminal_has_focus || self.console_receives_input() {
                     Some(task_panel_rect(size, layout.bottom_height))
                 } else {
                     layout.column(self.groups.active()).map(|column| column.tab_bar)
                 };
                 let sidebar_rows = self.sidebar_rows(layout.sidebar_content());
+                let problems = if bottom_tab == Some(BottomTab::Problems) {
+                    self.bottom_problem_rows(bottom_panel::content(task_panel_rect(size, layout.bottom_height)))
+                } else {
+                    Vec::new()
+                };
                 // The title of the side bar is worked out before the renderer
                 // is borrowed, like the rows are.
                 let sidebar_title = self.sidebar_title();
@@ -11131,6 +11183,8 @@ impl ApplicationHandler for NativeApplication {
                     &columns,
                     &self.input,
                     Chrome {
+                        bottom_tab,
+                        problems: &problems,
                         focus_bounds,
                         agent: self.agent.as_ref(),
                         agent_error: self.agent_error.as_deref(),
@@ -11321,6 +11375,8 @@ fn keybinding_text<T: AsRef<str>>(modifiers: ModifiersState, key: &Key<T>) -> Op
 
 /// The parts of the frame that are not the text body.
 struct Chrome<'a> {
+    bottom_tab: Option<BottomTab>,
+    problems: &'a [SideBarRow],
     focus_bounds: Option<Rect>,
     agent: Option<&'a AgentSession>,
     agent_error: Option<&'a str>,
@@ -12063,25 +12119,32 @@ fn build_scene(
     // The console of the debugger takes the bottom of the window while it is
     // open: it is what the person types into, and the panels of the task and
     // of the debugger take the same room.
-    if layout.bottom_height > 0.0 && let Some(console) = chrome.console {
-        console::draw(
-            &mut scene,
-            viewport,
-            size,
-            layout.bottom_height,
-            console,
-            chrome.console_output,
-            &mut ui_measurer,
-        );
-    } else if layout.bottom_height > 0.0 {
-        // The output of the task is at the bottom of the window.
-        if let Some(panel) = chrome.task_panel {
-            push_task_panel(&mut scene, size, layout.bottom_height, &panel, &mut ui_measurer);
+    if layout.bottom_height > bottom_panel::HEADER && let Some(tab) = chrome.bottom_tab {
+        let panel = task_panel_rect(size, layout.bottom_height);
+        let body = bottom_panel::content(panel);
+        scene.push_quad(body, Color::rgb(0.055, 0.063, 0.082), viewport);
+        match tab {
+            BottomTab::Problems => sidebar::draw_rows(&mut scene, body, body, chrome.problems, &mut ui_measurer),
+            BottomTab::Output | BottomTab::Terminal => {
+                if let Some(task) = chrome.task_panel {
+                    push_task_panel(&mut scene, size, body.size.height, &task, &mut ui_measurer);
+                } else {
+                    let message = if tab == BottomTab::Output { "暂无任务输出" } else { "点击终端标签启动会话" };
+                    bottom_panel::draw_message(&mut scene, body, message);
+                }
+            }
+            BottomTab::DebugConsole => {
+                if let Some(console) = chrome.console {
+                    console::draw(&mut scene, viewport, size, body.size.height, console,
+                        chrome.console_output, &mut ui_measurer);
+                } else if let Some(debug) = chrome.debug {
+                    debug::draw_panel(&mut scene, viewport, size, body.size.height, &debug);
+                } else {
+                    bottom_panel::draw_message(&mut scene, body, "启动调试会话后即可查看输出和求值");
+                }
+            }
         }
-        // The panel of the debugger is at the bottom of the window as well.
-        if let Some(panel) = chrome.debug {
-            debug::draw_panel(&mut scene, viewport, size, layout.bottom_height, &panel);
-        }
+        bottom_panel::draw(&mut scene, panel, tab, chrome.badges.problems);
     }
     if let Some(area) = chrome.focus_bounds
         && area.size.width > 0.0 && area.size.height > 0.0
@@ -14773,7 +14836,7 @@ mod tests {
         assert!(app.handle_terminal_key(&character("t"), None));
         assert!(app.terminal_input.is_some(), "the terminal is there");
         assert!(app.terminal_has_focus, "the terminal has the keyboard");
-        assert!(app.task_panel, "the panel of the task is open");
+        assert_eq!(app.visible_bottom_tab(), Some(BottomTab::Terminal));
     }
 
     #[test]
@@ -14862,19 +14925,22 @@ mod tests {
     }
 
     #[test]
-    fn a_task_cannot_start_while_the_terminal_is_open() {
+    fn a_task_and_the_terminal_keep_independent_output() {
         let mut app = app_with_file("terminal-task");
         app.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
         app.handle_terminal_key(&character("t"), None);
 
-        app.start_build_task();
-        assert!(
-            app.status
-                .as_deref()
-                .is_some_and(|status| status.contains("终端")),
-            "the editor has to say why: {:?}",
-            app.status
-        );
+        app.run_command("cmd /c echo task-output");
+        assert_eq!(app.visible_bottom_tab(), Some(BottomTab::Output));
+        assert!(app.task.is_some());
+        assert!(app.terminal_task.is_some());
+        assert!(!app.terminal_has_focus);
+        app.open_terminal();
+        assert_eq!(app.visible_bottom_tab(), Some(BottomTab::Terminal));
+        assert!(app.terminal_has_focus);
+        app.hide_bottom_panel();
+        assert!(app.terminal_task.is_some());
+        assert!(app.task.is_some());
     }
 
     #[test]
@@ -14914,7 +14980,7 @@ mod tests {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
             let output = app
-                .task
+                .terminal_task
                 .as_ref()
                 .expect("the shell is running")
                 .output();
@@ -16642,6 +16708,38 @@ mod tests {
             "got {:?}",
             app.task_output.lines
         );
+    }
+
+    #[test]
+    fn the_bottom_panel_restores_its_tab_size_and_visibility() {
+        let directory = scratch_dir("bottom-panel-preferences");
+        let session = directory.join("session.json");
+        let mut app = NativeApplication::new(None).unwrap();
+        app.set_session_path(session.clone());
+        app.select_bottom_tab(BottomTab::Output);
+        app.bottom_height = Some(310.0);
+        app.hide_bottom_panel();
+
+        let mut restored = NativeApplication::new(None).unwrap();
+        restored.set_session_path(session);
+        assert_eq!(restored.visible_bottom_tab(), None);
+        restored.toggle_bottom_panel();
+        assert_eq!(restored.visible_bottom_tab(), Some(BottomTab::Output));
+        assert_eq!(restored.window_layout(Size::new(1200.0, 800.0)).bottom_height, 310.0);
+        assert!(restored.window_layout(Size::new(600.0, 230.0)).bottom_height < 230.0);
+    }
+
+    #[test]
+    fn switching_bottom_tabs_preserves_the_console_draft_without_capturing_input() {
+        let mut app = NativeApplication::new(None).unwrap();
+        app.console = Some(Console::new());
+        app.select_bottom_tab(BottomTab::DebugConsole);
+        assert!(app.handle_console_key(&character("x"), Some("x")));
+        app.select_bottom_tab(BottomTab::Problems);
+        assert!(!app.handle_console_key(&character("y"), Some("y")));
+        app.select_bottom_tab(BottomTab::DebugConsole);
+        assert_eq!(app.console.as_ref().unwrap().input().field().text(), "x");
+        assert!(app.console_receives_input());
     }
 
     #[test]

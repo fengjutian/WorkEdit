@@ -1,10 +1,8 @@
 use codeweaver_render::{Color, FrameScene, Point, Rect, TextFamily, TextStyle};
-use serde::{Deserialize, Serialize};
 
 pub const HEADER: f32 = 30.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Problems,
     Output,
@@ -14,14 +12,39 @@ pub enum Tab {
 
 const TABS: [Tab; 4] = [Tab::Problems, Tab::Output, Tab::Terminal, Tab::DebugConsole];
 
-#[derive(Deserialize, Serialize)]
 pub struct Preferences {
     pub tab: Tab,
     pub hidden: bool,
     pub height: Option<f32>,
 }
 
+impl Preferences {
+    pub fn parse(data: &[u8]) -> Option<Self> {
+        let value: serde_json::Value = serde_json::from_slice(data).ok()?;
+        let tab = TABS.into_iter().find(|tab| Some(tab.id()) == value["tab"].as_str())?;
+        Some(Self {
+            tab,
+            hidden: value["hidden"].as_bool().unwrap_or(false),
+            height: value["height"].as_f64().map(|height| height as f32)
+                .filter(|height| height.is_finite() && *height >= 100.0),
+        })
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::json!({"tab": self.tab.id(), "hidden": self.hidden, "height": self.height}).to_string()
+    }
+}
+
 impl Tab {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Problems => "problems",
+            Self::Output => "output",
+            Self::Terminal => "terminal",
+            Self::DebugConsole => "debug_console",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Problems => "问题",
@@ -80,5 +103,31 @@ pub fn draw(scene: &mut FrameScene, panel: Rect, active: Tab, problems: usize) {
             line_height: 18.0,
             family: TextFamily::SansSerif,
         });
+    }
+}
+
+pub fn draw_message(scene: &mut FrameScene, body: Rect, message: &str) {
+    scene.push_text(message, Rect::new(body.origin.x + 10.0, body.origin.y + 9.0,
+        (body.size.width - 20.0).max(1.0), 20.0), TextStyle {
+        clip: body,
+        color: Color::rgb(0.68, 0.73, 0.81),
+        font_size: 13.0,
+        line_height: 18.0,
+        family: TextFamily::SansSerif,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_headers_keep_every_tab_and_the_hide_button_clickable() {
+        let panel = Rect::new(0.0, 100.0, 232.0, 200.0);
+        for (action, rect) in buttons(panel) {
+            let point = Point { x: rect.origin.x + rect.size.width / 2.0, y: 110.0 };
+            assert_eq!(hit(panel, point), Some(action));
+        }
+        assert_eq!(hit(panel, Point { x: 10.0, y: 140.0 }), None);
     }
 }
