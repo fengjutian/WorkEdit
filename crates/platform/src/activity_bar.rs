@@ -19,9 +19,9 @@ const ICON_SIZE: f32 = icons::ACTIVITY_SIZE;
 const BADGE_HEIGHT: f32 = 14.0;
 
 /// The color of the bar.
-const BAR_COLOR: Color = Color::rgb(0.075, 0.086, 0.11);
+const BAR_COLOR: Color = Color::rgb(0.015, 0.017, 0.021);
 /// The color of the border on the right of the bar.
-const BORDER_COLOR: Color = Color::rgb(0.16, 0.18, 0.22);
+const BORDER_COLOR: Color = Color::rgb(0.037, 0.040, 0.047);
 /// The color of an icon that is not picked.
 const ICON_COLOR: Color = Color::rgb(0.58, 0.62, 0.70);
 /// The color of the icon of the activity that is on screen.
@@ -372,6 +372,22 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, bar: Rect, items: &[Activity
             draw_badge(scene, viewport, item.rect, count);
         }
     }
+}
+
+/// The settings button at the bottom of the activity bar.
+pub fn settings_rect(bar: Rect) -> Rect {
+    Rect::new(bar.origin.x, bar.max_y() - ITEM_HEIGHT, bar.size.width, ITEM_HEIGHT)
+}
+
+pub fn draw_settings(scene: &mut FrameScene, viewport: Rect, bar: Rect) {
+    let item = settings_rect(bar);
+    let icon = Rect::new(
+        item.origin.x + (item.size.width - ICON_SIZE) / 2.0,
+        item.origin.y + (ITEM_HEIGHT - ICON_SIZE) / 2.0,
+        ICON_SIZE,
+        ICON_SIZE,
+    );
+    icons::draw(scene, viewport, icon, icons::Icon::Settings, ICON_COLOR);
 }
 
 /// Draws the icon of one activity.

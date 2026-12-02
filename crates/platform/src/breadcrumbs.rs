@@ -36,9 +36,9 @@ const HIT_PADDING: f32 = 3.0;
 ///
 /// It is the color of the strip of tabs: the path is part of the window
 /// around the text, not part of the text itself.
-const BAR_COLOR: Color = Color::rgb(0.10, 0.12, 0.16);
+const BAR_COLOR: Color = Color::rgb(0.014, 0.015, 0.018);
 /// The color of the line under the row.
-const BORDER_COLOR: Color = Color::rgb(0.20, 0.23, 0.29);
+const BORDER_COLOR: Color = Color::rgb(0.037, 0.040, 0.047);
 /// The color of the name of a folder.
 const FOLDER_COLOR: Color = Color::rgb(0.52, 0.56, 0.64);
 /// The color of the name of the file.

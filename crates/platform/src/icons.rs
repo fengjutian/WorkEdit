@@ -58,6 +58,8 @@ pub enum Icon {
     ChevronDown,
     /// The mark of a folder that is folded shut.
     ChevronRight,
+    /// Application settings.
+    Settings,
 }
 
 impl Icon {
@@ -85,6 +87,7 @@ impl Icon {
             Icon::FolderOpened => '\u{eaf7}',
             Icon::ChevronDown => '\u{eab4}',
             Icon::ChevronRight => '\u{eab6}',
+            Icon::Settings => '\u{eb52}',
         }
     }
 
@@ -108,6 +111,7 @@ impl Icon {
             Icon::FolderOpened => "folder-opened",
             Icon::ChevronDown => "chevron-down",
             Icon::ChevronRight => "chevron-right",
+            Icon::Settings => "settings-gear",
         }
     }
 }
@@ -141,12 +145,14 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, icon: Icon, colo
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 15] = [
+    const ALL: [Icon; 17] = [
         Icon::Files,
         Icon::Search,
         Icon::SourceControl,
         Icon::Debug,
         Icon::Extensions,
+        Icon::Chat,
+        Icon::Problems,
         Icon::FileCode,
         Icon::FileSetting,
         Icon::FileText,
@@ -157,6 +163,7 @@ mod tests {
         Icon::FolderOpened,
         Icon::ChevronDown,
         Icon::ChevronRight,
+        Icon::Settings,
     ];
 
     #[test]

@@ -30,6 +30,7 @@ mod launch;
 mod layout;
 mod lsp;
 mod minimap;
+mod menu_bar;
 mod quick_open;
 mod multicursor;
 mod pane;
@@ -4781,7 +4782,16 @@ impl NativeApplication {
         if layout.activity_bar.contains(cursor) && cursor.y < layout.status_bar.origin.y {
             self.take_the_keyboard_from_the_terminal();
             self.agent_input_focused = false;
+            if activity_bar::settings_rect(layout.activity_bar).contains(cursor) {
+                self.open_settings();
+                return;
+            }
             self.press_activity_bar(cursor, &layout);
+            return;
+        }
+        if layout.menu_bar.contains(cursor) && menu_bar::hit(layout.menu_bar, cursor).is_some() {
+            self.take_the_keyboard_from_the_terminal();
+            self.open_palette();
             return;
         }
         if layout.agent_panel.contains(cursor) {
@@ -12053,7 +12063,8 @@ fn push_the_text_of_a_column(
 
     // The highlights were made on the highlighter's own thread; they are the
     // ones that belong to the text that is on screen.
-    scene.push_quad(body, Color::rgb(0.075, 0.086, 0.11), viewport);
+    // Quad colors are linear and the window surface encodes them as sRGB.
+    scene.push_quad(body, Color::rgb(0.012, 0.013, 0.016), viewport);
     scene.push_quad(
         Rect::new(body.origin.x, body.origin.y, 3.0, body.size.height),
         Color::rgb(0.30, 0.58, 0.96),
@@ -12396,6 +12407,8 @@ fn build_scene(
     // its own.
     let mut ui_measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
 
+    menu_bar::draw(&mut scene, viewport, layout.menu_bar);
+
     // The bar with the activities is on the left of the window, and the
     // section that was picked is on its right.
     let selected_activity = if layout.agent_panel.size.width > 0.0 {
@@ -12411,6 +12424,7 @@ fn build_scene(
     );
     if layout.activity_bar.size.width > 0.0 {
         activity_bar::draw(&mut scene, viewport, layout.activity_bar, &bar.items);
+        activity_bar::draw_settings(&mut scene, viewport, layout.activity_bar);
     }
     if chrome.sidebar.is_open() && layout.sidebar.size.width > 0.0 {
         // The buttons of the title bar are laid out here: the measurer of the
@@ -12653,7 +12667,7 @@ fn push_tab_bar(
     strip: Rect,
     items: &[shell::TabItem],
 ) {
-    scene.push_quad(strip, Color::rgb(0.10, 0.12, 0.16), viewport);
+    scene.push_quad(strip, Color::rgb(0.019, 0.021, 0.025), viewport);
     scene.push_quad(
         Rect::new(strip.origin.x, strip.origin.y + strip.size.height - 1.0, strip.size.width, 1.0),
         Color::rgb(0.20, 0.23, 0.29),
@@ -12663,9 +12677,9 @@ fn push_tab_bar(
     for item in items {
         let rect = item.rect;
         let background = if item.active {
-            Color::rgb(0.16, 0.19, 0.25)
+            Color::rgb(0.032, 0.036, 0.045)
         } else {
-            Color::rgb(0.12, 0.14, 0.18)
+            Color::rgb(0.019, 0.021, 0.025)
         };
         scene.push_quad(rect, background, viewport);
         if item.active {
@@ -13087,7 +13101,7 @@ fn draw_rename_box(
     rename: &RenameBox,
     measurer: &mut dyn TextMeasurer,
 ) {
-    scene.push_quad(box_, Color::rgb(0.10, 0.12, 0.16), viewport);
+    scene.push_quad(box_, Color::rgb(0.026, 0.029, 0.036), viewport);
     scene.push_quad(
         Rect::new(box_.origin.x, box_.origin.y, box_.size.width, 1.0),
         Color::rgb(0.30, 0.58, 0.96),
@@ -13107,7 +13121,7 @@ fn draw_rename_box(
         ),
         TextStyle {
             clip: Rect::new(box_.origin.x + 12.0, box_.origin.y, label_width + 4.0, box_.size.height),
-            color: Color::rgb(0.55, 0.60, 0.68),
+            color: Color::rgb(0.72, 0.75, 0.81),
             font_size: 13.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
@@ -13121,7 +13135,7 @@ fn draw_rename_box(
         (box_.size.width - label_width - 32.0).max(1.0),
         24.0,
     );
-    scene.push_quad(field, Color::rgb(0.06, 0.07, 0.09), viewport);
+    scene.push_quad(field, Color::rgb(0.013, 0.015, 0.019), viewport);
     scene.push_quad(
         Rect::new(field.origin.x, field.origin.y, field.size.width, 1.0),
         Color::rgb(0.30, 0.58, 0.96),
@@ -13650,7 +13664,7 @@ fn push_agent_panel(
         (panel.size.height - 142.0).max(1.0),
     );
 
-    scene.push_quad(panel, Color::rgb(0.055, 0.063, 0.082), viewport);
+    scene.push_quad(panel, Color::rgb(0.019, 0.021, 0.025), viewport);
     scene.push_quad(
         Rect::new(panel.origin.x, 0.0, 1.0, panel.size.height),
         Color::rgb(0.16, 0.18, 0.22),
@@ -13819,7 +13833,7 @@ fn push_agent_panel(
         (panel.size.width - 24.0).max(1.0),
         48.0,
     );
-    scene.push_quad(input_box, Color::rgb(0.075, 0.086, 0.11), panel);
+    scene.push_quad(input_box, Color::rgb(0.029, 0.032, 0.039), panel);
     scene.push_quad(
         Rect::new(input_box.origin.x, input_box.origin.y, input_box.size.width, 1.0),
         if input_focused { Color::rgb(0.30, 0.58, 0.96) } else { Color::rgb(0.22, 0.24, 0.29) },
@@ -13835,7 +13849,7 @@ fn push_agent_panel(
         Rect::new(input_box.origin.x + 10.0, input_box.origin.y + 8.0, input_box.size.width - 76.0, 24.0),
         TextStyle {
             clip: input_box,
-            color: if input.text().is_empty() { Color::rgb(0.46, 0.50, 0.58) } else { Color::rgb(0.88, 0.90, 0.94) },
+             color: if input.text().is_empty() { Color::rgb(0.64, 0.68, 0.75) } else { Color::rgb(0.88, 0.90, 0.94) },
             font_size: 13.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,

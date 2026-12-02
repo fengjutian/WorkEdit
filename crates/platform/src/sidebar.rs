@@ -33,9 +33,9 @@ const PADDING: f32 = 8.0;
 pub const MARK_WIDTH: f32 = file_icons::SIZE + file_icons::GAP;
 
 /// The color of the panel.
-const PANEL_COLOR: Color = Color::rgb(0.10, 0.12, 0.16);
+const PANEL_COLOR: Color = Color::rgb(0.019, 0.021, 0.025);
 /// The color of the border on the right of the panel.
-const BORDER_COLOR: Color = Color::rgb(0.20, 0.23, 0.29);
+const BORDER_COLOR: Color = Color::rgb(0.037, 0.040, 0.047);
 /// The color of the title of the section.
 const TITLE_COLOR: Color = Color::rgb(0.72, 0.76, 0.84);
 /// The color of the name of a directory.
@@ -294,7 +294,7 @@ pub fn draw(
     );
     scene.push_quad(
         Rect::new(panel.origin.x, panel.origin.y, panel.size.width, TITLE_HEIGHT),
-        Color::rgb(0.12, 0.14, 0.18),
+        Color::rgb(0.023, 0.025, 0.029),
         viewport,
     );
     let title_x = panel.origin.x + PADDING;
@@ -317,7 +317,7 @@ pub fn draw(
     // The buttons of the title bar are on the right of the title: they are
     // what the person can do with the section that is on screen.
     for button in buttons {
-        scene.push_quad(button.rect, Color::rgb(0.17, 0.19, 0.24), viewport);
+        scene.push_quad(button.rect, Color::rgb(0.039, 0.043, 0.051), viewport);
         scene.push_text(
             button.title.clone(),
             Rect::new(

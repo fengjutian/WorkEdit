@@ -12,9 +12,9 @@ use codeweaver_render::{Color, FrameScene, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 
 /// The color of the bar.
-const BAR_COLOR: Color = Color::rgb(0.075, 0.086, 0.11);
+const BAR_COLOR: Color = Color::rgb(0.015, 0.017, 0.021);
 /// The color of the line above the bar.
-const BORDER_COLOR: Color = Color::rgb(0.16, 0.18, 0.22);
+const BORDER_COLOR: Color = Color::rgb(0.037, 0.040, 0.047);
 /// The color of the text on the left.
 const LEFT_COLOR: Color = Color::rgb(0.78, 0.82, 0.90);
 /// The color of the text in the middle.

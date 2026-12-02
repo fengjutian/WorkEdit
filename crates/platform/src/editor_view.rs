@@ -39,9 +39,9 @@ const BRACKET_COLOR: Color = Color::rgb(0.10, 0.45, 0.42);
 ///
 /// It is a little lighter than the body and much quieter than the selection:
 /// the eye finds the line without the line becoming a thing of its own.
-const CURRENT_LINE_COLOR: Color = Color::rgb(0.105, 0.118, 0.148);
+const CURRENT_LINE_COLOR: Color = Color::rgb(0.020, 0.023, 0.029);
 /// The color of the lines that show the indentation.
-const INDENT_GUIDE_COLOR: Color = Color::rgb(0.150, 0.170, 0.210);
+const INDENT_GUIDE_COLOR: Color = Color::rgb(0.047, 0.052, 0.063);
 /// How many spaces one step of the indentation is.
 const INDENT_STEP: usize = 4;
 /// The color of the dot that stands for the text that is folded away.

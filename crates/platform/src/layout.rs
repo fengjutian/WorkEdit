@@ -29,6 +29,8 @@ use crate::panes::{Axis, Shape};
 
 /// The width of the bar with the activities on the left.
 pub const ACTIVITY_BAR_WIDTH: f32 = 48.0;
+/// The height of the application menu at the top of the window.
+pub const MENU_BAR_HEIGHT: f32 = 30.0;
 /// The width of the side bar.
 pub const SIDEBAR_WIDTH: f32 = 220.0;
 /// The height of the strip the tabs are drawn in.
@@ -142,6 +144,8 @@ pub struct WindowLayout {
     pub bottom_height: f32,
     /// The size of the window.
     pub size: Size,
+    /// The application menu (File, Edit, Selection, and so on).
+    pub menu_bar: Rect,
     /// The bar with the activities on the left.
     pub activity_bar: Rect,
     /// The side bar with the section that was picked.
@@ -217,7 +221,9 @@ impl WindowLayout {
         );
         // The agent panel stops at the status bar: the status bar is the
         // bottom of the window, not the bottom of the text.
-        let above = (size.height - STATUS_BAR_HEIGHT).max(1.0);
+        let menu_bar = Rect::new(0.0, 0.0, size.width, MENU_BAR_HEIGHT);
+        let content_top = MENU_BAR_HEIGHT;
+        let above = (size.height - STATUS_BAR_HEIGHT - content_top).max(1.0);
         let agent_width = if agent_open {
             agent_width.unwrap_or_else(|| (size.width * AGENT_SHARE).clamp(AGENT_MIN, AGENT_MAX))
                 .min((size.width * 0.45).max(0.0))
@@ -226,19 +232,19 @@ impl WindowLayout {
         };
         let agent_panel = Rect::new(
             (size.width - agent_width).max(0.0),
-            0.0,
+            content_top,
             agent_width.min(size.width),
             above,
         );
 
         let activity_width = if zen { 0.0 } else { ACTIVITY_BAR_WIDTH };
-        let activity_bar = Rect::new(0.0, 0.0, activity_width, size.height);
+        let activity_bar = Rect::new(0.0, content_top, activity_width, above);
         let sidebar_width = if sidebar_open {
             sidebar_width.min((size.width - agent_width - ACTIVITY_BAR_WIDTH - 140.0).max(0.0))
         } else {
             0.0
         };
-        let sidebar = Rect::new(activity_width, 0.0, sidebar_width, above);
+        let sidebar = Rect::new(activity_width, content_top, sidebar_width, above);
 
         // The text of the document starts after the side bar and stops
         // before the panel of the agent.
@@ -253,7 +259,7 @@ impl WindowLayout {
         // the agent, in the shape the window has.
         let width = (right - edge).max(1.0);
         let inset = if centered { (width * 0.12).min(160.0) } else { 0.0 };
-        let area = Rect::new(edge + inset, 0.0, width - 2.0 * inset, height);
+        let area = Rect::new(edge + inset, content_top, width - 2.0 * inset, height);
         let mut places = Vec::new();
         let mut separators = Vec::new();
         let mut split_bounds = Vec::new();
@@ -266,6 +272,7 @@ impl WindowLayout {
         WindowLayout {
             bottom_height: bottom,
             size,
+            menu_bar,
             activity_bar,
             sidebar,
             status_bar,
