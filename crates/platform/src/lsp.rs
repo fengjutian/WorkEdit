@@ -36,7 +36,10 @@ impl InlayHints {
         &mut self, server: Option<&codeweaver_lsp::Client>, uri: Option<&str>,
         buffer: &Buffer, view: &mut crate::editor_view::EditorView,
     ) -> bool {
-        let (Some(server), Some(uri)) = (server.filter(|server| server.is_ready() && server.supports_inlay_hints()), uri) else {
+        let supported = server.filter(|server| {
+            server.is_running() && server.is_ready() && server.supports_inlay_hints()
+        });
+        let (Some(server), Some(uri)) = (supported, uri) else {
             self.last_request = None;
             self.pending = None;
             return view.set_inline_hints(buffer.version(), Vec::new());

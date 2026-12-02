@@ -54,6 +54,20 @@ fn the_client_says_hello_and_the_server_answers() {
 }
 
 #[test]
+fn inlay_hint_response_has_its_own_request_channel() {
+    let client = client();
+    assert!(client.supports_inlay_hints());
+    let start = Position::new(3, 2);
+    let receiver = client.request_inlay_hints("file:///fixture.rs", Range {
+        start, end: Position::new(5, 0),
+    }).unwrap();
+    let reply = receiver.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert_eq!(reply[0]["position"], serde_json::to_value(start).unwrap());
+    assert_eq!(reply[0]["label"], ": i32");
+    assert!(client.drain_responses().is_empty());
+}
+
+#[test]
 fn an_opened_document_produces_diagnostics() {
     let client = client();
     client

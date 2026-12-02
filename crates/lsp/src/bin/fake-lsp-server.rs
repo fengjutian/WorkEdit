@@ -61,7 +61,8 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
                 "result": {
                     "capabilities": {
                         "textDocumentSync": 2,
-                        "completionProvider": { "triggerCharacters": ["."] }
+                        "completionProvider": { "triggerCharacters": ["."] },
+                        "inlayHintProvider": {}
                     }
                 }
             });
@@ -80,6 +81,12 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
                 }
             });
             write(output, &answer);
+        }
+        (Some(id), "textDocument/inlayHint") => {
+            write(output, &json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": [{ "position": message["params"]["range"]["start"], "label": ": i32" }],
+            }));
         }
         (Some(id), "textDocument/rangeFormatting") => {
             write(output, &json!({
