@@ -46,18 +46,21 @@ pub enum Activity {
     Debug,
     /// The extensions of the editor.
     Extensions,
+    /// Problems reported by language servers.
+    Problems,
     /// The AI conversation on the right of the editor.
     Agent,
 }
 
 impl Activity {
     /// All of them, in the order they are drawn.
-    pub const ALL: [Activity; 6] = [
+    pub const ALL: [Activity; 7] = [
         Activity::Files,
         Activity::Search,
         Activity::SourceControl,
         Activity::Debug,
         Activity::Extensions,
+        Activity::Problems,
         Activity::Agent,
     ];
 
@@ -69,6 +72,7 @@ impl Activity {
             Activity::SourceControl => "源代码管理",
             Activity::Debug => "调试",
             Activity::Extensions => "扩展",
+            Activity::Problems => "问题",
             Activity::Agent => "AI 助手",
         }
     }
@@ -81,6 +85,7 @@ impl Activity {
             Activity::SourceControl => "sourceControl",
             Activity::Debug => "debug",
             Activity::Extensions => "extensions",
+            Activity::Problems => "problems",
             Activity::Agent => "agent",
         }
     }
@@ -160,6 +165,8 @@ pub struct Badges {
     pub source_control: usize,
     /// How many breakpoints there are.
     pub debug: usize,
+    /// How many diagnostics language servers reported.
+    pub problems: usize,
 }
 
 impl Badges {
@@ -169,6 +176,7 @@ impl Badges {
             Section::Builtin(Activity::Search) => self.search,
             Section::Builtin(Activity::SourceControl) => self.source_control,
             Section::Builtin(Activity::Debug) => self.debug,
+            Section::Builtin(Activity::Problems) => self.problems,
             Section::Builtin(Activity::Files)
             | Section::Builtin(Activity::Extensions)
             | Section::Builtin(Activity::Agent) => 0,
@@ -392,6 +400,7 @@ fn icon_of(section: &Section) -> icons::Icon {
         Section::Builtin(Activity::SourceControl) => icons::Icon::SourceControl,
         Section::Builtin(Activity::Debug) => icons::Icon::Debug,
         Section::Builtin(Activity::Extensions) | Section::View { .. } => icons::Icon::Extensions,
+        Section::Builtin(Activity::Problems) => icons::Icon::Problems,
         Section::Builtin(Activity::Agent) => icons::Icon::Chat,
     }
 }

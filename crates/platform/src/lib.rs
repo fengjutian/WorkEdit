@@ -94,6 +94,14 @@ use pane::EditorPane;
 use panes::Axis;
 use rename::RenameBox;
 use search::{SearchCommand, SearchPanel};
+
+#[derive(Clone, Debug)]
+enum ExplorerEdit {
+    NewFile(PathBuf),
+    NewFolder(PathBuf),
+    Rename(PathBuf),
+    Delete(PathBuf),
+}
 use session::Session;
 use settings::{KeyRow, Kind as SettingKind, Settings};
 use sidebar::{Action as SideBarAction, Row as SideBarRow};
@@ -229,6 +237,10 @@ pub struct NativeApplication {
     /// It is asked for once and then kept, so that the badge on the activity
     /// bar can say how many files changed without asking git every frame.
     source_control: Option<GitStatus>,
+    /// The path most recently picked in the Explorer.
+    explorer_selection: Option<PathBuf>,
+    /// The pending create, rename, or delete operation in the Explorer.
+    explorer_edit: Option<(ExplorerEdit, RenameBox)>,
     /// The box that asks for the message of a commit, when it is open.
     commit_box: Option<RenameBox>,
     /// The debug adapter, when one is named.
@@ -861,6 +873,8 @@ impl NativeApplication {
             git_box: None,
             current_branch: None,
             source_control: None,
+            explorer_selection: None,
+            explorer_edit: None,
             commit_box: None,
             debug_adapter: None,
             debug: None,
@@ -2074,6 +2088,10 @@ impl NativeApplication {
     fn the_actions_of_the_title_bar(&self) -> Vec<sidebar::TitleAction> {
         match &self.sidebar.section {
             Section::Builtin(Activity::Files) => vec![
+                sidebar::TitleAction { title: "新文件".to_owned(), command: "explorer.newFile".to_owned() },
+                sidebar::TitleAction { title: "新文件夹".to_owned(), command: "explorer.newFolder".to_owned() },
+                sidebar::TitleAction { title: "重命名".to_owned(), command: "explorer.rename".to_owned() },
+                sidebar::TitleAction { title: "删除".to_owned(), command: "explorer.delete".to_owned() },
                 sidebar::TitleAction {
                     title: "刷新".to_owned(),
                     command: "explorer.refresh".to_owned(),
@@ -3169,6 +3187,14 @@ impl NativeApplication {
         let Some(row) = sidebar::hit(&rows, point) else {
             return;
         };
+        if matches!(self.sidebar.section, Section::Builtin(Activity::Files)) {
+            self.explorer_selection = match &row.action {
+                SideBarAction::OpenFile(path) | SideBarAction::ToggleDirectory(path) => {
+                    Some(path.clone())
+                }
+                _ => self.explorer_selection.clone(),
+            };
+        }
         // A directory of the tree is opened and closed.
         match &row.action {
             SideBarAction::None => {}
@@ -6480,6 +6506,133 @@ impl NativeApplication {
         self.status = Some("资源管理器已全部折叠".to_owned());
     }
 
+    fn explorer_target_directory(&self) -> Option<PathBuf> {
+        if let Some(path) = self.explorer_selection.as_ref() {
+            if path.is_dir() {
+                return Some(path.clone());
+            }
+            return path.parent().map(Path::to_path_buf);
+        }
+        self.tree.as_ref()?.roots().first().map(|path| path.to_path_buf())
+    }
+
+    fn open_explorer_edit(&mut self, kind: &str) {
+        let edit = match kind {
+            "newFile" => self.explorer_target_directory().map(ExplorerEdit::NewFile),
+            "newFolder" => self.explorer_target_directory().map(ExplorerEdit::NewFolder),
+            "rename" => self.explorer_selection.clone().map(ExplorerEdit::Rename),
+            "delete" => self.explorer_selection.clone().map(ExplorerEdit::Delete),
+            _ => None,
+        };
+        let Some(edit) = edit else {
+            self.status = Some("请先在资源管理器中选择目标".to_owned());
+            return;
+        };
+        let prompt = match &edit {
+            ExplorerEdit::NewFile(_) => "新文件名称",
+            ExplorerEdit::NewFolder(_) => "新文件夹名称",
+            ExplorerEdit::Rename(_) => "新名称",
+            ExplorerEdit::Delete(path) => {
+                self.status = Some(format!("确认删除 {}：按 Enter，Esc 取消", path.display()));
+                "按 Enter 确认删除"
+            }
+        };
+        let mut box_ = RenameBox::message(prompt);
+        if let ExplorerEdit::Rename(path) = &edit
+            && let Some(name) = path.file_name().and_then(|name| name.to_str())
+        {
+            box_.set_text(name);
+        }
+        self.explorer_edit = Some((edit, box_));
+    }
+
+    fn finish_explorer_edit(&mut self, edit: ExplorerEdit, text: &str) -> Result<Option<PathBuf>, String> {
+        let trimmed = text.trim();
+        let affected = match &edit {
+            ExplorerEdit::Rename(path) | ExplorerEdit::Delete(path) => Some(path.clone()),
+            _ => None,
+        };
+        if let Some(path) = affected.as_ref()
+            && self.panes.iter().any(|pane| {
+                pane.document.as_ref().is_some_and(|document| {
+                    (document.path() == path || document.path().starts_with(path)) && pane.is_dirty()
+                })
+            })
+        {
+            return Err("目标中有未保存的文件，请先保存再操作".to_owned());
+        }
+        let reopen = match &edit {
+            ExplorerEdit::Rename(path) if path.is_file() => self.panes.iter().any(|pane| {
+                pane.document.as_ref().is_some_and(|document| document.path() == path)
+            }),
+            _ => false,
+        };
+        let changed = match edit {
+            ExplorerEdit::NewFile(parent) => {
+                if trimmed.is_empty() { return Err("文件名称不能为空".to_owned()); }
+                let path = parent.join(trimmed);
+                std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+                    .map_err(|error| format!("新建文件失败：{error}"))?;
+                Some(path)
+            }
+            ExplorerEdit::NewFolder(parent) => {
+                if trimmed.is_empty() { return Err("文件夹名称不能为空".to_owned()); }
+                let path = parent.join(trimmed);
+                std::fs::create_dir(&path).map_err(|error| format!("新建文件夹失败：{error}"))?;
+                Some(path)
+            }
+            ExplorerEdit::Rename(path) => {
+                if trimmed.is_empty() { return Err("新名称不能为空".to_owned()); }
+                let target = path.parent().ok_or("找不到目标所在文件夹")?.join(trimmed);
+                if target.exists() { return Err(format!("{} 已经存在", target.display())); }
+                std::fs::rename(&path, &target).map_err(|error| format!("重命名失败：{error}"))?;
+                Some(target)
+            }
+            ExplorerEdit::Delete(path) => {
+                if path.is_dir() {
+                    std::fs::remove_dir_all(&path).map_err(|error| format!("删除文件夹失败：{error}"))?;
+                } else {
+                    std::fs::remove_file(&path).map_err(|error| format!("删除文件失败：{error}"))?;
+                }
+                None
+            }
+        };
+        if let Some(path) = affected.as_ref() {
+            let mut indices: Vec<usize> = self.panes.iter().enumerate().filter_map(|(index, pane)| {
+                pane.document.as_ref().and_then(|document| {
+                    (document.path() == path || document.path().starts_with(path)).then_some(index)
+                })
+            }).collect();
+            indices.sort_unstable_by(|a, b| b.cmp(a));
+            for index in indices { self.close_tab(index); }
+        }
+        if reopen
+            && let Some(path) = changed.as_ref()
+        {
+            self.open_file(path);
+        }
+        if let Some(tree) = self.tree.as_mut() {
+            let _ = tree.refresh();
+        }
+        self.explorer_selection = changed.clone();
+        Ok(changed)
+    }
+
+    fn handle_explorer_edit_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
+        let Some((edit, mut box_)) = self.explorer_edit.take() else { return false; };
+        match key {
+            Key::Named(NamedKey::Escape) => self.status = Some("已取消资源管理器操作".to_owned()),
+            Key::Named(NamedKey::Enter) => match self.finish_explorer_edit(edit.clone(), box_.text()) {
+                Ok(path) => {
+                    self.status = Some(path.map(|path| format!("已创建或重命名为 {}", path.display())).unwrap_or_else(|| "已删除".to_owned()));
+                }
+                Err(error) => { self.status = Some(error); self.explorer_edit = Some((edit, box_)); }
+            },
+            _ => { box_.handle_key(key, text, self.modifiers.control_key()); self.explorer_edit = Some((edit, box_)); }
+        }
+        true
+    }
+
     /// Stages every unstaged entry currently shown in the source-control side bar.
     fn stage_all_from_source_control_sidebar(&mut self) {
         let Some(root) = self.the_repository_of_the_open_file() else {
@@ -6652,6 +6805,7 @@ impl NativeApplication {
             || self.launch_picker.is_some()
             || self.git_box.is_some()
             || self.add_folder_box.is_some()
+            || self.explorer_edit.is_some()
             || self.remove_root_box.is_some()
             || self.extension_box.is_some()
             || self.extension_pick_box.is_some()
@@ -8324,6 +8478,10 @@ impl NativeApplication {
             "workspace.gotoSymbol" => self.open_symbol_panel(),
             "explorer.refresh" => self.refresh_explorer(),
             "explorer.collapseAll" => self.collapse_explorer(),
+            "explorer.newFile" => self.open_explorer_edit("newFile"),
+            "explorer.newFolder" => self.open_explorer_edit("newFolder"),
+            "explorer.rename" => self.open_explorer_edit("rename"),
+            "explorer.delete" => self.open_explorer_edit("delete"),
             "editor.format" => self.request_format(),
             "editor.rename" => self.open_rename_box(),
             "editor.codeAction" => self.request_code_action(),
@@ -9655,6 +9813,10 @@ impl ApplicationHandler for NativeApplication {
                     window.request_redraw();
                     return;
                 }
+                if self.handle_explorer_edit_key(&event.logical_key.as_ref(), event.text.as_deref()) {
+                    window.request_redraw();
+                    return;
+                }
                 // The boxes that change the folders of the workspace take every
                 // key while they are open: a path that is typed into the
                 // document is not a path.
@@ -10078,6 +10240,7 @@ impl ApplicationHandler for NativeApplication {
                         breakpoint_box: self.breakpoint_box.as_ref().map(|box_| box_.field()),
                         expression: self.debug_expression.as_ref().map(|box_| box_.field()),
                         add_folder: self.add_folder_box.as_ref(),
+                        explorer_edit: self.explorer_edit.as_ref().map(|(_, box_)| box_),
                         remove_root: self.remove_root_box.as_ref(),
                         extension_box: self.extension_box.as_ref(),
                         extension_pick: self.extension_pick_box.as_ref(),
@@ -10286,6 +10449,8 @@ struct Chrome<'a> {
     expression: Option<&'a RenameBox>,
     /// The box that asks for the path of the folder to add to the workspace.
     add_folder: Option<&'a RenameBox>,
+    /// The input or confirmation box of an Explorer file operation.
+    explorer_edit: Option<&'a RenameBox>,
     /// The box that asks which folder of the workspace is taken out.
     ///
     /// It is a list of the roots of the workspace, and the one that is picked
@@ -10856,6 +11021,7 @@ fn build_scene(
             .or(chrome.commit)
             .or(chrome.git_box.map(|box_| &box_.input))
             .or(chrome.add_folder)
+            .or(chrome.explorer_edit)
             .or(chrome.extension_box),
         &mut ui_measurer,
     );
@@ -18580,6 +18746,46 @@ mod tests {
         let extensions = app.the_actions_of_the_title_bar();
         assert!(extensions.iter().any(|action| action.command == "extension.install"));
         assert!(extensions.iter().any(|action| action.command == "extension.reload"));
+    }
+
+    #[test]
+    fn explorer_file_operations_create_rename_and_delete_inside_the_project() {
+        let root = scratch_dir("explorer-file-operations");
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.tree = Some(FileForest::single(root.clone()));
+
+        let file = app
+            .finish_explorer_edit(ExplorerEdit::NewFile(root.clone()), "note.txt")
+            .expect("the file is created")
+            .expect("the created path is returned");
+        assert!(file.is_file());
+
+        let renamed = app
+            .finish_explorer_edit(ExplorerEdit::Rename(file), "renamed.txt")
+            .expect("the file is renamed")
+            .expect("the renamed path is returned");
+        assert!(renamed.is_file());
+
+        app.finish_explorer_edit(ExplorerEdit::Delete(renamed.clone()), "")
+            .expect("the file is deleted");
+        assert!(!renamed.exists());
+    }
+
+    #[test]
+    fn explorer_creates_a_folder_and_refuses_to_overwrite_it() {
+        let root = scratch_dir("explorer-folder-operations");
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.tree = Some(FileForest::single(root.clone()));
+
+        let folder = app
+            .finish_explorer_edit(ExplorerEdit::NewFolder(root.clone()), "src")
+            .expect("the folder is created")
+            .expect("the created path is returned");
+        assert!(folder.is_dir());
+        assert!(
+            app.finish_explorer_edit(ExplorerEdit::NewFolder(root), "src").is_err(),
+            "an existing folder is not overwritten"
+        );
     }
 
     #[test]

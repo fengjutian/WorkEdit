@@ -36,6 +36,8 @@ pub enum Icon {
     Extensions,
     /// The AI conversation.
     Chat,
+    /// Problems reported by language servers.
+    Problems,
     /// A file of code.
     FileCode,
     /// A file that says how something is run or built.
@@ -72,6 +74,7 @@ impl Icon {
             Icon::Debug => '\u{eb91}',
             Icon::Extensions => '\u{eae6}',
             Icon::Chat => '\u{ea6b}',
+            Icon::Problems => '\u{ea87}',
             Icon::FileCode => '\u{eae9}',
             Icon::FileSetting => '\u{eb51}',
             Icon::FileText => '\u{ec5e}',
@@ -94,6 +97,7 @@ impl Icon {
             Icon::Debug => "debug-alt",
             Icon::Extensions => "extensions",
             Icon::Chat => "comment",
+            Icon::Problems => "warning",
             Icon::FileCode => "file-code",
             Icon::FileSetting => "settings-gear",
             Icon::FileText => "file-text",
