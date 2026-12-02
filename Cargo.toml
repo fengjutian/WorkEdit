@@ -12,6 +12,8 @@ members = [
     "crates/html-to-markdown",
     "crates/lsp",
     "crates/platform",
+    "crates/refineable",
+    "crates/refineable/derive_refineable",
     "crates/render",
     "crates/sum_tree",
     "crates/streaming-diff",
