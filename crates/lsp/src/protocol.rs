@@ -358,6 +358,8 @@ pub struct CompletionItem {
     #[serde(default)]
     pub detail: Option<String>,
     #[serde(default)]
+    pub documentation: Option<serde_json::Value>,
+    #[serde(default)]
     pub kind: Option<i32>,
     #[serde(default)]
     pub insert_text: Option<String>,
@@ -379,6 +381,15 @@ impl CompletionItem {
             .as_deref()
             .or(self.sort_text.as_deref())
             .unwrap_or(&self.label)
+    }
+
+    /// Documentation in either the plain-string or MarkupContent shape.
+    pub fn documentation_text(&self) -> Option<&str> {
+        match self.documentation.as_ref()? {
+            serde_json::Value::String(text) => Some(text),
+            serde_json::Value::Object(object) => object.get("value")?.as_str(),
+            _ => None,
+        }
     }
 }
 

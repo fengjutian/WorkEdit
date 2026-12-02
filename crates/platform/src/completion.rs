@@ -137,7 +137,9 @@ pub fn draw(
 ) {
     let items = popup.items();
     let shown = items.len().min(VISIBLE);
-    let height = shown as f32 * ITEM_HEIGHT + PADDING * 2.0;
+    let documentation = popup.selected_item().and_then(CompletionItem::documentation_text);
+    let detail_height = documentation.map(|_| 70.0).unwrap_or(0.0);
+    let height = shown as f32 * ITEM_HEIGHT + PADDING * 2.0 + detail_height;
     let width = WIDTH.min(body.size.width.max(1.0));
 
     // The list goes under the caret, unless there is no room for it there.
@@ -208,6 +210,21 @@ pub fn draw(
             );
         }
     }
+    if let Some(documentation) = documentation {
+        let y = list.origin.y + PADDING + shown as f32 * ITEM_HEIGHT;
+        scene.push_quad(Rect::new(list.origin.x, y, list.size.width, 1.0), Color::rgb(0.24, 0.27, 0.34), viewport);
+        scene.push_text(
+            documentation.to_owned(),
+            Rect::new(list.origin.x + 8.0, y + 7.0, list.size.width - 16.0, 58.0),
+            TextStyle {
+                clip: list,
+                color: Color::rgb(0.72, 0.76, 0.84),
+                font_size: 12.0,
+                line_height: 17.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+    }
 }
 
 #[cfg(test)]
@@ -218,6 +235,7 @@ mod tests {
         CompletionItem {
             label: label.to_owned(),
             detail: None,
+            documentation: None,
             kind: None,
             insert_text: None,
             sort_text: None,

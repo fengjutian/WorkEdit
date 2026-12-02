@@ -108,6 +108,12 @@ enum NavigationRequest {
     Definition,
     References,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NavigationPlace {
+    path: PathBuf,
+    line: usize,
+}
 use session::Session;
 use settings::{KeyRow, Kind as SettingKind, Settings};
 use sidebar::{Action as SideBarAction, Row as SideBarRow};
@@ -211,6 +217,14 @@ pub struct NativeApplication {
     diagnostics: std::collections::HashMap<String, Vec<codeweaver_lsp::protocol::Diagnostic>>,
     /// The kind of location answer currently expected from the server.
     navigation_request: Option<NavigationRequest>,
+    /// Whether the next ordinary language-server response is a hover answer.
+    hover_pending: bool,
+    /// The hover text shown beside the caret.
+    hover: Option<String>,
+    /// Places left behind by definition, reference, problem, and symbol jumps.
+    navigation_back: Vec<NavigationPlace>,
+    /// Places that can be revisited after going back.
+    navigation_forward: Vec<NavigationPlace>,
     /// The version the server is told next.
     server_generation: i64,
     /// The completions the server offered, when the list is open.
@@ -873,6 +887,10 @@ impl NativeApplication {
             server,
             diagnostics: std::collections::HashMap::new(),
             navigation_request: None,
+            hover_pending: false,
+            hover: None,
+            navigation_back: Vec::new(),
+            navigation_forward: Vec::new(),
             server_generation: 1,
             completion: None,
             actions: None,
@@ -3966,7 +3984,11 @@ impl NativeApplication {
             }
         }
         for answer in locations {
-            self.receive_navigation_answer(answer);
+            if self.hover_pending {
+                self.receive_hover_answer(answer);
+            } else {
+                self.receive_navigation_answer(answer);
+            }
             changed = true;
         }
 
@@ -4592,6 +4614,10 @@ impl NativeApplication {
     /// The list of completions takes the keys that move inside it, and
     /// Ctrl+Space asks the server what could come next.
     fn handle_lsp_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
+        if self.hover.is_some() && matches!(key, Key::Named(NamedKey::Escape)) {
+            self.hover = None;
+            return true;
+        }
         if self.completion.is_some() {
             let mut completion = self.completion.take().expect("the list is open");
             match key {
@@ -4653,7 +4679,7 @@ impl NativeApplication {
 
     /// Asks the language server for a definition or all references at the caret.
     fn request_navigation(&mut self, request: NavigationRequest) {
-        if self.navigation_request.is_some() {
+        if self.navigation_request.is_some() || self.hover_pending {
             self.status = Some("上一个导航请求还没有返回".to_owned());
             return;
         }
@@ -4686,6 +4712,39 @@ impl NativeApplication {
         match server.request(method, params) {
             Ok(()) => self.navigation_request = Some(request),
             Err(error) => self.status = Some(format!("语言服务器请求失败：{error}")),
+        }
+    }
+
+    fn request_hover(&mut self) {
+        if self.navigation_request.is_some() || self.hover_pending {
+            self.status = Some("上一个语言请求还没有返回".to_owned());
+            return;
+        }
+        let Some(uri) = self.uri_of_the_open_file() else {
+            self.status = Some("没有打开的文件".to_owned());
+            return;
+        };
+        let position = lsp::position_of(
+            self.panes[front_tab(&self.groups)].editor.buffer(),
+            self.panes[front_tab(&self.groups)].editor.caret().0,
+        );
+        let Some(server) = self.server.as_ref() else {
+            self.status = Some("没有语言服务器，无法显示悬浮提示".to_owned());
+            return;
+        };
+        let params = serde_json::json!({ "textDocument": { "uri": uri }, "position": position });
+        match server.request("textDocument/hover", params) {
+            Ok(()) => { self.hover_pending = true; self.hover = None; }
+            Err(error) => self.status = Some(format!("语言服务器请求失败：{error}")),
+        }
+    }
+
+    fn receive_hover_answer(&mut self, answer: serde_json::Value) {
+        self.hover_pending = false;
+        let contents = answer.get("contents").unwrap_or(&answer);
+        self.hover = hover_text(contents).filter(|text| !text.trim().is_empty());
+        if self.hover.is_none() {
+            self.status = Some("这里没有悬浮提示".to_owned());
         }
     }
 
@@ -8623,6 +8682,7 @@ impl NativeApplication {
             "editor.codeAction" => self.request_code_action(),
             "editor.gotoDefinition" => self.request_navigation(NavigationRequest::Definition),
             "editor.findReferences" => self.request_navigation(NavigationRequest::References),
+            "editor.showHover" => self.request_hover(),
             "editor.find" => self.open_find(false),
             "editor.columnSelectDown" => {
                 self.column_select(multicursor::Direction::Down);
@@ -10366,6 +10426,7 @@ impl ApplicationHandler for NativeApplication {
                         find: self.find.as_ref(),
                         rename: self.rename_box.as_ref(),
                         completion: self.completion.as_ref(),
+                        hover: self.hover.as_deref(),
                         actions: self.actions.as_ref(),
                         task_panel,
                         active_column: self.groups.active(),
@@ -10435,6 +10496,22 @@ fn language_label(language: Option<Language>) -> &'static str {
         Some(Language::Cpp) => "C++",
         Some(Language::Go) => "Go",
         None => "纯文本",
+    }
+}
+
+/// Reads the text out of every LSP hover shape used in practice.
+fn hover_text(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Array(parts) => {
+            let text = parts.iter().filter_map(hover_text).collect::<Vec<_>>().join("\n");
+            (!text.is_empty()).then_some(text)
+        }
+        serde_json::Value::Object(object) => object
+            .get("value")
+            .or_else(|| object.get("contents"))
+            .and_then(hover_text),
+        _ => None,
     }
 }
 
@@ -10555,6 +10632,8 @@ struct Chrome<'a> {
     rename: Option<&'a RenameBox>,
     /// The list of completions, when it is open.
     completion: Option<&'a CompletionPopup>,
+    /// The language-server hover shown beside the caret.
+    hover: Option<&'a str>,
     /// The things the server offers to do, when the list is open.
     actions: Option<&'a ActionPopup>,
     /// The output of the task, when the panel is open.
@@ -11197,6 +11276,14 @@ fn build_scene(
         );
     }
 
+    if let Some(text) = chrome.hover
+        && let Some(tab) = active_tab
+        && let Some(pane) = panes.get_mut(tab)
+        && let Some(point) = pane.view.point_of(pane.editor.caret().0)
+    {
+        push_hover(&mut scene, viewport, body, point, text);
+    }
+
     // The list of the things the server offers floats under the caret as
     // well.
     if let Some(popup) = chrome.actions
@@ -11237,6 +11324,30 @@ fn build_scene(
     }
 
     scene
+}
+
+/// Draws language information beside the caret.
+fn push_hover(scene: &mut FrameScene, viewport: Rect, body: Rect, caret: (f32, f32), text: &str) {
+    let width = 460.0_f32.min(body.size.width.max(1.0));
+    let lines = text.lines().count().clamp(1, 12) as f32;
+    let height = lines * 19.0 + 20.0;
+    let x = (body.origin.x + caret.0).min(body.max_x() - width).max(body.origin.x);
+    let below = body.origin.y + caret.1 + 24.0;
+    let y = if below + height <= body.max_y() { below } else { (body.origin.y + caret.1 - height).max(body.origin.y) };
+    let panel = Rect::new(x, y, width, height);
+    scene.push_quad(panel, Color::rgb(0.09, 0.10, 0.13), viewport);
+    scene.push_quad(Rect::new(x, y, width, 1.0), Color::rgb(0.30, 0.58, 0.96), viewport);
+    scene.push_text(
+        text.to_owned(),
+        Rect::new(x + 10.0, y + 8.0, width - 20.0, height - 16.0),
+        TextStyle {
+            clip: panel,
+            color: Color::rgb(0.86, 0.89, 0.94),
+            font_size: 13.0,
+            line_height: 19.0,
+            family: TextFamily::Monospace,
+        },
+    );
 }
 
 /// The tabs of a column, with the flag that says which of them have changes.
@@ -13140,6 +13251,31 @@ mod tests {
         assert_eq!(app.search_hits[0].line, 3);
         assert_eq!(app.search_hits[1].line, 8);
         assert_eq!(app.sidebar.section, Section::Builtin(Activity::Search));
+    }
+
+    #[test]
+    fn hover_answers_accept_markup_content_and_escape_closes_them() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.hover_pending = true;
+
+        app.receive_hover_answer(serde_json::json!({
+            "contents": { "kind": "markdown", "value": "```rust\nfn answer() -> i32\n```" }
+        }));
+
+        assert!(app.hover.as_deref().is_some_and(|text| text.contains("fn answer")));
+        assert!(app.handle_lsp_key(&named(NamedKey::Escape)));
+        assert!(app.hover.is_none());
+    }
+
+    #[test]
+    fn hover_text_accepts_the_legacy_array_shape() {
+        let text = hover_text(&serde_json::json!([
+            { "language": "rust", "value": "fn run()" },
+            "Runs the task"
+        ])).expect("the hover has text");
+
+        assert!(text.contains("fn run()"));
+        assert!(text.contains("Runs the task"));
     }
 
     #[test]
