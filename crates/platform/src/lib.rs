@@ -3688,6 +3688,9 @@ impl NativeApplication {
         }
         self.sidebar.pick(section.clone());
         self.save_session();
+        if self.sidebar.selected() != Some(&Section::Builtin(Activity::Search)) {
+            self.search = None;
+        }
         if section == Section::Builtin(Activity::Search) && self.sidebar.is_open() {
             self.open_search_panel(false);
         }
@@ -7099,18 +7102,9 @@ impl NativeApplication {
                         Some(error) => error.clone(),
                         None => format!("把扩展放进 {}", self.extension_folder_hint()),
                     };
-                    return sidebar::list_rows(
-                        panel,
-                        vec![sidebar::Row {
-                            title: "安装扩展…".to_owned(),
-                            detail,
-                            depth: 0,
-                            directory: false,
-                            expanded: false,
-                            action: SideBarAction::RunCommand("extension.install".to_owned()),
-                            rect: Rect::new(0.0, 0.0, 0.0, 0.0),
-                        }],
-                    );
+                    let mut install = sidebar::Row::text("安装扩展…", "");
+                    install.action = SideBarAction::RunCommand("extension.install".to_owned());
+                    return sidebar::list_rows(panel, vec![install, sidebar::Row::text(detail, "")]);
                 }
                 let rows = self
                     .extensions
@@ -12301,6 +12295,7 @@ fn build_scene(
     let find_bar = chrome
         .find
         .map(|find| find_bar_rect(body, find.replacing()));
+    let install_box = chrome.extension_box.map(|_| extension_install_rect(body));
 
     // The chrome of the columns: the strips of tabs and the rows that say where
     // the files are.
@@ -12351,7 +12346,7 @@ fn build_scene(
                 FindOverlay {
                     // The find bar floats over the body, so the text under it
                     // is left out.
-                    bar: find_bar,
+                    bar: install_box.or(find_bar),
                     matches,
                     current: current_match,
                 }
@@ -12470,10 +12465,12 @@ fn build_scene(
             .or(chrome.commit)
             .or(chrome.git_box.map(|box_| &box_.input))
             .or(chrome.add_folder)
-            .or(chrome.explorer_edit)
-            .or(chrome.extension_box),
+            .or(chrome.explorer_edit),
         &mut ui_measurer,
     );
+    if let (Some(input), Some(rect)) = (chrome.extension_box, install_box) {
+        draw_rename_box(&mut scene, viewport, rect, input, &mut ui_measurer);
+    }
 
     // The box that asks which folder of the workspace is taken out floats over
     // the body as well: it is a list of the roots, and the picked one is the
@@ -13063,6 +13060,11 @@ fn rename_box_rect(body: Rect) -> Rect {
     Rect::new(body.origin.x + 8.0, body.origin.y + 8.0, width, 40.0)
 }
 
+fn extension_install_rect(body: Rect) -> Rect {
+    let width = 460.0f32.min((body.size.width - 16.0).max(1.0));
+    Rect::new(body.max_x() - width - 8.0, body.origin.y + 8.0, width, 40.0)
+}
+
 /// Draws the box that asks for the new name.
 fn push_rename_box(
     scene: &mut FrameScene,
@@ -13075,8 +13077,16 @@ fn push_rename_box(
         return;
     };
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
-    let box_ = rename_box_rect(body);
+    draw_rename_box(scene, viewport, rename_box_rect(body), rename, measurer);
+}
 
+fn draw_rename_box(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    box_: Rect,
+    rename: &RenameBox,
+    measurer: &mut dyn TextMeasurer,
+) {
     scene.push_quad(box_, Color::rgb(0.10, 0.12, 0.16), viewport);
     scene.push_quad(
         Rect::new(box_.origin.x, box_.origin.y, box_.size.width, 1.0),
@@ -13086,7 +13096,7 @@ fn push_rename_box(
 
     // The name that is being renamed, in a quieter colour.
     let label = rename.title();
-    let label_width = measurer.measure(&label, 13.0).width;
+    let label_width = measurer.measure(&label, 13.0).width.min(box_.size.width * 0.55);
     scene.push_text(
         label,
         Rect::new(
@@ -13096,7 +13106,7 @@ fn push_rename_box(
             20.0,
         ),
         TextStyle {
-            clip: viewport,
+            clip: Rect::new(box_.origin.x + 12.0, box_.origin.y, label_width + 4.0, box_.size.height),
             color: Color::rgb(0.55, 0.60, 0.68),
             font_size: 13.0,
             line_height: 20.0,
@@ -14093,6 +14103,19 @@ mod tests {
         // Picking it again hides the side bar.
         app.press_activity_bar(point, &layout);
         assert!(!app.sidebar.is_open(), "the side bar is hidden");
+    }
+
+    #[test]
+    fn leaving_search_from_the_activity_bar_releases_the_keyboard() {
+        let mut app = app_with_search();
+        let layout = WindowLayout::of(Size::new(1280.0, 800.0), 0.0, true, &Shape::leaf());
+        let files = Point { x: 24.0, y: 20.0 };
+
+        app.press_activity_bar(files, &layout);
+
+        assert_eq!(app.sidebar.selected(), Some(&Section::Builtin(Activity::Files)));
+        assert!(app.search.is_none());
+        assert!(!app.handle_search_key(&character("x"), Some("x")));
     }
 
     #[test]

@@ -390,7 +390,7 @@ pub fn draw_rows(
                 18.0,
             ),
             TextStyle {
-                clip: viewport,
+                clip: panel,
                 color: if row.directory {
                     DIRECTORY_COLOR
                 } else {
