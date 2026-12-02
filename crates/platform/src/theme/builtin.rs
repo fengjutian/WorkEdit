@@ -17,6 +17,8 @@ use crate::theme::{parse::parse as read_theme, Kind, Registry, Theme};
 const CODEWEAVER_DARK: &str = include_str!("../themes/codeweaver-dark.json");
 
 /// The themes of VS Code, as they are in the sources of VS Code.
+const DARK_2026: &str = include_str!("../../../../vendor/vscode-themes/2026-dark.json");
+const LIGHT_2026: &str = include_str!("../../../../vendor/vscode-themes/2026-light.json");
 const DARK_MODERN: &str = include_str!("../../../../vendor/vscode-themes/dark_modern.json");
 const DARK_PLUS: &str = include_str!("../../../../vendor/vscode-themes/dark_plus.json");
 const DARK_VS: &str = include_str!("../../../../vendor/vscode-themes/dark_vs.json");
@@ -30,6 +32,8 @@ const HC_BLACK: &str = include_str!("../../../../vendor/vscode-themes/hc_black.j
 /// A theme stands on another one by the name of the file: `dark_modern` says
 /// `"include": "./dark_plus.json"`.
 const FILES: &[(&str, &str)] = &[
+    ("2026-dark.json", DARK_2026),
+    ("2026-light.json", LIGHT_2026),
     ("dark_modern.json", DARK_MODERN),
     ("dark_plus.json", DARK_PLUS),
     ("dark_vs.json", DARK_VS),
@@ -68,6 +72,8 @@ pub fn registry() -> Registry {
             CODEWEAVER_DARK,
             &read_a_file,
         ),
+        vscode("Dark 2026", "Dark 2026", DARK_2026),
+        vscode("Light 2026", "Light 2026", LIGHT_2026),
         vscode("Default Dark Modern", "Dark Modern", DARK_MODERN),
         vscode("Default Dark+", "Dark+", DARK_PLUS),
         vscode("Default Light Modern", "Light Modern", LIGHT_MODERN),
@@ -120,6 +126,23 @@ mod tests {
         assert_eq!(
             theme.palette.window.editor_background,
             Color::rgb(31.0 / 255.0, 31.0 / 255.0, 31.0 / 255.0)
+        );
+        assert_eq!(theme.kind, Kind::Dark);
+    }
+
+    #[test]
+    fn the_dark_theme_of_2026_has_the_colors_it_has_in_vs_code() {
+        let registry = registry();
+        let theme = registry.by_id("Dark 2026").expect("the theme is there");
+        // The ground of the document is the one of VS Code since 2026:
+        // #121314, and the ground of the window around it is #191A1B.
+        assert_eq!(
+            theme.palette.window.editor_background,
+            Color::rgb(0x12 as f32 / 255.0, 0x13 as f32 / 255.0, 0x14 as f32 / 255.0)
+        );
+        assert_eq!(
+            theme.palette.window.side_bar_background,
+            Color::rgb(0x19 as f32 / 255.0, 0x1A as f32 / 255.0, 0x1B as f32 / 255.0)
         );
         assert_eq!(theme.kind, Kind::Dark);
     }

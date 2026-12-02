@@ -7864,6 +7864,12 @@ impl NativeApplication {
         );
         let renderer = pollster::block_on(Renderer::new(window.clone()))
             .context("failed to initialize wgpu")?;
+        eprintln!(
+            "PROBE create_window inner={:?} scale={} outer={:?}",
+            window.inner_size(),
+            window.scale_factor(),
+            window.outer_size()
+        );
         window.set_ime_allowed(true);
         window.set_ime_purpose(ImePurpose::Normal);
         window.request_redraw();
@@ -11496,10 +11502,22 @@ impl ApplicationHandler for NativeApplication {
                 event_loop.exit();
             }
             WindowEvent::Resized(size) => {
+                eprintln!(
+                    "PROBE Resized {:?} scale={}",
+                    size,
+                    window.scale_factor()
+                );
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.resize(size);
                 }
                 window.request_redraw();
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                eprintln!(
+                    "PROBE ScaleFactorChanged {} inner={:?}",
+                    scale_factor,
+                    window.inner_size()
+                );
             }
             WindowEvent::Ime(ime) => {
                 match ime {
@@ -12022,6 +12040,11 @@ impl ApplicationHandler for NativeApplication {
                 window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
+                eprintln!(
+                    "PROBE RedrawRequested inner={:?} scale={}",
+                    window.inner_size(),
+                    window.scale_factor()
+                );
                 // The breakpoints follow the text: a breakpoint that was above
                 // a line that was added is on the line the text is on now.
                 self.follow_the_breakpoints();
@@ -12226,7 +12249,9 @@ impl ApplicationHandler for NativeApplication {
                     },
                 );
                 match renderer.render(&scene, scale_factor) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        eprintln!("PROBE frame drawn");
+                    }
                     Err(RendererError::Surface(wgpu::SurfaceError::Lost)) => {
                         renderer.resize(window.inner_size());
                         window.request_redraw();

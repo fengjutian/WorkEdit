@@ -594,8 +594,16 @@ impl Renderer {
 
     pub fn render(&mut self, scene: &FrameScene, scale_factor: f64) -> Result<(), RendererError> {
         if self.size.width == 0 || self.size.height == 0 {
+            eprintln!("PROBE render early-return size={:?}", self.size);
             return Ok(());
         }
+        eprintln!(
+            "PROBE render size={:?} quads={} texts={} clear={:?}",
+            self.size,
+            scene.quads.len(),
+            scene.glyph_runs.len(),
+            scene.clear
+        );
         let scale = scale_factor as f32;
         let instances: Vec<_> = scene
             .quads

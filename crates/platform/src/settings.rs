@@ -1299,8 +1299,12 @@ mod tests {
         let Control::Choice { options, .. } = &theme.control else {
             panic!("the theme is a list of choices");
         };
-        assert_eq!(options.len(), 6);
+        assert_eq!(options.len(), 8);
         assert_eq!(options[0].value, "CodeWeaver Dark");
+        assert_eq!(
+            options[1].value, "Dark 2026",
+            "the dark theme of VS Code of 2026 is offered"
+        );
         assert_eq!(
             theme.default,
             Value::Text("CodeWeaver Dark".to_owned()),

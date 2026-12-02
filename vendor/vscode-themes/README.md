@@ -4,6 +4,8 @@
 
 | 文件 | 来源 |
 |---|---|
+| `2026-dark.json` | `vscode-main/extensions/theme-defaults/themes/2026-dark.json` |
+| `2026-light.json` | `vscode-main/extensions/theme-defaults/themes/2026-light.json` |
 | `dark_modern.json` | `vscode-main/extensions/theme-defaults/themes/dark_modern.json` |
 | `dark_plus.json` | `vscode-main/extensions/theme-defaults/themes/dark_plus.json` |
 | `dark_vs.json` | `vscode-main/extensions/theme-defaults/themes/dark_vs.json` |
