@@ -114,13 +114,15 @@ impl AgentSession {
 
     /// Answers the pending permission request.
     pub fn answer_permission(&mut self, option_id: &str) -> Result<(), String> {
-        let Some(pending) = self.panel.pending_permission.clone() else {
+        let Some(pending) = self.panel.pending_permission().cloned() else {
             return Err("no permission request is waiting".to_owned());
         };
         self.client
             .respond_to_permission(pending.request_id, PermissionOutcome::selected(option_id))
             .map_err(|error| error.to_string())?;
-        self.panel.pending_permission = None;
+        // The agent may have asked for another tool call while this one was
+        // waiting: the next request takes its turn now.
+        self.panel.clear_pending_permission();
         Ok(())
     }
 

@@ -70,12 +70,7 @@ impl Worktree {
     /// cached stays in force although it is wrong. For the first moments after
     /// a listing was taken the number of things in the folder is counted as
     /// well: one more file is one more file.
-    fn may_have_changed(
-        &self,
-        path: &Path,
-        taken: SystemTime,
-        count: usize,
-    ) -> io::Result<bool> {
+    fn may_have_changed(&self, path: &Path, taken: SystemTime, count: usize) -> io::Result<bool> {
         let trusted = taken.elapsed().is_ok_and(|age| age >= Self::TRUST);
         if trusted {
             return Ok(false);
@@ -102,13 +97,24 @@ mod tests {
         let added = root.join("added.txt");
         fs::write(&added, "needle").unwrap();
         let results = crate::search::search_worktree(
-            &shared, std::slice::from_ref(&root), "needle", Default::default(),
+            &shared,
+            std::slice::from_ref(&root),
+            "needle",
+            Default::default(),
         );
-        assert!(!results.hits.is_empty(), "the file that was just put in is found");
+        assert!(
+            !results.hits.is_empty(),
+            "the file that was just put in is found"
+        );
         assert_eq!(results.hits[0].path, added);
         assert!(Arc::ptr_eq(&untouched, &tree.entries(&other).unwrap()));
 
         fs::remove_file(&added).unwrap();
-        assert!(tree.entries(&root).unwrap().iter().all(|entry| entry.path != added));
+        assert!(
+            tree.entries(&root)
+                .unwrap()
+                .iter()
+                .all(|entry| entry.path != added)
+        );
     }
 }

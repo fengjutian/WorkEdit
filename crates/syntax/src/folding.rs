@@ -86,8 +86,10 @@ fn foldable_of(text: &str, node: Node, range: &Range<usize>) -> Option<Foldable>
         return None;
     }
     // The arrow is drawn next to the first line of the region, so the region
-    // has to begin on a line that is on screen.
-    if node.start_byte() < range.start || node.start_byte() > range.end {
+    // has to begin on a line that is on screen. `range.end` is the first byte
+    // that is *not* on the screen, so a region that begins there is not on the
+    // screen either.
+    if node.start_byte() < range.start || node.start_byte() >= range.end {
         return None;
     }
     Some(Foldable {
@@ -100,14 +102,27 @@ fn foldable_of(text: &str, node: Node, range: &Range<usize>) -> Option<Foldable>
 }
 
 /// The offset of the end of the line that holds `offset`.
+///
+/// The break of a line is not part of the line, and a `\r\n` break is one
+/// break: the carriage return goes with the line feed, not with the text of
+/// the line that is left on the screen.
 fn end_of_line(text: &str, offset: usize) -> usize {
     let offset = offset.min(text.len());
     let Some(tail) = text.get(offset..) else {
         return text.len();
     };
     match tail.find('\n') {
-        Some(at) => offset + at,
+        Some(at) => before_the_break(text, offset + at),
         None => text.len(),
+    }
+}
+
+/// The offset of the byte before a line break that is at `newline`.
+fn before_the_break(text: &str, newline: usize) -> usize {
+    if newline > 0 && text.as_bytes().get(newline - 1) == Some(&b'\r') {
+        newline - 1
+    } else {
+        newline
     }
 }
 
@@ -117,11 +132,13 @@ fn end_of_the_last_line(text: &str, node: Node) -> usize {
     if end == 0 {
         return 0;
     }
-    let before = text.get(..end).and_then(|head| head.as_bytes().get(end - 1));
+    let before = text
+        .get(..end)
+        .and_then(|head| head.as_bytes().get(end - 1));
     if before == Some(&b'\n') {
         // The node ends with a line break: the last line of it is the one
-        // before that break.
-        return end - 1;
+        // before that break, and the break itself is not part of the line.
+        return before_the_break(text, end - 1);
     }
     end_of_line(text, end)
 }
@@ -232,9 +249,63 @@ mod tests {
     }
 
     #[test]
+    fn the_folded_part_does_not_include_the_carriage_return() {
+        // A Windows file breaks its lines with `\r\n`. The break is one break:
+        // the carriage return belongs to it, not to the line that is left on
+        // the screen.
+        let text = "fn main() {\r\n    let x = 1;\r\n}\r\n";
+        let foldable = foldables_of_text(Language::Rust, text)[0];
+        assert_eq!(
+            &text[foldable.start..],
+            "\r\n    let x = 1;\r\n}\r\n",
+            "the folded part starts at the break"
+        );
+        assert_eq!(
+            &text[..foldable.end],
+            "fn main() {\r\n    let x = 1;\r\n}",
+            "the last line that stays on the screen does not end with a carriage return"
+        );
+    }
+
+    #[test]
+    fn a_region_that_begins_where_the_screen_ends_is_not_found() {
+        let text = "fn a() {\n    let x = 1;\n}\n\nfn b() {\n    let y = 2;\n}\n";
+        let mut syntax = Syntax::new();
+        syntax.set_language(Some(Language::Rust));
+        syntax.parse_text(text, 1, text.lines().count());
+        // The second function begins at byte 27, which is the first byte that
+        // is not on the screen.
+        assert_eq!(&text[27..], "fn b() {\n    let y = 2;\n}\n");
+        let lines: Vec<usize> = syntax
+            .foldables_of_text(text, 0..27)
+            .iter()
+            .map(|foldable| foldable.line)
+            .collect();
+        assert_eq!(
+            lines,
+            vec![0],
+            "the region that starts off the screen has no arrow"
+        );
+        let lines: Vec<usize> = syntax
+            .foldables_of_text(text, 0..28)
+            .iter()
+            .map(|foldable| foldable.line)
+            .collect();
+        assert_eq!(
+            lines,
+            vec![0, 4],
+            "one byte further and it is on the screen"
+        );
+    }
+
+    #[test]
     fn a_document_without_a_grammar_has_no_regions() {
         let mut syntax = Syntax::new();
         syntax.parse_text("fn main() {\n}\n", 1, 2);
-        assert!(syntax.foldables_of_text("fn main() {\n}\n", 0..12).is_empty());
+        assert!(
+            syntax
+                .foldables_of_text("fn main() {\n}\n", 0..12)
+                .is_empty()
+        );
     }
 }

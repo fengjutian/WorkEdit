@@ -62,33 +62,45 @@ impl FrameReader {
 
     /// Decides which framing the peer is using.
     ///
-    /// The agent endpoint looks at the first 32 bytes: a `Content-Length`
-    /// header means that framing, anything else that starts with `{` means
-    /// ndjson. The same rule is applied here so both sides agree.
+    /// A message that starts with `{` is one JSON object on a line. A message
+    /// that starts with a header — `Name: value` — is a `Content-Length`
+    /// frame. The name is not required to be `Content-Length` itself: a peer
+    /// may put another header in front of it, and a reader that only knew the
+    /// one name would read that other header as a line of JSON and lose the
+    /// stream.
     fn detect(&self) -> Option<Framing> {
-        let preview_len = self.buffer.len().min(32);
+        // A header block is longer than the name of one header; sixty-four
+        // bytes hold the first header line of any peer this client meets.
+        let preview_len = self.buffer.len().min(64);
         let preview = String::from_utf8_lossy(&self.buffer[..preview_len]).to_string();
-
         let trimmed = preview.trim_start();
-        if trimmed.len() != preview.len() {
-            // Leading whitespace is allowed before a JSON object, but the
-            // header check below is case-insensitive and position tolerant.
+
+        if trimmed.starts_with('{') {
+            return Some(Framing::Ndjson);
         }
-        let header_like = trimmed
-            .split(|c: char| c == ':' || c.is_whitespace())
+
+        let first_line = trimmed.split('\n').next().unwrap_or("");
+        let name = first_line
+            .split(':')
             .next()
             .unwrap_or("")
-            .eq_ignore_ascii_case("content-length");
-        if header_like {
+            .trim_end_matches('\r');
+        let is_header_name = !name.is_empty()
+            && name
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '-');
+        // A header name is a run of letters, digits and dashes. A line of
+        // JSON never looks like one, and `{` was ruled out above. The line
+        // has to be complete — a colon, or the end of it in sight — before
+        // the framing is decided on it.
+        if is_header_name && (first_line.contains(':') || preview.contains('\n')) {
             return Some(Framing::ContentLength);
         }
-        if !trimmed.starts_with('{') {
-            // Neither a header nor JSON yet: wait for more bytes, unless a
-            // newline shows the peer is sending something unparseable.
-            if !self.buffer.contains(&b'\n') {
-                return None;
-            }
-            return Some(Framing::Ndjson);
+
+        // Neither a header nor JSON yet: wait for more bytes, unless a
+        // newline shows the peer is sending something unparseable.
+        if !self.buffer.contains(&b'\n') {
+            return None;
         }
         Some(Framing::Ndjson)
     }
@@ -156,11 +168,16 @@ pub fn serialize(message: &str, framing: Framing) -> Vec<u8> {
 /// Finds the end of a `Content-Length` header block.
 ///
 /// Returns the header length (excluding the separator) and the offset where
-/// the payload starts.
+/// the payload starts. The protocol writes the separator as `\r\n\r\n`, but a
+/// peer that writes its headers with a bare line feed is read as well.
 fn find_header_end(buffer: &[u8]) -> Option<(usize, usize)> {
-    let separator = b"\r\n\r\n";
-    let position = find_bytes(buffer, separator)?;
-    Some((position, position + separator.len()))
+    let windows = find_bytes(buffer, b"\r\n\r\n").map(|at| (at, at + 4));
+    let unix = find_bytes(buffer, b"\n\n").map(|at| (at, at + 2));
+    match (windows, unix) {
+        (Some(windows), Some(unix)) => Some(if windows.0 <= unix.0 { windows } else { unix }),
+        (Some(found), None) | (None, Some(found)) => Some(found),
+        (None, None) => None,
+    }
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -173,9 +190,15 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 /// Reads the `Content-Length` value out of a header block.
+///
+/// A line that is not a header — the trailing line, or anything else a peer
+/// put in the block — is skipped, not taken as the end of the block: the
+/// length is somewhere in there.
 fn parse_content_length(header: &str) -> Option<usize> {
     for line in header.lines() {
-        let (name, value) = line.split_once(':')?;
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
         if name.trim().eq_ignore_ascii_case("content-length") {
             return value.trim().parse::<usize>().ok();
         }
@@ -242,6 +265,43 @@ mod tests {
 
         assert!(reader.push(&chunk).is_empty());
         let frames = reader.push(&payload.as_bytes()[3..]);
+        assert_eq!(frames, vec![payload.to_string()]);
+    }
+
+    #[test]
+    fn reads_a_block_that_puts_another_header_first() {
+        // A peer may send any header before the length. Reading that header
+        // as a line of JSON would lose the rest of the stream.
+        let mut reader = FrameReader::new();
+        let payload = "{\"a\":1}";
+        let mut chunk = b"Content-Type: application/json\r\n".to_vec();
+        chunk.extend_from_slice(format!("Content-Length: {}\r\n\r\n", payload.len()).as_bytes());
+        chunk.extend_from_slice(payload.as_bytes());
+
+        let frames = reader.push(&chunk);
+        assert_eq!(frames, vec![payload.to_string()]);
+        assert_eq!(reader.framing(), Some(Framing::ContentLength));
+    }
+
+    #[test]
+    fn reads_a_block_whose_headers_end_with_line_feeds() {
+        let mut reader = FrameReader::new();
+        let payload = "{\"a\":1}";
+        let chunk = format!("Content-Length: {}\n\n{}", payload.len(), payload);
+
+        let frames = reader.push(chunk.as_bytes());
+        assert_eq!(frames, vec![payload.to_string()]);
+    }
+
+    #[test]
+    fn a_header_line_without_a_colon_does_not_hide_the_length() {
+        let mut reader = FrameReader::new();
+        let payload = "{\"a\":1}";
+        let mut chunk = b"X-Note\r\n".to_vec();
+        chunk.extend_from_slice(format!("Content-Length: {}\r\n\r\n", payload.len()).as_bytes());
+        chunk.extend_from_slice(payload.as_bytes());
+
+        let frames = reader.push(&chunk);
         assert_eq!(frames, vec![payload.to_string()]);
     }
 

@@ -179,10 +179,13 @@ impl EditorPane {
     ///
     /// The answer is read from the text and the file, not remembered: a
     /// remembered flag is wrong the moment something else touches the buffer.
+    /// The text is compared piece by piece, because this runs once per
+    /// keystroke and copying the whole document to compare it is what makes a
+    /// big file feel slow.
     pub fn is_dirty(&self) -> bool {
         match self.document.as_ref() {
-            Some(document) => document.is_dirty(&self.editor.text()),
-            None => !self.editor.text().is_empty(),
+            Some(document) => !self.editor.buffer().equals(document.saved_text()),
+            None => !self.editor.buffer().is_empty(),
         }
     }
 

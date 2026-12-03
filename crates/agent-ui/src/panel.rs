@@ -17,7 +17,7 @@
 //! - **The trace**: what happened during the session, in the order it
 //!   happened, so a run can be read back afterwards.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use codeweaver_agent_acp::{
     PermissionOutcome, SessionEvent, StopReason, ToolCallContent, ToolStatus,
@@ -210,7 +210,17 @@ pub struct AgentPanel {
     /// The tools the agent called, in the order they appeared.
     pub tools: Vec<ToolEntry>,
     /// The permission the agent is waiting for, if any.
-    pub pending_permission: Option<PendingPermission>,
+    ///
+    /// Read it with [`AgentPanel::pending_permission`]: the request that is on
+    /// screen is the front of a queue, and the queue is what makes two
+    /// requests for two tool calls in one turn possible.
+    pending_permission: Option<PendingPermission>,
+    /// The permissions the agent asked for while another one was waiting.
+    ///
+    /// The agent may run tool calls in parallel, and each of them may ask. One
+    /// slot would answer the last question and leave the first tool call
+    /// waiting for ever.
+    permission_queue: VecDeque<PendingPermission>,
     /// Whether a turn is running.
     pub running: bool,
     /// Why the last turn ended.
@@ -318,7 +328,7 @@ impl AgentPanel {
                 request_id,
                 request,
             } => {
-                self.pending_permission = Some(PendingPermission {
+                let pending = PendingPermission {
                     request_id,
                     tool_call_id: request.tool_call_id,
                     title: request.title,
@@ -327,17 +337,29 @@ impl AgentPanel {
                         .iter()
                         .map(|option| option.option_id.clone())
                         .collect(),
-                });
+                };
+                // A request that arrives while another one is on screen waits
+                // its turn instead of replacing it: the first one still has
+                // to be answered, or the tool call that asked it is stuck.
+                match self.pending_permission {
+                    Some(_) => self.permission_queue.push_back(pending),
+                    None => self.pending_permission = Some(pending),
+                }
             }
             SessionEvent::TurnCompleted { stop_reason } => {
                 self.running = false;
                 self.last_stop_reason = Some(stop_reason);
                 // A turn that ends cannot still be waiting for a decision.
                 self.pending_permission = None;
+                self.permission_queue.clear();
             }
             SessionEvent::Disconnected { reason } => {
                 self.running = false;
                 self.error = Some(reason);
+                // Nothing can be approved any more: the endpoint that would
+                // have answered is gone.
+                self.pending_permission = None;
+                self.permission_queue.clear();
             }
         }
     }
@@ -353,6 +375,7 @@ impl AgentPanel {
         self.diff_previews.clear();
         self.snapshot_bases.clear();
         self.pending_permission = None;
+        self.permission_queue.clear();
         self.last_stop_reason = None;
         self.error = None;
         self.running = true;
@@ -377,6 +400,22 @@ impl AgentPanel {
             prompt: std::mem::take(&mut self.current_prompt),
             response: self.transcript.clone(),
         });
+    }
+
+    /// The permission the agent is waiting for, if any.
+    ///
+    /// The agent may have asked for more than one: they wait in the order they
+    /// came, and the one that is answered first is the one that is on screen.
+    pub fn pending_permission(&self) -> Option<&PendingPermission> {
+        self.pending_permission.as_ref()
+    }
+
+    /// Drops the permission that was just answered and shows the next one.
+    ///
+    /// Call this after answering: a second request that arrived while the
+    /// first one was on screen has been waiting for it.
+    pub fn clear_pending_permission(&mut self) {
+        self.pending_permission = self.permission_queue.pop_front();
     }
 
     /// The answer to the pending permission request, if there is one.
@@ -425,6 +464,13 @@ impl AgentPanel {
 
     /// Records a proposed change and waits for the user's decision.
     pub fn offer_diff(&mut self, path: String, patch: &str) {
+        // The protocol repeats a proposal as the tool call moves on, and the
+        // same patch is the same change: it must not become a second proposal
+        // that nobody can settle, with the old hunks left to be applied
+        // against the new patch.
+        if self.patches.get(&path).is_some_and(|known| known == patch) {
+            return;
+        }
         let hunks = parse_hunks(patch);
         if hunks.is_empty() {
             return;
@@ -434,13 +480,24 @@ impl AgentPanel {
             detail: format!("{path} · {} 个变更块", hunks.len()),
         });
         self.patches.insert(path.clone(), patch.to_owned());
-        self.pending_diffs.push(DiffProposal {
+        let proposal = DiffProposal {
             from_snapshot: false,
-            path,
+            path: path.clone(),
             hunks,
             base_version: None,
             base_text: None,
-        });
+        };
+        // A newer patch for a file that already has one waiting replaces it:
+        // there is one change waiting for a path, and it is the last one the
+        // agent proposed.
+        match self
+            .pending_diffs
+            .iter()
+            .position(|existing| existing.path == path)
+        {
+            Some(index) => self.pending_diffs[index] = proposal,
+            None => self.pending_diffs.push(proposal),
+        }
     }
 
     fn finish_snapshot_previews(&mut self, tool_call_id: &str) {
@@ -773,13 +830,50 @@ mod tests {
                 }],
             },
         });
-        assert!(panel.pending_permission.is_some());
+        assert!(panel.pending_permission().is_some());
 
         panel.apply(SessionEvent::TurnCompleted {
             stop_reason: StopReason::EndTurn,
         });
-        assert!(panel.pending_permission.is_none());
+        assert!(panel.pending_permission().is_none());
         assert!(!panel.running);
+    }
+
+    #[test]
+    fn a_second_permission_request_waits_its_turn() {
+        // Two tool calls run in parallel and each of them asks. Answering the
+        // one on screen must not leave the other unanswered.
+        let mut panel = AgentPanel::new();
+        panel.begin_turn();
+        for (request_id, tool_call_id) in [(7, "call-1"), (8, "call-2")] {
+            panel.apply(SessionEvent::PermissionRequested {
+                request_id,
+                request: PermissionRequest {
+                    session_id: "s".to_owned(),
+                    tool_call_id: tool_call_id.to_owned(),
+                    title: "apply_diff".to_owned(),
+                    options: vec![PermissionOption {
+                        option_id: "allow".to_owned(),
+                        name: "Allow".to_owned(),
+                        kind: "allow_once".to_owned(),
+                    }],
+                },
+            });
+        }
+
+        assert_eq!(
+            panel.pending_permission().map(|pending| pending.request_id),
+            Some(7),
+            "the first request is the one on screen"
+        );
+        panel.clear_pending_permission();
+        assert_eq!(
+            panel.pending_permission().map(|pending| pending.request_id),
+            Some(8),
+            "the second request takes its turn"
+        );
+        panel.clear_pending_permission();
+        assert!(panel.pending_permission().is_none());
     }
 
     #[test]
@@ -791,6 +885,33 @@ mod tests {
         });
         assert!(!panel.running);
         assert!(panel.error.is_some());
+    }
+
+    #[test]
+    fn a_proposal_that_is_sent_twice_is_asked_about_once() {
+        let mut panel = AgentPanel::new();
+        panel.begin_turn();
+        let patch = "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,1 @@\n-a\n+A\n";
+        panel.offer_diff("f.txt".to_owned(), patch);
+        panel.offer_diff("f.txt".to_owned(), patch);
+
+        assert_eq!(panel.pending_diffs.len(), 1, "the same change is one change");
+
+        // A newer patch for the same file replaces the one that is waiting:
+        // the hunks that are applied are the hunks of the last patch.
+        panel.offer_diff(
+            "f.txt".to_owned(),
+            "--- a/f.txt\n+++ b/f.txt\n@@ -2,1 +2,1 @@\n-b\n+B\n",
+        );
+        assert_eq!(panel.pending_diffs.len(), 1);
+        assert_eq!(
+            panel.patches.get("f.txt").map(String::as_str),
+            Some("--- a/f.txt\n+++ b/f.txt\n@@ -2,1 +2,1 @@\n-b\n+B\n")
+        );
+        assert_eq!(
+            panel.diff_for("f.txt").map(|diff| diff.hunks[0].line),
+            Some(2)
+        );
     }
 
     #[test]

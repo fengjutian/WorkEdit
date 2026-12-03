@@ -158,16 +158,19 @@ pub fn search_worktree(
     }
     // The places are sorted by the file they are in: a list in the order the
     // disk gave the files is not a list a person can read.
-    results.hits.sort_by(|left, right| {
-        left.path
-            .cmp(&right.path)
-            .then(left.line.cmp(&right.line))
-    });
+    results
+        .hits
+        .sort_by(|left, right| left.path.cmp(&right.path).then(left.line.cmp(&right.line)));
     results
 }
 
 /// Walks the project and collects the places the text is in.
-fn walk(worktree: &crate::worktree::Worktree, root: &Path, needle: &str, options: SearchOptions) -> SearchResults {
+fn walk(
+    worktree: &crate::worktree::Worktree,
+    root: &Path,
+    needle: &str,
+    options: SearchOptions,
+) -> SearchResults {
     let mut results = SearchResults::default();
     if needle.is_empty() {
         return results;
@@ -188,14 +191,19 @@ fn walk(worktree: &crate::worktree::Worktree, root: &Path, needle: &str, options
         None
     };
     let paths = options.path_filter.replace('\\', "/");
-    let (exclude, include): (Vec<_>, Vec<_>) = paths.split(',')
-        .map(str::trim).filter(|pattern| !pattern.is_empty())
+    let (exclude, include): (Vec<_>, Vec<_>) = paths
+        .split(',')
+        .map(str::trim)
+        .filter(|pattern| !pattern.is_empty())
         .partition(|pattern| pattern.starts_with('!'));
     let include: Vec<_> = include.into_iter().map(path_pattern).collect();
-    let exclude: Vec<_> = exclude.into_iter().filter_map(|pattern| {
-        let pattern = pattern.trim_start_matches('!').trim();
-        (!pattern.is_empty()).then(|| path_pattern(pattern))
-    }).collect();
+    let exclude: Vec<_> = exclude
+        .into_iter()
+        .filter_map(|pattern| {
+            let pattern = pattern.trim_start_matches('!').trim();
+            (!pattern.is_empty()).then(|| path_pattern(pattern))
+        })
+        .collect();
     let git_ignored = ignore::ignored_by_git(root);
     let ignored = tree::ignored_directories();
 
@@ -213,17 +221,26 @@ fn walk(worktree: &crate::worktree::Worktree, root: &Path, needle: &str, options
             let Ok(metadata) = fs::symlink_metadata(&path) else {
                 continue;
             };
-            if metadata.is_symlink() { continue; }
+            if metadata.is_symlink() {
+                continue;
+            }
             if git_ignored.is_none() && rules.is_ignored(&path, metadata.is_dir()) {
                 continue;
             }
-            let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
             if metadata.is_dir() {
                 // A directory whose contents are all ignored is written as
                 // `name/`: the walk does not go in, rather than learning that
                 // every file in it is ignored one at a time.
                 let ignored_directory = format!("{relative}/");
-                if git_ignored.as_ref().is_some_and(|set| set.contains(&ignored_directory)) {
+                if git_ignored
+                    .as_ref()
+                    .is_some_and(|set| set.contains(&ignored_directory))
+                {
                     continue;
                 }
                 if !tree::is_ignored_directory(&name, &ignored) {
@@ -234,9 +251,13 @@ fn walk(worktree: &crate::worktree::Worktree, root: &Path, needle: &str, options
             if !metadata.is_file() || metadata.len() > MAX_FILE_SIZE {
                 continue;
             }
-            if git_ignored.as_ref().is_some_and(|set| set.contains(relative.as_str()))
-                || (!include.is_empty() && !include.iter().any(|pattern| pattern.is_match(&relative)))
-                || exclude.iter().any(|pattern| pattern.is_match(&relative)) {
+            if git_ignored
+                .as_ref()
+                .is_some_and(|set| set.contains(relative.as_str()))
+                || (!include.is_empty()
+                    && !include.iter().any(|pattern| pattern.is_match(&relative)))
+                || exclude.iter().any(|pattern| pattern.is_match(&relative))
+            {
                 continue;
             }
             let Ok(bytes) = fs::read(&path) else {
@@ -366,24 +387,37 @@ fn path_pattern(pattern: &str) -> regex::Regex {
     ignore::glob_pattern(pattern, true)
 }
 
-
 pub fn replacement_edits(
-    text: &str, needle: &str, replacement: &str, case_sensitive: bool, whole_word: bool, regex: bool,
+    text: &str,
+    needle: &str,
+    replacement: &str,
+    case_sensitive: bool,
+    whole_word: bool,
+    regex: bool,
 ) -> Result<Vec<(std::ops::Range<usize>, String)>, String> {
     if !regex {
         return places_of(text, needle, case_sensitive, whole_word)
-            .map(|places| places.into_iter().map(|(start, end)| (start..end, replacement.to_owned())).collect())
+            .map(|places| {
+                places
+                    .into_iter()
+                    .map(|(start, end)| (start..end, replacement.to_owned()))
+                    .collect()
+            })
             .ok_or_else(|| "大小写转换后的位置无法安全映射".to_owned());
     }
-    let regex = regex::RegexBuilder::new(needle).case_insensitive(!case_sensitive)
-        .build().map_err(|error| error.to_string())?;
+    let regex = regex::RegexBuilder::new(needle)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .map_err(|error| error.to_string())?;
     let mut edits = Vec::new();
     let mut start = 0;
     for raw_line in text.split_inclusive('\n') {
         let line = raw_line.trim_end_matches(['\r', '\n']);
         for captures in regex.captures_iter(line) {
             let matched = captures.get(0).expect("entire match");
-            if whole_word && !is_whole_word(line, matched.start(), matched.end()) { continue; }
+            if whole_word && !is_whole_word(line, matched.start(), matched.end()) {
+                continue;
+            }
             let mut content = String::new();
             captures.expand(replacement, &mut content);
             edits.push((start + matched.start()..start + matched.end(), content));
@@ -396,6 +430,19 @@ pub fn replacement_edits(
     Ok(edits)
 }
 
+/// The places of `needle` in `text`, as byte ranges.
+///
+/// The case of the letters does not count unless `case_sensitive` says so, and
+/// the text has to be a whole word when that is asked for.
+///
+/// A case insensitive search runs over a folded copy of the text, so every
+/// place it finds has to be carried back to the text it came from. The fold is
+/// not always the same length as what it folds: `İ` becomes two characters and
+/// `ẞ` becomes one, and the two can cancel each other out, which is why the
+/// total length is not a safe test. The fold therefore records where every
+/// character of the folded text starts, and a match that begins or ends inside
+/// a character is dropped: a place that cannot be named in the text is not a
+/// place, and a change at the wrong byte is worse than no change.
 pub fn places_of(
     text: &str,
     needle: &str,
@@ -412,18 +459,58 @@ pub fn places_of(
             .collect();
         return Some(keep_the_whole_words(text, places, whole_word));
     }
-    let lower_needle = needle.to_lowercase();
-    let lower_text = text.to_lowercase();
-    if lower_text.len() != text.len() || lower_needle.len() != needle.len() {
-        // Some letter of this text is longer when it is folded: the places
-        // in the folded text are not the places in the text.
-        return None;
+
+    let (folded, origins) = fold_with_origins(text);
+    let folded_needle: String = needle.chars().flat_map(char::to_lowercase).collect();
+    if folded_needle.is_empty() {
+        return Some(Vec::new());
     }
-    let places = lower_text
-        .match_indices(&lower_needle)
-        .map(|(index, _)| (index, index + needle.len()))
-        .collect();
-    Some(keep_the_whole_words(&lower_text, places, whole_word))
+    let mut places = Vec::new();
+    for (start, _) in folded.match_indices(&folded_needle) {
+        let end = start + folded_needle.len();
+        let (Some(start), Some(end)) = (
+            origin_of(&origins, text.len(), &folded, start),
+            origin_of(&origins, text.len(), &folded, end),
+        ) else {
+            continue;
+        };
+        places.push((start, end));
+    }
+    Some(keep_the_whole_words(text, places, whole_word))
+}
+
+/// Folds `text` to lower case and records where each folded character starts.
+///
+/// The pairs are `(folded byte offset, byte offset in `text`)`, in ascending
+/// order of the folded offset.
+fn fold_with_origins(text: &str) -> (String, Vec<(usize, usize)>) {
+    let mut folded = String::with_capacity(text.len());
+    let mut origins = Vec::with_capacity(text.chars().count());
+    for (origin, character) in text.char_indices() {
+        origins.push((folded.len(), origin));
+        folded.extend(character.to_lowercase());
+    }
+    (folded, origins)
+}
+
+/// The byte offset in the original text of a byte offset in the folded one.
+///
+/// Returns `None` when the offset falls inside a character whose lower case is
+/// not the same length as the character: no character of the original text
+/// starts there.
+fn origin_of(
+    origins: &[(usize, usize)],
+    original_len: usize,
+    folded: &str,
+    offset: usize,
+) -> Option<usize> {
+    if offset == folded.len() {
+        return Some(original_len);
+    }
+    origins
+        .binary_search_by_key(&offset, |(folded_at, _)| *folded_at)
+        .ok()
+        .map(|index| origins[index].1)
 }
 
 /// Keeps the places that are whole words.
@@ -467,13 +554,22 @@ mod tests {
         write_file(&root.join("ignored").join("hidden.rs"), "needle");
         write_file(&root.join("miss.log"), "needle");
         write_file(&root.join("keep.log"), "needle");
-        let results = search(&root, "needle", SearchOptions {
-            path_filter: "**/*.rs,**/*.log,!**/*_test.rs".to_owned(),
-            ..SearchOptions::default()
-        });
+        let results = search(
+            &root,
+            "needle",
+            SearchOptions {
+                path_filter: "**/*.rs,**/*.log,!**/*_test.rs".to_owned(),
+                ..SearchOptions::default()
+            },
+        );
         assert_eq!(results.hits.len(), 2);
         assert!(results.hits.iter().any(|hit| hit.path.ends_with("main.rs")));
-        assert!(results.hits.iter().any(|hit| hit.path.ends_with("keep.log")));
+        assert!(
+            results
+                .hits
+                .iter()
+                .any(|hit| hit.path.ends_with("keep.log"))
+        );
     }
 
     /// A directory of scratch files, empty and unique per check.
@@ -498,10 +594,14 @@ mod tests {
     fn search_reports_an_invalid_regex_before_reading_files() {
         let root = scratch("search-invalid-regex");
         write_file(&root.join("notes.txt"), "[\n");
-        let results = search(&root, "[", SearchOptions {
-            regex: true,
-            ..SearchOptions::default()
-        });
+        let results = search(
+            &root,
+            "[",
+            SearchOptions {
+                regex: true,
+                ..SearchOptions::default()
+            },
+        );
         assert!(results.error.is_some());
         assert!(results.hits.is_empty());
         assert_eq!(results.files, 0);
@@ -510,7 +610,10 @@ mod tests {
     #[test]
     fn the_text_is_found_in_the_files_of_the_project() {
         let root = scratch("search-finds-the-text");
-        write_file(&root.join("notes.txt"), "the first line\nthe needle is here\n");
+        write_file(
+            &root.join("notes.txt"),
+            "the first line\nthe needle is here\n",
+        );
         write_file(&root.join("src").join("main.rs"), "fn main() {}\n");
 
         let results = search(&root, "needle", SearchOptions::default());
@@ -561,8 +664,18 @@ mod tests {
         );
 
         assert_eq!(results.hits.len(), 2, "both roots are searched");
-        assert!(results.hits.iter().any(|hit| hit.path == first.join("a.txt")));
-        assert!(results.hits.iter().any(|hit| hit.path == second.join("b.txt")));
+        assert!(
+            results
+                .hits
+                .iter()
+                .any(|hit| hit.path == first.join("a.txt"))
+        );
+        assert!(
+            results
+                .hits
+                .iter()
+                .any(|hit| hit.path == second.join("b.txt"))
+        );
         assert_eq!(results.files, 2, "both files are read");
     }
 
@@ -609,11 +722,7 @@ mod tests {
         write_file(&root.join("a.txt"), "the needle is here\n");
         let missing = root.join("nowhere");
 
-        let results = search_in(
-            &[missing, root.clone()],
-            "needle",
-            SearchOptions::default(),
-        );
+        let results = search_in(&[missing, root.clone()], "needle", SearchOptions::default());
 
         assert_eq!(results.hits.len(), 1, "the other root is still searched");
         assert_eq!(results.hits[0].path, root.join("a.txt"));
@@ -662,7 +771,26 @@ mod tests {
         let root = scratch("search-skips-the-build-products");
         write_file(&root.join("a.txt"), "the needle is here\n");
         write_file(&root.join("target").join("b.txt"), "the needle is here\n");
-        write_file(&root.join("node_modules").join("c.txt"), "the needle is here\n");
+        write_file(
+            &root.join("node_modules").join("c.txt"),
+            "the needle is here\n",
+        );
+
+        let results = search(&root, "needle", SearchOptions::default());
+
+        assert_eq!(results.hits.len(), 1, "got {:?}", results.hits);
+        assert_eq!(results.hits[0].path, root.join("a.txt"));
+    }
+
+    #[test]
+    fn the_repository_bookkeeping_is_not_searched() {
+        let root = scratch("search-skips-the-git-directory");
+        write_file(&root.join("a.txt"), "the needle is here\n");
+        write_file(&root.join(".git").join("config"), "the needle is here\n");
+        write_file(
+            &root.join(".git").join("logs").join("HEAD"),
+            "the needle is here\n",
+        );
 
         let results = search(&root, "needle", SearchOptions::default());
 
@@ -683,7 +811,11 @@ mod tests {
     #[test]
     fn a_file_that_is_not_text_is_not_read() {
         let root = scratch("search-skips-the-files-that-are-not-text");
-        fs::write(root.join("a.bin"), [0x6E, 0x65, 0x65, 0x64, 0x6C, 0x65, 0x00]).unwrap();
+        fs::write(
+            root.join("a.bin"),
+            [0x6E, 0x65, 0x65, 0x64, 0x6C, 0x65, 0x00],
+        )
+        .unwrap();
         write_file(&root.join("b.txt"), "the needle is here\n");
 
         let results = search(&root, "needle", SearchOptions::default());
@@ -768,13 +900,42 @@ mod tests {
     }
 
     #[test]
-    fn a_text_that_cannot_be_folded_safely_has_no_places() {
-        // The lower case of this letter is longer than the letter itself:
-        // the places in the folded text are not the places in the text.
+    fn a_letter_whose_lower_case_is_longer_keeps_the_places_around_it() {
+        // The lower case of this letter is longer than the letter itself, so
+        // the offsets of the folded text are not the offsets of the text.
         let text = "\u{0130}needle";
-        assert!(places_of(text, "needle", false, false).is_none());
-        // The exact case is safe.
+        let places = places_of(text, "needle", false, false).expect("the text can be looked at");
+        assert_eq!(places, vec![(2, 8)]);
+        assert_eq!(&text[places[0].0..places[0].1], "needle");
+        // The exact case never folds, so it is safe as it always was.
         assert!(places_of(text, "needle", true, false).is_some());
+    }
+
+    #[test]
+    fn a_fold_that_grows_and_shrinks_by_the_same_amount_keeps_the_places() {
+        // `İ` makes the folded text one byte longer and `ẞ` one byte shorter:
+        // the two lengths are equal although no offset is. Equal lengths used
+        // to be taken as proof that the offsets line up, and the place of the
+        // word was then read from the wrong bytes.
+        let text = "\u{0130}needle\u{1E9E}";
+        assert_eq!(
+            text.to_lowercase().len(),
+            text.len(),
+            "the lengths cancel each other out"
+        );
+        let places = places_of(text, "needle", false, false).expect("the text can be looked at");
+        assert_eq!(places.len(), 1);
+        assert_eq!(&text[places[0].0..places[0].1], "needle");
+    }
+
+    #[test]
+    fn a_match_that_begins_inside_a_folded_character_is_dropped() {
+        // `İ` folds to `i` and a combining dot. A search for `i` finds the
+        // first half of a character that is not `i` at all, and there is no
+        // byte of the text where that place begins.
+        let text = "\u{0130}";
+        let places = places_of(text, "i", false, false).expect("the text can be looked at");
+        assert!(places.is_empty());
     }
 
     #[test]
@@ -818,7 +979,11 @@ mod tests {
         write_file(&root.join("a.txt"), "the cat sat\nthe catalog is here\n");
 
         let results = search(&root, "cat", SearchOptions::default());
-        assert_eq!(results.hits.len(), 2, "without the rule both lines are found");
+        assert_eq!(
+            results.hits.len(),
+            2,
+            "without the rule both lines are found"
+        );
 
         let results = search(
             &root,

@@ -8,15 +8,15 @@
 //! Two separate rules decide what enters the tree:
 //!
 //! * The *ignored names* list. It holds directory names that never enter the
-//!   tree, at any depth: `git`, `target`, `node_modules`, `dist`, `.venv`,
-//!   `__pycache__` and `codeweaver-data` by default.
+//!   tree, at any depth: `.git`, `git`, `target`, `node_modules`, `dist`,
+//!   `.venv`, `__pycache__` and `codeweaver-data` by default.
 //! * The *hidden entries* rule. Every entry whose name starts with a dot is
 //!   hidden by default, files as well as directories.
 //!
 //! Both rules are expressed by one list, so that a caller can replace them
 //! together through [`FileTree::with_ignored`]. A plain entry is a directory
 //! name that is skipped at any depth; the special entry `.*` stands for "every
-//! name that starts with a dot". The default list is the seven directory names
+//! name that starts with a dot". The default list is the eight directory names
 //! above plus `.*`, so a list without `.*` shows hidden entries.
 //!
 //! The tree does not watch the file system: it is a snapshot that the caller
@@ -31,6 +31,10 @@ use std::{
 
 /// The directory names that never enter the tree by default.
 const DEFAULT_IGNORED_NAMES: &[&str] = &[
+    // The repository's own bookkeeping: its config, its logs and its objects
+    // are not the project, and a search that walked them would offer to
+    // rewrite them.
+    ".git",
     "git",
     "target",
     "node_modules",
@@ -314,7 +318,10 @@ impl FileForest {
 
     /// The folders of the forest, in the order they are named.
     pub fn worktree(&self) -> crate::worktree::Worktree {
-        self.trees.first().map(|tree| tree.worktree.clone()).unwrap_or_default()
+        self.trees
+            .first()
+            .map(|tree| tree.worktree.clone())
+            .unwrap_or_default()
     }
 
     pub fn roots(&self) -> Vec<&Path> {
@@ -433,11 +440,20 @@ impl FileForest {
 }
 
 /// Reads the children of a directory, sorted and filtered.
-fn read_children(worktree: &crate::worktree::Worktree, directory: &Path, depth: usize, ignored: &[String]) -> io::Result<Vec<TreeNode>> {
+fn read_children(
+    worktree: &crate::worktree::Worktree,
+    directory: &Path,
+    depth: usize,
+    ignored: &[String],
+) -> io::Result<Vec<TreeNode>> {
     let mut children = Vec::new();
     for entry in worktree.entries(directory)?.iter() {
         let path = entry.path.clone();
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let is_directory = entry.kind.is_dir() || (entry.kind.is_symlink() && path.is_dir());
         if is_ignored(&name, is_directory, ignored) {
             continue;
@@ -575,7 +591,12 @@ fn find_visible<'a>(
 /// read, **before** they are replaced: a read that replaced the children
 /// first would forget that a directory below the node was open, and the tree
 /// would close itself a moment after it was opened.
-fn refresh_node(worktree: &crate::worktree::Worktree, node: &mut TreeNode, ignored: &[String], first_error: &mut Option<io::Error>) {
+fn refresh_node(
+    worktree: &crate::worktree::Worktree,
+    node: &mut TreeNode,
+    ignored: &[String],
+    first_error: &mut Option<io::Error>,
+) {
     let mut previous = std::mem::take(&mut node.children);
     match read_children(worktree, &node.path, node.depth + 1, ignored) {
         Ok(mut children) => {
@@ -583,10 +604,9 @@ fn refresh_node(worktree: &crate::worktree::Worktree, node: &mut TreeNode, ignor
                 if child.kind != NodeKind::Directory {
                     continue;
                 }
-                let Some(index) = previous
-                    .iter()
-                    .position(|previous| previous.kind == NodeKind::Directory && previous.name == child.name)
-                else {
+                let Some(index) = previous.iter().position(|previous| {
+                    previous.kind == NodeKind::Directory && previous.name == child.name
+                }) else {
                     continue;
                 };
                 let old = previous.swap_remove(index);
@@ -644,7 +664,10 @@ fn is_inside(folder: &Path, path: &Path) -> bool {
         if !folder.ends_with(std::path::MAIN_SEPARATOR) {
             folder.push(std::path::MAIN_SEPARATOR);
         }
-        path.to_string_lossy().replace('/', "\\").to_lowercase().starts_with(&folder)
+        path.to_string_lossy()
+            .replace('/', "\\")
+            .to_lowercase()
+            .starts_with(&folder)
     }
     #[cfg(not(windows))]
     {
@@ -654,8 +677,8 @@ fn is_inside(folder: &Path, path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use super::*;
+    use std::fs;
 
     /// A scratch directory inside the build output, empty and unique per test.
     fn scratch(name: &str) -> PathBuf {
@@ -951,7 +974,11 @@ mod tests {
 
     /// The names of the rows of a forest.
     fn forest_names(forest: &FileForest) -> Vec<&str> {
-        forest.nodes().iter().map(|node| node.name.as_str()).collect()
+        forest
+            .nodes()
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect()
     }
 
     /// A folder with a file in it.
@@ -985,7 +1012,10 @@ mod tests {
             ("乙".to_owned(), second.clone()),
         ]);
 
-        assert_eq!(forest_names(&forest), vec!["甲", "main.rs", "乙", "main.rs"]);
+        assert_eq!(
+            forest_names(&forest),
+            vec!["甲", "main.rs", "乙", "main.rs"]
+        );
         assert_eq!(forest.nodes()[0].depth, 0, "the folder is the first level");
         assert_eq!(forest.nodes()[1].depth, 1, "the files are below it");
     }
@@ -1005,7 +1035,10 @@ mod tests {
 
         // The folder can be opened again.
         assert!(forest.toggle(&first));
-        assert_eq!(forest_names(&forest), vec!["甲", "main.rs", "乙", "main.rs"]);
+        assert_eq!(
+            forest_names(&forest),
+            vec!["甲", "main.rs", "乙", "main.rs"]
+        );
     }
 
     #[test]
@@ -1064,7 +1097,10 @@ mod tests {
         let forest = FileForest::single(&root);
 
         assert!(forest.covers(&root), "the folder itself is covered");
-        assert!(forest.covers(&file), "a file the tree never read is covered");
+        assert!(
+            forest.covers(&file),
+            "a file the tree never read is covered"
+        );
         // The tree does not know the file yet: the two questions are not the
         // same one.
         assert!(!forest.contains(&file));

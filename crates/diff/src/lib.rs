@@ -393,6 +393,12 @@ pub struct Merge {
     pub segments: Vec<MergeSegment>,
     /// The conflicts, in the order they appear.
     pub conflicts: Vec<MergeConflict>,
+    /// Whether the merged text ends with a line break.
+    ///
+    /// The ending of the buffer is the one that is kept: a merge replaces
+    /// regions of it, not its last line. A file that does not end with a line
+    /// break must not gain one because it was merged.
+    pub trailing_newline: bool,
 }
 
 impl Merge {
@@ -424,7 +430,7 @@ impl Merge {
                 }
             }
         }
-        join_lines(&lines, true)
+        join_lines(&lines, self.trailing_newline)
     }
 }
 
@@ -434,17 +440,17 @@ impl Merge {
 /// and `theirs` is what the agent proposed.
 pub fn merge_three_way(base: &str, ours: &str, theirs: &str) -> Merge {
     let (base_lines, _) = split_lines(base);
-    let (our_lines, _) = split_lines(ours);
+    let (our_lines, trailing_newline) = split_lines(ours);
     let (their_lines, _) = split_lines(theirs);
 
     let our_matches = diff_lines(&as_slices(&base_lines), &as_slices(&our_lines));
     let their_matches = diff_lines(&as_slices(&base_lines), &as_slices(&their_lines));
 
     let Some(our_matches) = our_matches else {
-        return whole_file_conflict(&base_lines, &our_lines, &their_lines);
+        return whole_file_conflict(&base_lines, &our_lines, &their_lines, trailing_newline);
     };
     let Some(their_matches) = their_matches else {
-        return whole_file_conflict(&base_lines, &our_lines, &their_lines);
+        return whole_file_conflict(&base_lines, &our_lines, &their_lines, trailing_newline);
     };
 
     // A base line that both sides kept is a point where the two sides
@@ -546,11 +552,20 @@ pub fn merge_three_way(base: &str, ours: &str, theirs: &str) -> Merge {
         segments.push(MergeSegment::Conflict(conflict));
     }
 
-    Merge { segments, conflicts }
+    Merge {
+        segments,
+        conflicts,
+        trailing_newline,
+    }
 }
 
 /// A merge where the two texts could not be aligned at all.
-fn whole_file_conflict(base: &[String], ours: &[String], theirs: &[String]) -> Merge {
+fn whole_file_conflict(
+    base: &[String],
+    ours: &[String],
+    theirs: &[String],
+    trailing_newline: bool,
+) -> Merge {
     let conflict = MergeConflict {
         base: base.to_vec(),
         ours: ours.to_vec(),
@@ -560,6 +575,7 @@ fn whole_file_conflict(base: &[String], ours: &[String], theirs: &[String]) -> M
     Merge {
         segments: vec![MergeSegment::Conflict(conflict.clone())],
         conflicts: vec![conflict],
+        trailing_newline,
     }
 }
 
@@ -713,8 +729,8 @@ mod tests {
         let hunk = parse_unified("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,1 @@\n+X\n")
             .pop()
             .expect("the patch is there");
-        let applied = apply_hunks("a\nb\n", &hunk.hunks, &BTreeSet::from([0usize]))
-            .expect("the patch fits");
+        let applied =
+            apply_hunks("a\nb\n", &hunk.hunks, &BTreeSet::from([0usize])).expect("the patch fits");
         assert_eq!(applied, "X\na\nb\n");
     }
 
@@ -732,7 +748,8 @@ mod tests {
     fn a_hunk_that_does_not_fit_is_refused() {
         let patch = patch_of("--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,2 @@\n a\n+b\n");
         let approved = BTreeSet::from([0usize]);
-        let error = apply_hunks("different\n", &patch.hunks, &approved).expect_err("it does not fit");
+        let error =
+            apply_hunks("different\n", &patch.hunks, &approved).expect_err("it does not fit");
         assert!(matches!(error, ApplyError::Stale { .. }));
     }
 
@@ -745,6 +762,18 @@ mod tests {
             ApplyError::Stale { line, .. } => assert_eq!(line, 5),
             other => panic!("the wrong error: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_merge_keeps_a_file_that_does_not_end_with_a_line_break() {
+        // The buffer has no line break at the end, and the merge replaces a
+        // region in the middle of it: the result must not end with one either.
+        let base = "a\nb";
+        let ours = "a\nB";
+        let theirs = "a\nb";
+        let merge = merge_three_way(base, ours, theirs);
+        assert!(!merge.has_conflicts());
+        assert_eq!(merge.render(&[]), "a\nB");
     }
 
     #[test]

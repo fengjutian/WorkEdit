@@ -166,6 +166,26 @@ impl Buffer {
         self.rope.to_string()
     }
 
+    /// Whether the buffer holds exactly `text`.
+    ///
+    /// The comparison runs over the pieces the rope is made of, so asking a
+    /// hundred megabyte document whether it still is what was saved does not
+    /// copy it first.
+    pub fn equals(&self, text: &str) -> bool {
+        if self.rope.len_bytes() != text.len() {
+            return false;
+        }
+        let mut rest = text;
+        for chunk in self.rope.chunks() {
+            let (head, tail) = rest.split_at(chunk.len());
+            if head != chunk {
+                return false;
+            }
+            rest = tail;
+        }
+        rest.is_empty()
+    }
+
     /// The text in a byte range.
     pub fn slice(&self, range: Range<TextOffset>) -> String {
         self.rope
@@ -658,6 +678,16 @@ mod tests {
         assert_eq!(snapshot.text(), "first");
         assert_eq!(snapshot.version(), 0);
         assert_eq!(buffer.text(), "second first");
+    }
+
+    #[test]
+    fn equals_compares_the_whole_text() {
+        let buffer = Buffer::new("one two\nthree");
+        assert!(buffer.equals("one two\nthree"));
+        assert!(!buffer.equals("one two\nthre"));
+        assert!(!buffer.equals("one two\nthree\n"));
+        assert!(!buffer.equals("one two\nTHREE"));
+        assert!(Buffer::new("").equals(""));
     }
 
     #[test]

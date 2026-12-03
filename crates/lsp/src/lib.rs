@@ -335,6 +335,17 @@ impl Client {
             .sync_kind
     }
 
+    /// Whether a change has to be sent with the whole text of the document.
+    ///
+    /// A server that takes incremental changes wants the ranges that changed,
+    /// and the caller can spare itself from copying the whole document for
+    /// every keystroke. A server that has not answered the handshake yet gets
+    /// nothing but the whole text, because there is no document on its side to
+    /// put a range in.
+    pub fn wants_the_whole_document(&self) -> bool {
+        !self.is_ready() || !matches!(self.sync_kind(), TextDocumentSyncKind::Incremental)
+    }
+
     /// Tells the server that a document was opened.
     pub fn did_open(
         &self,

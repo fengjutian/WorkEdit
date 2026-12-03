@@ -83,7 +83,8 @@ impl IgnoreRules {
             .find(|rule| {
                 (!rule.directory_only || directory)
                     && path.strip_prefix(&rule.directory).is_ok_and(|relative| {
-                        rule.pattern.is_match(&relative.to_string_lossy().replace('\\', "/"))
+                        rule.pattern
+                            .is_match(&relative.to_string_lossy().replace('\\', "/"))
                     })
             })
             .is_some_and(|rule| rule.ignored)
@@ -188,7 +189,10 @@ mod tests {
 
         assert!(rules.is_ignored(&root.join("app.log"), false));
         assert!(rules.is_ignored(&root.join("build"), true));
-        assert!(!rules.is_ignored(&root.join("build"), false), "the line names directories");
+        assert!(
+            !rules.is_ignored(&root.join("build"), false),
+            "the line names directories"
+        );
         assert!(!rules.is_ignored(&root.join("main.rs"), false));
     }
 

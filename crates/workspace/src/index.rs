@@ -253,7 +253,11 @@ mod tests {
         let folder = scratch_project("index-symbols");
         write(&folder, "lib.rs", "pub fn hello() {}\nstruct Thing;\n");
         let index = index_in(&[folder], IndexOptions::default());
-        let names: Vec<&str> = index.entries.iter().map(|entry| entry.name.as_str()).collect();
+        let names: Vec<&str> = index
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
         assert_eq!(names, vec!["hello", "Thing"]);
         assert_eq!(index.files, 1);
     }
@@ -290,7 +294,11 @@ mod tests {
         let two = scratch_project("index-root-two");
         write(&two, "b.rs", "fn from_two() {}\n");
         let index = index_in(&[one, two], IndexOptions::default());
-        let names: Vec<&str> = index.entries.iter().map(|entry| entry.name.as_str()).collect();
+        let names: Vec<&str> = index
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
         assert!(names.contains(&"from_one"), "{names:?}");
         assert!(names.contains(&"from_two"), "{names:?}");
     }

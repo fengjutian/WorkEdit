@@ -689,13 +689,6 @@ pub struct NativeApplication {
     /// just been shown, and a window that shows nothing until the mouse
     /// moves is a window that looks broken.
     window_made_at: Option<Instant>,
-    /// Whether the window has been shown to the person.
-    ///
-    /// The window is made out of sight and is shown when there is a picture
-    /// to show. A window that is shown before its first frame is on the
-    /// screen shows the white of a place that was never painted, and that
-    /// white is the first thing a person sees when the editor starts.
-    window_shown: bool,
     /// Whether the keyboard is on the activity bar.
     ///
     /// The keyboard is on one thing at a time: the terminal has it, the find
@@ -1176,7 +1169,6 @@ impl NativeApplication {
             session_saving_failed: false,
             last_title: None,
             window_made_at: None,
-            window_shown: false,
             activity_focus: false,
             agent_panel_open: false,
         };
@@ -5162,7 +5154,18 @@ impl NativeApplication {
             return;
         }
         let changes = lsp::changes_for(self.panes[pane].editor.buffer(), change);
-        let text = self.panes[pane].editor.text();
+        // A server that takes incremental changes never looks at the text,
+        // and copying the whole document for every keystroke is what makes a
+        // big file feel slow.
+        let text = if self
+            .server
+            .as_ref()
+            .is_none_or(|server| server.wants_the_whole_document())
+        {
+            self.panes[pane].editor.text()
+        } else {
+            String::new()
+        };
         self.panes[pane].server_version = Some(version);
         self.server_generation += 1;
         let generation = self.server_generation;
@@ -5835,7 +5838,7 @@ impl NativeApplication {
             let waiting_for_permission = self
                 .agent
                 .as_ref()
-                .and_then(|session| session.panel().pending_permission.as_ref())
+                .and_then(|session| session.panel().pending_permission())
                 .is_some();
             if waiting_for_permission {
                 let option = match letter {
@@ -7983,11 +7986,13 @@ impl NativeApplication {
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)))
             .with_min_inner_size(LogicalSize::new(640.0, 480.0))
-            // The window is made out of sight and is shown when its first
-            // frame is on the screen. A window that is shown before it has
-            // been painted shows the white of a place that was never
-            // filled in, and that white is the first thing a person sees
-            // when the editor starts.
+            // The window is made out of sight and is shown when it has a
+            // picture. The GPU takes a moment to start, and a window that is
+            // on the screen before that shows nothing but the white of a
+            // place that was never filled in. That white is the first thing
+            // a person sees when the editor starts, and it is the longest
+            // part of the wait: the window is on the screen for as long as
+            // the GPU is busy.
             .with_visible(false);
         let window = Arc::new(
             event_loop
@@ -7998,11 +8003,22 @@ impl NativeApplication {
             .context("failed to initialize wgpu")?;
         window.set_ime_allowed(true);
         window.set_ime_purpose(ImePurpose::Normal);
-        window.request_redraw();
 
         self.window_made_at = Some(Instant::now());
-        self.window = Some(window);
+        self.window = Some(window.clone());
         self.renderer = Some(renderer);
+
+        // The window is painted while it is out of sight, and it is shown
+        // when the painting is done. A window that is on the screen before
+        // it has a picture shows the white of a place that was never
+        // filled in, and that white is the first thing a person sees when
+        // the editor starts.
+        fill_the_window_with_the_color_of_the_editor(
+            &window,
+            self.theme.palette.window.editor_background,
+        );
+        window.set_visible(true);
+        window.request_redraw();
         Ok(())
     }
 
@@ -11594,21 +11610,6 @@ impl ApplicationHandler for NativeApplication {
         {
             window.request_redraw();
         }
-        // A window that has no picture to show is shown anyway after a
-        // while. A window that never appears is worse than a window that
-        // shows a blank page: a person cannot tell a window that is broken
-        // from a window that is not there at all.
-        if !self.window_shown
-            && self
-                .window_made_at
-                .is_some_and(|made| made.elapsed() > Duration::from_secs(5))
-        {
-            self.window_shown = true;
-            if let Some(window) = self.window.as_ref() {
-                window.set_visible(true);
-                window.request_redraw();
-            }
-        }
         // The agent answers on its own thread, so the window has to wake up
         // from time to time to hear what it said. Without this, the panel
         // stays as it was until the user happened to move the mouse.
@@ -12451,21 +12452,7 @@ impl ApplicationHandler for NativeApplication {
                     },
                 );
                 match renderer.render(&scene, scale_factor) {
-                    Ok(()) => {
-                        // The window is shown when there is a picture to
-                        // show. Until that moment it is out of sight, and
-                        // the person never sees the white of a window that
-                        // has not been painted yet.
-                        if !self.window_shown {
-                            self.window_shown = true;
-                            window.set_visible(true);
-                            // The frame that was drawn while the window was
-                            // out of sight may have been thrown away by the
-                            // system, so the window is drawn again now that
-                            // it is on the screen.
-                            window.request_redraw();
-                        }
-                    }
+                    Ok(()) => {}
                     Err(RendererError::Surface(wgpu::SurfaceError::Lost)) => {
                         renderer.resize(window.inner_size());
                         window.request_redraw();
@@ -14663,7 +14650,7 @@ fn push_agent_panel(
                     tool.title
                 ));
             }
-            if let Some(pending) = &panel.pending_permission {
+            if let Some(pending) = panel.pending_permission() {
                 body.push_str(&format!(
                     "\n需要授权：{}（Ctrl+Alt+A 允许 / Ctrl+Alt+N 拒绝）",
                     pending.title
@@ -22147,4 +22134,52 @@ mod tests {
             "the button of an extension that is off is gone"
         );
     }
+}
+
+/// Fills the window with the color of the editor, before it has a picture.
+///
+/// A window that is on the screen before it has been painted shows the white
+/// of a place that was never filled in. Windows fills such a place with the
+/// brush of the class of the window, so the brush of the class of the editor
+/// is given the color of the editor: the window comes on the screen in the
+/// color it is going to stay in, and the picture that follows is not a change
+/// of color but only the arrival of the parts that were missing.
+#[cfg(windows)]
+fn fill_the_window_with_the_color_of_the_editor(
+    window: &winit::window::Window,
+    color: codeweaver_render::Color,
+) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::{COLORREF, HWND};
+    use windows::Win32::Graphics::Gdi::CreateSolidBrush;
+    use windows::Win32::UI::WindowsAndMessaging::{GCLP_HBRBACKGROUND, SetClassLongPtrW};
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let red = (color.r.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let green = (color.g.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let blue = (color.b.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let brush = unsafe { CreateSolidBrush(COLORREF(red | (green << 8) | (blue << 16))) };
+    if brush.is_invalid() {
+        return;
+    }
+    let hwnd = HWND(handle.hwnd.get() as *mut std::ffi::c_void);
+    unsafe {
+        // The brush belongs to the class of the window, and the class uses
+        // it as long as the window lives, so the brush is not destroyed.
+        let _ = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush.0 as isize);
+    }
+}
+
+/// Does nothing: the window of a system that has no brush is painted in the
+/// color of the system.
+#[cfg(not(windows))]
+fn fill_the_window_with_the_color_of_the_editor(
+    _window: &winit::window::Window,
+    _color: codeweaver_render::Color,
+) {
 }

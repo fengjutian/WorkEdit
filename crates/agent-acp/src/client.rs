@@ -18,9 +18,10 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread::JoinHandle,
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -29,9 +30,18 @@ use crate::{
     framing::{FrameReader, Framing, serialize},
     protocol::{
         InitializeResult, PROTOCOL_VERSION, PermissionOption, PermissionOutcome, PermissionRequest,
-        PromptBlock, PromptCompleted, SessionCreated, SessionUpdate, StopReason, permission_result,
+        PromptBlock, PromptCompleted, RequestId, SessionCreated, SessionUpdate, StopReason,
+        permission_result,
     },
 };
+
+/// How long an answer may take before the client stops waiting for it.
+///
+/// The endpoint is a separate program that may have to start a runtime, and
+/// the session is opened from the event loop, so the window is waiting for it.
+/// A generous wait that ends is what keeps an endpoint that is alive but
+/// silent from holding the window for ever.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// An event produced by the agent, in the editor's own vocabulary.
 #[derive(Clone, Debug, PartialEq)]
@@ -118,6 +128,34 @@ pub struct Client {
     running: Arc<AtomicBool>,
     reader: Option<JoinHandle<()>>,
     child: Option<Child>,
+}
+
+/// Waits for the answer to a request, but not for ever.
+///
+/// An endpoint that is alive and silent is the case this is for: the reader
+/// thread has not ended, so there is no `Closed` to report, and without a
+/// deadline the caller would wait as long as the endpoint stayed up. A
+/// request that is given up on is taken out of the pending table, so a late
+/// answer is ignored instead of being taken for another request's.
+fn wait_for_the_answer(
+    pending: &Arc<Mutex<HashMap<RequestId, Pending>>>,
+    id: RequestId,
+    receiver: Receiver<Result<Value, AcpError>>,
+    timeout: Duration,
+) -> Result<Value, AcpError> {
+    match receiver.recv_timeout(timeout) {
+        Ok(Ok(result)) => Ok(result),
+        Ok(Err(error)) => Err(error),
+        Err(RecvTimeoutError::Timeout) => {
+            pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
+            Err(AcpError::Timeout)
+        }
+        // The reader thread ended without answering.
+        Err(RecvTimeoutError::Disconnected) => Err(AcpError::Closed),
+    }
 }
 
 impl Client {
@@ -229,11 +267,23 @@ impl Client {
                 "prompt": blocks,
             },
         });
-        self.write(&message)?;
+        // The turn is registered *before* the request is written. The reader
+        // thread dispatches an answer as soon as it arrives, and an endpoint
+        // that refuses the turn at once can answer before the write returns:
+        // an id that is registered after the write may be answered before it
+        // is known, and the answer, which is the only thing that says the
+        // turn is over, would be dropped.
         self.turns
             .lock()
             .expect("the turn lock is not poisoned")
             .insert(id, session_id.to_owned());
+        if let Err(error) = self.write(&message) {
+            self.turns
+                .lock()
+                .expect("the turn lock is not poisoned")
+                .remove(&id);
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -275,12 +325,8 @@ impl Client {
             return Err(error);
         }
 
-        match receiver.recv() {
-            Ok(Ok(result)) => serde_json::from_value(result)
-                .map_err(|error| AcpError::Protocol(error.to_string())),
-            Ok(Err(error)) => Err(error),
-            Err(_) => Err(AcpError::Closed),
-        }
+        let result = wait_for_the_answer(&self.pending, id, receiver, ANSWER_TIMEOUT)?;
+        serde_json::from_value(result).map_err(|error| AcpError::Protocol(error.to_string()))
     }
 
     /// Asks the agent to cancel the turn in `session_id`.
@@ -343,12 +389,7 @@ impl Client {
             return Err(error);
         }
 
-        match receiver.recv() {
-            Ok(Ok(result)) => Ok(result),
-            Ok(Err(error)) => Err(error),
-            // The reader thread ended without answering.
-            Err(_) => Err(AcpError::Closed),
-        }
+        wait_for_the_answer(&self.pending, id, receiver, ANSWER_TIMEOUT)
     }
 
     /// Sends a response to a request the agent made.
@@ -629,6 +670,32 @@ mod tests {
             .insert(7, "sess-1".to_owned());
         dispatch(frame, &pending, &turns, &sender);
         events.try_iter().collect()
+    }
+
+    #[test]
+    fn a_silent_endpoint_does_not_hold_the_caller_for_ever() {
+        let pending: Arc<Mutex<HashMap<RequestId, Pending>>> = Arc::new(Mutex::new(HashMap::new()));
+        let (sender, receiver) = channel();
+        pending
+            .lock()
+            .expect("the pending lock is not poisoned")
+            .insert(1, Pending { sender });
+
+        let started = std::time::Instant::now();
+        let error = wait_for_the_answer(&pending, 1, receiver, Duration::from_millis(20))
+            .expect_err("nothing answers");
+        assert!(matches!(error, AcpError::Timeout));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the wait ends when it is told to"
+        );
+        assert!(
+            pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .is_empty(),
+            "a request that was given up on is not waited for any more"
+        );
     }
 
     #[test]

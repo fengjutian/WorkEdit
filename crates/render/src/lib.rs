@@ -81,6 +81,13 @@ pub struct Renderer {
     /// The buffer of the rectangles that are drawn over the text.
     overlay_quad_buffer: wgpu::Buffer,
     overlay_quad_capacity: usize,
+    /// Whether the surface does the sRGB encoding itself.
+    ///
+    /// An sRGB surface takes linear colours and writes the colour of the
+    /// screen; a surface of any other format takes what it is given. The
+    /// colours of the theme are the colours of the screen, so the renderer has
+    /// to know which of the two it is talking to.
+    linear_colors: bool,
     text: TextState,
 }
 
@@ -577,6 +584,7 @@ impl Renderer {
             quad_capacity,
             overlay_quad_buffer,
             overlay_quad_capacity: quad_capacity,
+            linear_colors: format.is_srgb(),
             text,
         })
     }
@@ -616,19 +624,19 @@ impl Renderer {
         let mut instances: Vec<QuadInstance> = Vec::with_capacity(scene.quads.len() + 1);
         // The ground of the window is a rectangle of its own, and it is drawn
         // before everything else.
-        if let Some(ground) = ground_quad(scene.clear, scale, self.size) {
+        if let Some(ground) = ground_quad(scene.clear, scale, self.size, self.linear_colors) {
             instances.push(ground);
         }
         instances.extend(
             scene
                 .quads
                 .iter()
-                .filter_map(|quad| quad_instance(quad, scale, self.size)),
+                .filter_map(|quad| quad_instance(quad, scale, self.size, self.linear_colors)),
         );
         let overlay_instances: Vec<_> = scene
             .overlay_quads
             .iter()
-            .filter_map(|quad| quad_instance(quad, scale, self.size))
+            .filter_map(|quad| quad_instance(quad, scale, self.size, self.linear_colors))
             .collect();
         upload_quads(
             &self.device,
@@ -841,7 +849,12 @@ fn upload_quads(
 /// that colour in one way: one writes it as it is, the other turns it into
 /// the colour of the screen first. The ground of the window is therefore a
 /// rectangle like every other, and it comes out the same on every backend.
-fn ground_quad(clear: Color, scale: f32, viewport: PhysicalSize<u32>) -> Option<QuadInstance> {
+fn ground_quad(
+    clear: Color,
+    scale: f32,
+    viewport: PhysicalSize<u32>,
+    linear_colors: bool,
+) -> Option<QuadInstance> {
     let bounds = Rect::new(
         0.0,
         0.0,
@@ -856,10 +869,16 @@ fn ground_quad(clear: Color, scale: f32, viewport: PhysicalSize<u32>) -> Option<
         },
         scale,
         viewport,
+        linear_colors,
     )
 }
 
-fn quad_instance(quad: &Quad, scale: f32, viewport: PhysicalSize<u32>) -> Option<QuadInstance> {
+fn quad_instance(
+    quad: &Quad,
+    scale: f32,
+    viewport: PhysicalSize<u32>,
+    linear_colors: bool,
+) -> Option<QuadInstance> {
     let viewport_size = [viewport.width as f32, viewport.height as f32];
     let clip = quad.clip.intersection(Rect::new(
         0.0,
@@ -874,11 +893,16 @@ fn quad_instance(quad: &Quad, scale: f32, viewport: PhysicalSize<u32>) -> Option
             quad.bounds.size.width * scale,
             quad.bounds.size.height * scale,
         ],
-        // The colour of the block goes into the surface in the linear space:
-        // the surface keeps the sRGB encoding, and the hardware turns the
+        // The colour of the block goes into the surface in the linear space
+        // when the surface keeps the sRGB encoding: the hardware turns the
         // linear colour back into the colour of the theme when it writes it
-        // out.
-        color: quad.color.to_linear().into(),
+        // out. A surface that is not sRGB writes what it is given, so the
+        // colour of the theme goes in as it is.
+        color: if linear_colors {
+            quad.color.to_linear().into()
+        } else {
+            quad.color.into()
+        },
         clip: [
             clip.origin.x * scale,
             clip.origin.y * scale,
@@ -991,7 +1015,7 @@ mod tests {
             color: Color::rgb(0.5, 0.25, 1.0),
             clip: Rect::new(0.0, 0.0, 10.0, 10.0),
         };
-        let instance = quad_instance(&quad, 1.0, PhysicalSize::new(10, 10))
+        let instance = quad_instance(&quad, 1.0, PhysicalSize::new(10, 10), true)
             .expect("the rectangle is on the screen");
         assert!((instance.color[0] - 0.21404114).abs() < 0.0001);
         assert!((instance.color[1] - 0.05087638).abs() < 0.0001);
@@ -1000,9 +1024,30 @@ mod tests {
     }
 
     #[test]
+    fn a_surface_that_is_not_srgb_gets_the_colour_of_the_theme() {
+        // Nothing converts the colour on the way to a surface of that kind, so
+        // the colour that goes in has to be the colour of the screen already.
+        let quad = Quad {
+            bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+            color: Color::rgb(0.5, 0.25, 1.0),
+            clip: Rect::new(0.0, 0.0, 10.0, 10.0),
+        };
+        let instance = quad_instance(&quad, 1.0, PhysicalSize::new(10, 10), false)
+            .expect("the rectangle is on the screen");
+        assert!((instance.color[0] - 0.5).abs() < 0.0001);
+        assert!((instance.color[1] - 0.25).abs() < 0.0001);
+        assert!((instance.color[2] - 1.0).abs() < 0.0001);
+    }
+
+    #[test]
     fn the_ground_of_the_window_covers_the_whole_window() {
-        let ground = ground_quad(Color::rgb(0.047, 0.055, 0.071), 2.0, PhysicalSize::new(800, 600))
-            .expect("the ground is on the screen");
+        let ground = ground_quad(
+            Color::rgb(0.047, 0.055, 0.071),
+            2.0,
+            PhysicalSize::new(800, 600),
+            true,
+        )
+        .expect("the ground is on the screen");
         // The window is 800 by 600 pixels, and the screen is twice as dense.
         assert_eq!(ground.rect, [0.0, 0.0, 800.0, 600.0]);
         assert_eq!(ground.clip, [0.0, 0.0, 800.0, 600.0]);
