@@ -58,7 +58,15 @@ pub mod workspace_file;
 pub mod workspace_settings;
 pub mod zoom;
 
-use std::{ops::Range, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError},
+    },
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use codeweaver_agent_acp::ToolStatus;
@@ -250,6 +258,24 @@ fn panel_edge_at(layout: &WindowLayout, point: Point) -> Option<PanelEdge> {
     })
 }
 
+/// An agent session that is being started on a thread of its own.
+///
+/// Starting the endpoint is a wait: a program is spawned, a runtime comes up
+/// and a session is opened. The window cannot wait for that, so the wait
+/// happens on a thread and the answer is picked up between frames. The
+/// question that was asked while the session was starting travels with it, so
+/// that the first prompt is not lost.
+struct StartingAgent {
+    /// The session, or the reason it could not be started.
+    result: Receiver<std::result::Result<AgentSession, String>>,
+    /// The question that was waiting for the session.
+    ///
+    /// The context that travels with it is read once the session is there:
+    /// the list of files to send belongs to the panel, and the panel does not
+    /// exist until then.
+    question: Option<String>,
+}
+
 pub struct NativeApplication {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
@@ -257,6 +283,8 @@ pub struct NativeApplication {
     modifiers: ModifiersState,
     /// The agent session, started when the user asks for it.
     agent: Option<AgentSession>,
+    /// The agent session that is being started, if one is.
+    starting_agent: Option<StartingAgent>,
     /// Why the agent session could not be started, if that happened.
     agent_error: Option<String>,
     /// The question being written in the AI conversation panel.
@@ -1026,6 +1054,7 @@ impl NativeApplication {
             input: TextInputState::default(),
             modifiers: ModifiersState::default(),
             agent: None,
+            starting_agent: None,
             agent_error: None,
             agent_input: RenameBox::message("询问 AI"),
             agent_input_focused: false,
@@ -7892,6 +7921,15 @@ impl NativeApplication {
         }
 
         if self.agent.is_none() {
+            if self.starting_agent.is_some() {
+                // The session is coming up. The question waits for it, and a
+                // newer question replaces the one that was waiting.
+                if let Some(starting) = self.starting_agent.as_mut() {
+                    starting.question = Some(prompt);
+                }
+                self.status = Some("agent 正在启动…".to_owned());
+                return;
+            }
             let Some(mut settings) = self.endpoint.clone().or_else(EndpointSettings::from_env)
             else {
                 self.agent_error = Some(
@@ -7907,21 +7945,35 @@ impl NativeApplication {
             {
                 settings.cwd = directory.to_path_buf();
             }
-            match AgentSession::start(&settings) {
-                Ok(session) => {
-                    self.agent = Some(session);
-                    self.agent_error = None;
-                }
-                Err(error) => {
-                    self.agent_error = Some(format!("the agent endpoint did not start: {error}"));
-                    return;
-                }
-            }
+            // The endpoint is started on a thread of its own: a program that
+            // has to start a runtime is a wait the window cannot take.
+            let (sender, result) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send(AgentSession::start(&settings).map_err(|error| error.to_string()));
+            });
+            self.starting_agent = Some(StartingAgent {
+                result,
+                question: Some(prompt),
+            });
+            self.agent_error = None;
+            self.status = Some("agent 正在启动…".to_owned());
+            return;
         }
 
+        // The files the user may send travel with the question, and the list
+        // is up to date before it is read.
         self.refresh_agent_context();
-        let context: Vec<ContextItem> = self
-            .agent
+        let context = self.chosen_context();
+        if let Some(session) = self.agent.as_mut()
+            && let Err(error) = session.start_prompt_with_context(&prompt, &context)
+        {
+            eprintln!("could not start the turn: {error}");
+        }
+    }
+
+    /// The context the user chose to send with the question.
+    fn chosen_context(&self) -> Vec<ContextItem> {
+        self.agent
             .as_ref()
             .map(|session| {
                 session
@@ -7931,12 +7983,54 @@ impl NativeApplication {
                     .cloned()
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
 
-        if let Some(session) = self.agent.as_mut()
-            && let Err(error) = session.start_prompt_with_context(&prompt, &context)
-        {
-            eprintln!("could not start the turn: {error}");
+    /// Picks up the agent session that was being started, if it is ready.
+    ///
+    /// The session is opened on a thread, so the window does not wait for the
+    /// endpoint. The answer is looked for between frames, the way the agent's
+    /// own output is.
+    fn pump_agent_start(&mut self) -> bool {
+        let Some(starting) = self.starting_agent.as_ref() else {
+            return false;
+        };
+        match starting.result.try_recv() {
+            Ok(result) => {
+                let starting = self.starting_agent.take().expect("the start was checked");
+                match result {
+                    Ok(session) => {
+                        self.agent = Some(session);
+                        self.agent_error = None;
+                        self.status = Some("agent 已就绪".to_owned());
+                        if let Some(prompt) = starting.question {
+                            self.refresh_agent_context();
+                            let context = self.chosen_context();
+                            if let Some(session) = self.agent.as_mut()
+                                && let Err(error) =
+                                    session.start_prompt_with_context(&prompt, &context)
+                            {
+                                eprintln!("could not start the turn: {error}");
+                            }
+                        }
+                    }
+                    Err(reason) => {
+                        self.agent_error =
+                            Some(format!("the agent endpoint did not start: {reason}"));
+                        self.status = self.agent_error.clone();
+                    }
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            // The thread that was starting the session is gone without an
+            // answer: it cannot have started one.
+            Err(TryRecvError::Disconnected) => {
+                self.starting_agent = None;
+                self.agent_error = Some("the agent endpoint did not answer".to_owned());
+                self.status = self.agent_error.clone();
+                true
+            }
         }
     }
 
@@ -11613,6 +11707,11 @@ impl ApplicationHandler for NativeApplication {
         // The agent answers on its own thread, so the window has to wake up
         // from time to time to hear what it said. Without this, the panel
         // stays as it was until the user happened to move the mouse.
+        if self.pump_agent_start()
+            && let Some(window) = self.window.as_ref()
+        {
+            window.request_redraw();
+        }
         if self.pump_agent()
             && let Some(window) = self.window.as_ref()
         {
@@ -21015,6 +21114,40 @@ mod tests {
     }
 
     #[test]
+    fn the_window_does_not_wait_for_the_agent_endpoint() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.endpoint = Some(EndpointSettings {
+            program: "codeweaver-no-such-agent-endpoint".to_owned(),
+            args: Vec::new(),
+            cwd: std::env::temp_dir(),
+        });
+
+        let asked_at = Instant::now();
+        app.start_agent_turn_with_prompt("hello".to_owned());
+        assert!(
+            asked_at.elapsed() < Duration::from_secs(2),
+            "the question returns at once, the endpoint is started behind it"
+        );
+        assert!(
+            app.starting_agent.is_some(),
+            "the session that is coming up is remembered"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.starting_agent.is_some() && Instant::now() < deadline {
+            app.pump_agent_start();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        assert!(app.starting_agent.is_none(), "the attempt is over");
+        assert!(app.agent.is_none(), "no session was opened");
+        assert!(
+            app.agent_error.is_some(),
+            "the reason the endpoint did not start is reported"
+        );
+    }
+
+    #[test]
     fn acp_snapshot_updates_can_be_approved_in_the_editor() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
@@ -21075,7 +21208,18 @@ mod tests {
         assert!(app.handle_agent_input_key(&named(NamedKey::Enter), None));
 
         assert_eq!(app.agent_input.text(), "");
-        assert!(app.agent_error.is_some(), "the missing endpoint is reported");
+
+        // The endpoint is started behind the window, so the reason it cannot
+        // start is reported by the next frame and not by the key press.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.starting_agent.is_some() && Instant::now() < deadline {
+            app.pump_agent_start();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            app.agent_error.is_some(),
+            "the missing endpoint is reported"
+        );
     }
 
     // ---- DF-1004: the extensions are installed, taken away, and read again.

@@ -629,22 +629,24 @@ impl AgentPanel {
 /// The patch is parsed here rather than by the diff crate, because the panel
 /// shows what the agent proposes without knowing what the buffer holds: the
 /// buffer is only checked when the change is applied.
+///
+/// The header of a block says how many lines of the old and the new text it
+/// covers, and those counts are what tells the body from the next file of the
+/// patch. Without them a `--- a/other.rs` line that follows a block would be
+/// read as a removed line, and the block would carry the header of another
+/// file as part of its text.
 fn parse_hunks(patch: &str) -> Vec<HunkEntry> {
     let mut hunks: Vec<HunkEntry> = Vec::new();
     let mut current: Option<HunkEntry> = None;
+    let mut old_left = 0usize;
+    let mut new_left = 0usize;
 
     for line in patch.lines() {
         if let Some(header) = line.strip_prefix("@@ ") {
-            if let Some(hunk) = current.take() {
-                hunks.push(hunk);
-            }
-            let line_number = header
-                .split_whitespace()
-                .next()
-                .and_then(|range| range.strip_prefix('-'))
-                .and_then(|range| range.split(',').next())
-                .and_then(|start| start.parse::<usize>().ok())
-                .unwrap_or(1);
+            flush(&mut hunks, &mut current);
+            let (line_number, old_lines, new_lines) = hunk_header(header);
+            old_left = old_lines;
+            new_left = new_lines;
             current = Some(HunkEntry {
                 line: line_number,
                 added: Vec::new(),
@@ -653,23 +655,70 @@ fn parse_hunks(patch: &str) -> Vec<HunkEntry> {
             });
             continue;
         }
+
+        if old_left == 0 && new_left == 0 {
+            // The block is complete, so a header now belongs to the file
+            // after this one. The panel asks about one file: the rest of the
+            // patch is not a change to it.
+            if line.starts_with("diff --git ") || line.starts_with("--- ") {
+                flush(&mut hunks, &mut current);
+                if !hunks.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            if line.starts_with("+++ ") {
+                continue;
+            }
+        }
+
         let Some(hunk) = current.as_mut() else {
             continue;
         };
         if let Some(rest) = line.strip_prefix('+') {
             hunk.added.push(rest.to_owned());
+            new_left = new_left.saturating_sub(1);
         } else if let Some(rest) = line.strip_prefix('-') {
             hunk.removed.push(rest.to_owned());
+            old_left = old_left.saturating_sub(1);
+        } else if line.starts_with(' ') {
+            // A line both texts have: it is not part of the change, but it is
+            // part of the block, and it is counted.
+            old_left = old_left.saturating_sub(1);
+            new_left = new_left.saturating_sub(1);
         }
     }
-    if let Some(hunk) = current.take() {
-        hunks.push(hunk);
-    }
+    flush(&mut hunks, &mut current);
 
     hunks
         .into_iter()
         .filter(|hunk| !hunk.added.is_empty() || !hunk.removed.is_empty())
         .collect()
+}
+
+/// Records the block that is being read, if there is one.
+fn flush(hunks: &mut Vec<HunkEntry>, current: &mut Option<HunkEntry>) {
+    if let Some(hunk) = current.take() {
+        hunks.push(hunk);
+    }
+}
+
+/// The first line of a block, and how many lines of each side it covers.
+fn hunk_header(header: &str) -> (usize, usize, usize) {
+    let mut parts = header.split_whitespace();
+    let old = parts.next().unwrap_or("").strip_prefix('-').unwrap_or("");
+    let new = parts.next().unwrap_or("").strip_prefix('+').unwrap_or("");
+    let (old_start, old_lines) = range_of(old);
+    let (_, new_lines) = range_of(new);
+    (old_start, old_lines, new_lines)
+}
+
+/// Reads a `<start>` or `<start>,<count>` range.
+fn range_of(text: &str) -> (usize, usize) {
+    let mut parts = text.split(',');
+    let start = parts.next().and_then(|text| text.parse().ok()).unwrap_or(1);
+    let count = parts.next().and_then(|text| text.parse().ok()).unwrap_or(1);
+    (start, count)
 }
 
 fn preview_hunks(old: &str, new: &str) -> Vec<HunkEntry> {
@@ -1024,6 +1073,37 @@ mod tests {
             selected: false,
         }]);
         assert!(panel.selected_context().is_empty());
+    }
+
+    #[test]
+    fn a_block_does_not_swallow_the_header_of_the_next_file() {
+        // The patch names two files. The panel was asked about the first one,
+        // so its block is the change, and the second file's header is not a
+        // removed line of it.
+        let patch = "--- a/f1.txt\n+++ b/f1.txt\n@@ -1,1 +1,1 @@\n-a\n+A\n\
+                     --- a/f2.txt\n+++ b/f2.txt\n@@ -1,1 +1,1 @@\n-b\n+B\n";
+        let hunks = parse_hunks(patch);
+
+        assert_eq!(hunks.len(), 1, "only the file the panel was asked about");
+        assert_eq!(hunks[0].line, 1);
+        assert_eq!(hunks[0].removed, vec!["a".to_owned()]);
+        assert_eq!(hunks[0].added, vec!["A".to_owned()]);
+    }
+
+    #[test]
+    fn a_removed_line_that_starts_with_two_dashes_is_not_a_header() {
+        // The block says it covers two lines of the old text, so both lines
+        // are its own, even the one that begins with `-- `.
+        let patch =
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,1 @@\n-- old comment\n-let x = 1;\n+let x = 2;\n";
+        let hunks = parse_hunks(patch);
+
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(
+            hunks[0].removed,
+            vec!["- old comment".to_owned(), "let x = 1;".to_owned()]
+        );
+        assert_eq!(hunks[0].added, vec!["let x = 2;".to_owned()]);
     }
 
     #[test]
