@@ -20,7 +20,7 @@ VS Code 的主题文件有三个特别的地方，编辑器都照做了：
 - **`tokenColors`**：文档文字的颜色是用 **TextMate 的 scope** 写的
   （`keyword`、`entity.name.function`），不是用编辑器自己的名字写的。
 
-VS Code 的主题文件原样放在 `editor/vendor/vscode-themes/`，许可证（MIT）也在那里，
+VS Code 的主题文件原样放在 `vendor/vscode-themes/`，许可证（MIT）也在那里，
 说明见该目录的 README。
 
 ## 代码在哪里
@@ -31,8 +31,8 @@ VS Code 的主题文件原样放在 `editor/vendor/vscode-themes/`，许可证�
 | `crates/platform/src/theme/parse.rs` | 读主题文件：去注释、去尾逗号、合并 `include`、解析颜色 |
 | `crates/platform/src/theme/scopes.rs` | TextMate 的 scope ↔ 编辑器的**种类**（`HighlightKind`）的对照 |
 | `crates/platform/src/theme/builtin.rs` | 内置主题的清单 |
-| `crates/platform/src/themes/codeweaver-dark.json` | 编辑器自带的默认主题 |
-| `editor/vendor/vscode-themes/*.json` | VS Code 的主题文件（原样搬运） |
+| `crates/platform/src/themes/codeweaver-dark.json` | 编辑器自己那套主题（可选，默认是 Dark 2026） |
+| `vendor/vscode-themes/*.json` | VS Code 的主题文件（原样搬运） |
 
 ## 配色是怎么存的
 
@@ -98,15 +98,23 @@ entity.name.namespace        → 模块
 
 ## 默认主题是哪个
 
-默认是 **CodeWeaver Dark**：编辑器一直以来的样子（很暗的底 + 蓝色强调色）。
+默认是 **Dark 2026**：VS Code 1.150 自带的深色主题，编辑区 `#121314`、侧栏
+`#191A1B`、标签栏 `#202122`。主题文件原样从 `vscode-main` 搬过来，所以屏幕上的
+颜色就是 VS Code 的颜色，一个字不差。
 
-没有把默认换成 VS Code 的 Dark Modern，是一个有理由的决定：
-`editor/tools/*.ps1` 里的窗口级验收脚本对颜色是**精确断言**的（25 处，例如小地图
-的地面 `#101218`、设置页的地面 `#05080D`、命令面板的盒子 `#1A1C26`），容差只有
-6/255。换成 Dark Modern，这些地面色会差 15~90/255，八个脚本的断言会失效。
-CodeWeaver Dark 把这些值一个一个保留下来，验收证据不断。
+编辑器自己那套 **CodeWeaver Dark**（很暗的底 + 蓝色强调色）仍然在设置里可以挑，
+只是不再是默认。
 
-VS Code 的主题在设置里可以挑，挑了就是 VS Code 的颜色。
+**屏幕上的像素就是主题里的十六进制**。这一点是渲染管线保证的：窗口的表面是
+sRGB 的格式，方块的颜色写进去之前要先转成线性，硬件再转回 sRGB；如果不转，
+主题的 `#1F1F1F` 在屏幕上会变成 `#626262`（亮一倍多）。文字走的是另一条路，
+它自己就做了 sRGB→线性，所以一直是对的。
+
+因此**窗口级验收脚本要把主题钉住**：脚本在自己的 `%APPDATA%` 里写
+`{"workbench.colorTheme": "CodeWeaver Dark"}`，颜色常数就是那个主题的槽位值。
+选 CodeWeaver Dark 是因为它的槽位**全是不透明的**，屏显值就是槽位值，不必算
+半透明颜色和底色混出来的结果；Dark 2026 有几个槽位带 alpha（选区、括号匹配、
+菜单选中、focusBorder），断言它们要同时知道底色再算混合，容易脆。
 
 ## 怎么加一个主题
 

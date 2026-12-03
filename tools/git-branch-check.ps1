@@ -50,6 +50,13 @@ $appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSComm
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    (Join-Path $appData 'CodeWeaver\settings.json'),
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
+
 $project = Join-Path $run 'git-branch-project'
 $remote = Join-Path $run 'git-branch-remote'
 $source = Join-Path $project 'notes.txt'
@@ -140,31 +147,19 @@ $VK_T = 0x54
 $VK_W = 0x57
 $VK_MINUS = 0xBD
 
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-# The colour of a block of colour on the screen. A block goes through the
-# conversion that turns the colour of the code into the colour of the screen;
-# the text does not.
-function To-Pixel([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
-# The ground of the panel and the ground of the box are blocks of colour. The
-# names of the branches, of the remotes and the address of a remote are text,
-# and the text is drawn in the colour the code writes.
-$GROUND_RGB = To-Pixel @(0.055, 0.063, 0.082)
-$BOX_RGB = To-Pixel @(0.10, 0.12, 0.16)
-$SELECTED_RGB = To-Pixel @(0.18, 0.30, 0.52)
-# The branch the program is on is in green, with a mark in front of it.
-$CURRENT_RGB = To-Bytes @(0.42, 0.78, 0.56)
-# The name of a remote is in orange.
-$REMOTE_NAME_RGB = To-Bytes @(0.93, 0.74, 0.42)
-# The address of a remote is in the blue of an address.
-$REMOTE_ADDRESS_RGB = To-Bytes @(0.62, 0.70, 0.86)
+# The colours the check looks for.
+#
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$GROUND_RGB = @(14, 16, 21)             # the ground of the panel, panel.background
+$BOX_RGB = @(28, 31, 41)                # the ground of the box that asks, editorWidget.background
+$SELECTED_RGB = @(46, 77, 133)          # the row that is picked, list.activeSelectionBackground
+$CURRENT_RGB = @(107, 199, 143)         # the branch the program is on, codeweaver.git.added
+$REMOTE_NAME_RGB = @(237, 189, 107)     # the name of a remote, codeweaver.git.modified
+$REMOTE_ADDRESS_RGB = @(158, 179, 219)  # the address of a remote, codeweaver.git.remote
 
 # The places of the panel, in the pixels of the window.
 #

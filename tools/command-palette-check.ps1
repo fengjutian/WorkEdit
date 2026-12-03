@@ -36,6 +36,13 @@ $appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSComm
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    (Join-Path $appData 'CodeWeaver\settings.json'),
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
+
 $project = Join-Path $run 'palette-project'
 $source = Join-Path $project 'notes.txt'
 $shotOpen = Join-Path $logs 'command-palette-open.png'
@@ -113,31 +120,19 @@ $VK_RETURN = 0x0D
 $VK_ESCAPE = 0x1B
 $VK_P = 0x50
 
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-# The colour of a block of colour on the screen. A block goes through the
-# conversion that turns the colour of the code into the colour of the screen.
-function To-Pixel([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
 
-# The ground of the panel of the commands, the ground of the box in it, the
-# line of colour on the top of it, the colour of the names of the commands,
-# and the ground of the panel of the settings.
+# The colours the check looks for.
 #
-# The ground of a panel and the ground of the settings are blocks of colour.
-# The names of the commands are text, and the text is drawn in the colour the
-# code writes.
-$PALETTE_GROUND_RGB = To-Pixel @(0.055, 0.063, 0.082)
-$PALETTE_BOX_RGB = To-Pixel @(0.10, 0.11, 0.15)
-$PALETTE_LINE_RGB = To-Pixel @(0.30, 0.58, 0.96)
-$COMMAND_RGB = To-Bytes @(0.88, 0.90, 0.95)
-$SETTINGS_GROUND_RGB = To-Pixel @(0.02, 0.03, 0.05)
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$PALETTE_GROUND_RGB = @(14, 16, 21)  # the ground of the panel of the commands, panel.background
+$PALETTE_BOX_RGB = @(26, 28, 38)     # the ground of the box in it, quickInput.background
+$PALETTE_LINE_RGB = @(77, 148, 245)  # the line of colour on the top of the box, focusBorder
+$COMMAND_RGB = @(219, 227, 240)      # the names of the commands, list.foreground
+$SETTINGS_GROUND_RGB = @(3, 3, 4)    # the ground of the panel of the settings, editor.background
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"

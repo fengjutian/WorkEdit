@@ -122,6 +122,15 @@ pub fn parse_unified(patch: &str) -> Vec<FilePatch> {
     let mut lines = patch.lines().peekable();
     while let Some(line) = lines.next() {
         if let Some(rest) = line.strip_prefix("--- ") {
+            // A `--- ` line after a file is complete means the next file of
+            // the patch begins. Without this the two files would be read as
+            // one, and the first file's change would be lost.
+            if let Some(path) = path.take() {
+                patches.push(FilePatch {
+                    path,
+                    hunks: std::mem::take(&mut hunks),
+                });
+            }
             let candidate = rest.split('\t').next().unwrap_or(rest).trim();
             old_path = if candidate == "/dev/null" {
                 None
@@ -278,7 +287,15 @@ pub fn apply_hunks(
             continue;
         }
 
-        let start = hunk.old_start.saturating_sub(1);
+        // A hunk that replaces no line is an insertion, and unified diff
+        // counts its start as the line it comes *after*: `@@ -3,0 +4,1 @@`
+        // appends to a three line file. Subtracting one there would put the
+        // new line before the last one instead of after it.
+        let start = if hunk.old_lines == 0 {
+            hunk.old_start
+        } else {
+            hunk.old_start.saturating_sub(1)
+        };
         // The first line the hunk expects to find. It is what the error
         // names when the hunk does not fit.
         let wanted = hunk
@@ -633,6 +650,20 @@ mod tests {
     }
 
     #[test]
+    fn a_patch_that_names_two_files_gives_two_patches() {
+        let patches = parse_unified(
+            "--- a/f1.txt\n+++ b/f1.txt\n@@ -1,1 +1,1 @@\n-a\n+A\n\
+             --- a/f2.txt\n+++ b/f2.txt\n@@ -1,1 +1,1 @@\n-b\n+B\n",
+        );
+        assert_eq!(patches.len(), 2, "each file is a patch of its own");
+        assert_eq!(patches[0].path, "f1.txt");
+        assert_eq!(patches[0].hunks.len(), 1);
+        assert_eq!(patches[1].path, "f2.txt");
+        assert_eq!(patches[1].hunks.len(), 1);
+        assert_eq!(patches[1].hunks[0].old_start, 1);
+    }
+
+    #[test]
     fn the_same_file_can_be_named_in_several_ways() {
         assert!(same_file("src/app.rs", "src/app.rs"));
         assert!(same_file("src/app.rs", "src\\app.rs"));
@@ -659,6 +690,42 @@ mod tests {
         let approved = BTreeSet::from([0usize]);
         let applied = apply_hunks(base, &patch.hunks, &approved).expect("the patch fits");
         assert_eq!(applied, "a\nA\nb\nc\n");
+    }
+
+    #[test]
+    fn a_hunk_that_only_adds_lines_goes_after_the_line_it_names() {
+        // `@@ -3,0 +4,1 @@` is how git appends to the end of a three line
+        // file: the start is the line the new text comes after, not the line
+        // it replaces.
+        let hunk = parse_unified("--- a/f.txt\n+++ b/f.txt\n@@ -3,0 +4,1 @@\n+X\n")
+            .pop()
+            .expect("the patch is there");
+        assert_eq!(hunk.hunks[0].old_start, 3);
+        assert_eq!(hunk.hunks[0].old_lines, 0);
+
+        let applied = apply_hunks("a\nb\nc\n", &hunk.hunks, &BTreeSet::from([0usize]))
+            .expect("the patch fits");
+        assert_eq!(applied, "a\nb\nc\nX\n");
+    }
+
+    #[test]
+    fn a_hunk_that_adds_lines_at_the_start_goes_first() {
+        let hunk = parse_unified("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,1 @@\n+X\n")
+            .pop()
+            .expect("the patch is there");
+        let applied = apply_hunks("a\nb\n", &hunk.hunks, &BTreeSet::from([0usize]))
+            .expect("the patch fits");
+        assert_eq!(applied, "X\na\nb\n");
+    }
+
+    #[test]
+    fn a_hunk_that_adds_lines_in_the_middle_goes_after_the_named_line() {
+        let hunk = parse_unified("--- a/f.txt\n+++ b/f.txt\n@@ -1,0 +2,1 @@\n+X\n")
+            .pop()
+            .expect("the patch is there");
+        let applied = apply_hunks("a\nb\nc\n", &hunk.hunks, &BTreeSet::from([0usize]))
+            .expect("the patch fits");
+        assert_eq!(applied, "a\nX\nb\nc\n");
     }
 
     #[test]

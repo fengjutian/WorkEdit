@@ -51,6 +51,13 @@ $appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSComm
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    (Join-Path $appData 'CodeWeaver\settings.json'),
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
+
 $project = Join-Path $run 'debug-project'
 $source = Join-Path $project 'main.rs'
 $helper = Join-Path $project 'helper.rs'
@@ -139,39 +146,21 @@ $VK_F9 = 0x78
 $VK_F10 = 0x79
 $VK_E = 0x45
 
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-# The colour of a block of colour on the screen. A block goes through the
-# conversion that turns the colour of the code into the colour of the screen;
-# the text does not.
-function To-Pixel([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
-# The ground of the panel of the debugger, the colour of the breakpoint in
-# the margin, the colour of a breakpoint with a condition, the colour of the
-# text of a variable, the colour of what the adapter said, the colour of the
-# text of a frame of the stack, and the colour of the mark of the frame that
-# is picked.
+# The colours the check looks for.
 #
-# The ground of the panel, the dot of a breakpoint and the mark of the picked
-# frame are blocks of colour. The rest is text, and the text is drawn in the
-# colour the code writes.
-$GROUND_RGB = To-Pixel @(0.055, 0.063, 0.082)
-$BREAKPOINT_RGB = To-Pixel @(0.90, 0.35, 0.35)
-$CONDITIONAL_RGB = To-Pixel @(0.95, 0.68, 0.25)
-$VARIABLE_RGB = To-Bytes @(0.82, 0.86, 0.92)
-$OUTPUT_RGB = To-Bytes @(0.62, 0.67, 0.76)
-$FRAME_RGB = To-Bytes @(0.74, 0.80, 0.70)
-$MARKER_RGB = To-Pixel @(0.30, 0.58, 0.96)
-# The colour of the text inside quotes. It is a colour of its own, so the
-# string in the file of the frame is the proof that this file is on the
-# screen.
-$STRING_RGB = To-Bytes @(0.68, 0.82, 0.42)
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$GROUND_RGB = @(14, 16, 21)         # the ground of the panel of the debugger, panel.background
+$BREAKPOINT_RGB = @(230, 89, 89)    # the dot of a breakpoint, editorDebugIcon.breakpointForeground
+$CONDITIONAL_RGB = @(242, 173, 64)  # the dot of a breakpoint with a condition, editorDebugIcon.breakpointConditionalForeground
+$VARIABLE_RGB = @(209, 219, 237)    # the text of a variable, codeweaver.text.soft
+$OUTPUT_RGB = @(158, 168, 189)      # what the adapter said, codeweaver.text.muted
+$FRAME_RGB = @(209, 219, 237)       # the text of a frame of the stack, codeweaver.text.soft
+$MARKER_RGB = @(77, 148, 245)       # the mark of the frame that is picked, focusBorder
+$STRING_RGB = @(173, 209, 107)      # the text inside quotes, the string of the theme
 
 # The places of the panel, in the pixels of the window.
 #

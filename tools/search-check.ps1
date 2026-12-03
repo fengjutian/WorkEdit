@@ -42,6 +42,13 @@ $appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSComm
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    (Join-Path $appData 'CodeWeaver\settings.json'),
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
+
 $project = Join-Path $run 'search-project'
 $source = Join-Path $project 'notes.txt'
 $shotPanel = Join-Path $logs 'search-panel.png'
@@ -127,35 +134,20 @@ $VK_F = 0x46
 $VK_H = 0x48
 $VK_C = 0x43
 
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-# The colour of a block of colour on the screen. A block goes through the
-# conversion that turns the colour of the code into the colour of the screen;
-# the text does not.
-function To-Pixel([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
-# The ground of the panel, the colour of the text in the box, the colour of
-# the place of a result, the colour of the text of the document and the colour
-# of the status line.
+# The colours the check looks for.
 #
-# The ground of the panel, the ground of the document, the ground of the box
-# and the line of the button are blocks of colour. The text is drawn in the
-# colour the code writes.
-$GROUND_RGB = To-Pixel @(0.055, 0.063, 0.082)
-$TYPED_RGB = To-Bytes @(0.86, 0.89, 0.94)
-$PLACE_RGB = To-Bytes @(0.62, 0.70, 0.86)
-$BODY_RGB = To-Pixel @(0.075, 0.086, 0.11)
-$STATUS_RGB = To-Bytes @(0.55, 0.60, 0.70)
-$BOX_RGB = To-Pixel @(0.10, 0.12, 0.16)
-# The colour of a button that is on. The button that turns the case of the
-# letters on and off is drawn in this colour when it is on.
-$ACCENT_RGB = To-Pixel @(0.30, 0.58, 0.96)
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$GROUND_RGB = @(14, 16, 21)     # the ground of the panel, panel.background
+$TYPED_RGB = @(219, 227, 240)   # the word that is written in the box, list.foreground
+$PLACE_RGB = @(219, 227, 240)   # the places that were found, list.foreground
+$BODY_RGB = @(3, 3, 4)          # the ground of the document, editor.background
+$STATUS_RGB = @(199, 209, 230)  # the text of the status bar, statusBar.foreground
+$BOX_RGB = @(26, 31, 41)        # the ground of the box of the replacement, codeweaver.list.background
+$ACCENT_RGB = @(77, 148, 245)   # the button of the case that is on, focusBorder
 
 # The places of the panel and of the window, in the pixels of the window.
 #

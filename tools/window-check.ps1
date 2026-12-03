@@ -32,6 +32,13 @@ $logs = Join-Path $root '.dev-logs'
 $appData = Join-Path $logs ([System.IO.Path]::GetFileNameWithoutExtension($PSCommandPath))
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
+
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    (Join-Path $appData 'CodeWeaver\settings.json'),
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
 $fixture = Join-Path $PSScriptRoot 'fixtures\sample.txt'
 $sample = Join-Path $logs 'sample.txt'
 $rustFixture = Join-Path $PSScriptRoot 'fixtures\sample.rs'
@@ -122,36 +129,20 @@ $BODY_X = 340
 $BODY_Y = 58
 $LINE_HEIGHT = 22
 
-# The colours the editor draws its parts in, as the code writes them.
+# The colours the check looks for.
 #
-# The renderer draws in linear values and the surface turns them into sRGB,
-# so the colour that shows up on the screen is the sRGB version of the one
-# in the code. The check looks for those colours and not for "something
-# blue", because the grey text of the status line is blue enough to pass
-# such a test.
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Screen([double[]]$linear) {
-    return @($linear | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
-# The text is drawn in the colour the code writes: the text pass does not
-# go through the conversion that the blocks of colour do.
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-$SELECTION_RGB = To-Screen @(0.20, 0.33, 0.55)
-$ACCENT_RGB = To-Screen @(0.30, 0.58, 0.96)
-$MATCH_RGB = To-Screen @(0.58, 0.46, 0.11)
-# The colours of the syntax: the keyword of a language and the text of a
-# string.
-$KEYWORD_RGB = To-Bytes @(0.76, 0.36, 0.90)
-$STRING_RGB = To-Bytes @(0.68, 0.82, 0.42)
-# The underline of a thing the language server found wrong.
-$ERROR_RGB = To-Screen @(0.75, 0.10, 0.10)
-# The row of the list of completions that is picked.
-$COMPLETION_RGB = To-Screen @(0.18, 0.30, 0.52)
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$SELECTION_RGB = @(51, 84, 140)   # the selected text, editor.selectionBackground
+$ACCENT_RGB = @(77, 148, 245)     # the accent of the bar of the find, focusBorder
+$MATCH_RGB = @(148, 117, 28)      # the match that is found, editor.findMatchHighlightBackground
+$KEYWORD_RGB = @(194, 92, 230)    # the keyword of the language, the keyword of the theme
+$STRING_RGB = @(173, 209, 107)    # the text of a string, the string of the theme
+$ERROR_RGB = @(191, 26, 26)       # the underline of a thing that is wrong, editorError.foreground
+$COMPLETION_RGB = @(46, 77, 133)  # the row of the list of completions that is picked, list.activeSelectionBackground
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"

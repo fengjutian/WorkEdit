@@ -162,7 +162,7 @@ $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 [System.IO.File]::WriteAllText(
     (Join-Path $appData 'CodeWeaver\settings.json'),
-    "{ `"fontSize`": 100 }`n",
+    "{ `"fontSize`": 100, `"workbench.colorTheme`": `"CodeWeaver Dark`" }`n",
     (New-Object System.Text.UTF8Encoding($false)))
 Write-Output "the settings of the user: $(Join-Path $appData 'CodeWeaver\settings.json')"
 

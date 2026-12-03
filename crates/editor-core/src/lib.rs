@@ -375,11 +375,13 @@ impl Editor {
             {
                 continue;
             }
+            // Two anchors, not one: extending the selection releases the head
+            // on its own, and an anchor that is shared with the head would go
+            // with it, leaving the selection anchored at the start of the
+            // text.
             let anchor = self.buffer.anchor(*offset, Bias::Right);
-            let selection = Selection {
-                anchor,
-                head: anchor,
-            };
+            let head = self.buffer.anchor(*offset, Bias::Right);
+            let selection = Selection { anchor, head };
             let mut position = self.selections.len();
             for (index, existing) in self.selections.iter().enumerate() {
                 if existing.head(&self.buffer) > *offset {
@@ -555,16 +557,39 @@ impl Editor {
             changes.push((range.start.0, range.end.0, text.len()));
         }
 
-        // A caret moves with the text that came before it.
+        // A caret moves with the text that came before it. A caret that sits
+        // *inside* the text an edit replaces ends up after the text that took
+        // its place: adding the size difference there would push it before the
+        // start of the file when the replacement is shorter, and a byte offset
+        // below zero is not a place in the text.
+        let mut new_len = self.buffer.len().0 as isize;
+        for (start, end, length) in &changes {
+            new_len += *length as isize - (*end - *start) as isize;
+        }
+        let new_len = new_len.max(0) as usize;
         let mut carets_to = Vec::with_capacity(carets_from.len());
         for caret in &carets_from {
-            let mut moved = 0isize;
+            let mut shift = 0isize;
+            let mut inside = None;
             for (start, end, length) in &changes {
-                if *start <= caret.0 {
-                    moved += *length as isize - (*end - *start) as isize;
+                if caret.0 < *start {
+                    // The edits are sorted: nothing after this one is before
+                    // the caret either.
+                    break;
                 }
+                if caret.0 < *end {
+                    // The caret is in the text this edit replaces.
+                    inside = Some((*start as isize + shift + *length as isize) as usize);
+                    break;
+                }
+                shift += *length as isize - (*end - *start) as isize;
             }
-            carets_to.push(TextOffset((caret.0 as isize + moved) as usize));
+            let moved = inside.unwrap_or_else(|| {
+                let moved = caret.0 as isize + shift;
+                // A caret cannot be before the start of the text.
+                moved.max(0) as usize
+            });
+            carets_to.push(TextOffset(moved.min(new_len)));
         }
 
         let version = self.buffer.version();
@@ -768,6 +793,49 @@ mod tests {
     }
 
     #[test]
+    fn a_caret_inside_a_replaced_range_lands_after_the_replacement() {
+        // A formatter that rewrites a whole file answers with one edit that
+        // covers it. The caret was in the middle of that range, and there is
+        // no place for it that is "minus nine bytes".
+        let mut editor = Editor::new("0123456789012345678901234567890123456789");
+        editor.select_range(TextOffset(20), TextOffset(20));
+        editor
+            .replace_edits(vec![(TextOffset(0)..TextOffset(30), "x".to_owned())])
+            .expect("the edit goes in");
+
+        assert_eq!(editor.text(), "x0123456789");
+        assert_eq!(
+            editor.caret(),
+            TextOffset(1),
+            "the caret sits after the text that replaced the range it was in"
+        );
+    }
+
+    #[test]
+    fn a_caret_before_a_replaced_range_does_not_move() {
+        let mut editor = Editor::new("one two three");
+        editor.select_range(TextOffset(0), TextOffset(0));
+        editor
+            .replace_edits(vec![(TextOffset(4)..TextOffset(7), "2".to_owned())])
+            .expect("the edit goes in");
+
+        assert_eq!(editor.text(), "one 2 three");
+        assert_eq!(editor.caret(), TextOffset(0));
+    }
+
+    #[test]
+    fn a_caret_after_a_replaced_range_shifts_with_it() {
+        let mut editor = Editor::new("one two three");
+        editor.select_range(TextOffset(13), TextOffset(13));
+        editor
+            .replace_edits(vec![(TextOffset(4)..TextOffset(7), "2".to_owned())])
+            .expect("the edit goes in");
+
+        assert_eq!(editor.text(), "one 2 three");
+        assert_eq!(editor.caret(), TextOffset(11));
+    }
+
+    #[test]
     fn typing_at_two_carets_writes_at_both_of_them() {
         let mut editor = Editor::new("one two");
         editor.move_right();
@@ -817,6 +885,23 @@ mod tests {
         assert_eq!(
             editor.carets(),
             vec![TextOffset(0), TextOffset(2), TextOffset(4)]
+        );
+    }
+
+    #[test]
+    fn extending_a_caret_added_in_a_batch_keeps_its_own_anchor() {
+        // Alt+Down adds a caret on the next line; Shift+Alt+Down then extends
+        // it. The new selection must grow from its own caret, not from the
+        // start of the text.
+        let mut editor = Editor::new("alpha\nbravo\ncharlie\n");
+        editor.select_range(TextOffset(0), TextOffset(0));
+        editor.add_cursors(&[TextOffset(6)]);
+        assert_eq!(editor.cursor_count(), 2);
+
+        editor.set_selection_heads(&[TextOffset(0), TextOffset(12)]);
+        assert_eq!(
+            editor.selection_ranges(),
+            vec![TextOffset(0)..TextOffset(0), TextOffset(6)..TextOffset(12)]
         );
     }
 

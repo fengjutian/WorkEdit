@@ -32,6 +32,13 @@ $appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSComm
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    (Join-Path $appData 'CodeWeaver\settings.json'),
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
+
 $project = Join-Path $run 'command-project'
 $source = Join-Path $project 'main.rs'
 $shotBox = Join-Path $logs 'command-box.png'
@@ -108,28 +115,17 @@ $VK_RETURN = 0x0D
 $VK_UP = 0x26
 $VK_U = 0x55
 
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-# The colour of a block of colour on the screen. A block goes through the
-# conversion that turns the colour of the code into the colour of the screen;
-# the text does not.
-function To-Pixel([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
-# The ground of the box, the colour of the text in it, the ground of the
-# output panel, and the colour of the text in the panel.
+# The colours the check looks for.
 #
-# The ground of the box and the ground of the output panel are blocks of
-# colour. The text in them is drawn in the colour the code writes.
-$BOX_RGB = To-Pixel @(0.10, 0.12, 0.16)
-$TYPED_RGB = To-Bytes @(0.86, 0.89, 0.94)
-$PANEL_RGB = To-Pixel @(0.055, 0.063, 0.082)
-$OUTPUT_RGB = To-Bytes @(0.78, 0.81, 0.87)
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$BOX_RGB = @(26, 28, 38)        # the ground of the box of the command, quickInput.background
+$TYPED_RGB = @(219, 227, 240)   # the command that is written in the box, input.foreground
+$PANEL_RGB = @(14, 16, 21)      # the ground of the output panel, panel.background
+$OUTPUT_RGB = @(173, 186, 207)  # the text of the output panel, codeweaver.text.quiet
 
 # The places of the box, in the pixels of the window.
 #

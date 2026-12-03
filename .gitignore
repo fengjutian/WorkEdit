@@ -8,6 +8,9 @@ target/
 # The scratch directory the unit tests and the local checks write into.
 .tmp-tests/
 
+# The scratch directory of the window rendering probes.
+.tmp-probe/
+
 # The reference clones that are read but not part of the editor.
 zed/
 

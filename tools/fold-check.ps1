@@ -106,20 +106,14 @@ $LINE = 22.0
 # The bar at the bottom of the window.
 $STATUS_HEIGHT = 24.0
 
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-# A block of colour goes through the conversion that turns the colour of the
-# code into the colour of the screen.
-function To-Pixel([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
-# The arrow is a glyph of the icon font, so it is text: it is not converted.
-$ARROW_RGB = To-Bytes @(0.55, 0.60, 0.70)
+# The colours the check looks for.
+#
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$ARROW_RGB = @(140, 153, 179)  # the arrow that folds a region, codeweaver.gutter.arrowForeground
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -156,7 +150,7 @@ $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 [System.IO.File]::WriteAllText(
     (Join-Path $appData 'CodeWeaver\settings.json'),
-    "{ `"fontSize`": 100 }`n",
+    "{ `"fontSize`": 100, `"workbench.colorTheme`": `"CodeWeaver Dark`" }`n",
     (New-Object System.Text.UTF8Encoding($false)))
 Write-Output "the settings of the user: $(Join-Path $appData 'CodeWeaver\settings.json')"
 

@@ -34,6 +34,13 @@ $appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSComm
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    (Join-Path $appData 'CodeWeaver\settings.json'),
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
+
 $project = Join-Path $run 'breadcrumbs-project'
 $folder = Join-Path $project 'src'
 $source = Join-Path $folder 'main.rs'
@@ -108,29 +115,18 @@ $SWP_SHOWWINDOW = 0x0040
 $MOUSEEVENTF_LEFTDOWN = 0x0002
 $MOUSEEVENTF_LEFTUP = 0x0004
 
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-# The colour of a block of colour on the screen. A block goes through the
-# conversion that turns the colour of the code into the colour of the screen.
-function To-Pixel([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
 
 # The colours the check looks for.
 #
-# The ground of the row of the path is a block of colour, so it goes through the
-# conversion of the screen. The names in it are text, and the text is drawn in
-# the colour the code writes.
-$ROW_GROUND_RGB = To-Pixel @(0.10, 0.12, 0.16)
-$FILE_RGB = To-Bytes @(0.82, 0.86, 0.93)
-$FOLDER_RGB = To-Bytes @(0.52, 0.56, 0.64)
-# The name of a directory in the tree of files is text as well.
-$DIRECTORY_RGB = To-Bytes @(0.76, 0.80, 0.88)
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$ROW_GROUND_RGB = @(4, 4, 5)       # the ground of the row of the path, codeweaver.breadcrumbs.background
+$FILE_RGB = @(209, 219, 237)       # the name of the file in the path, codeweaver.breadcrumbs.fileForeground
+$FOLDER_RGB = @(133, 143, 163)     # the name of a folder in the path, codeweaver.breadcrumbs.folderForeground
+$DIRECTORY_RGB = @(194, 204, 224)  # the name of a directory in the side bar, codeweaver.sideBar.directoryForeground
 
 # The places of the parts of the window, in the pixels of the window.
 $ACTIVITY_BAR_WIDTH = 48.0

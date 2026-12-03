@@ -150,6 +150,13 @@ $oldAppData = $env:APPDATA
 $env:APPDATA = $appData
 Write-Output "the settings of the editor are in $settingsFile"
 
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    $settingsFile,
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
+
 # The files of the check: a project of its own with a file of many lines, so
 # that the screen is full of text.
 if (Test-Path $project) { Remove-Item -Recurse -Force $project }

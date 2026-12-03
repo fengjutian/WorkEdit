@@ -33,6 +33,13 @@ $appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSComm
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    (Join-Path $appData 'CodeWeaver\settings.json'),
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
+
 $project = Join-Path $run 'minimap-project'
 $source = Join-Path $project 'long.txt'
 $shotStart = Join-Path $logs 'minimap-start.png'
@@ -106,24 +113,17 @@ $SWP_SHOWWINDOW = 0x0040
 $MOUSEEVENTF_LEFTDOWN = 0x0002
 $MOUSEEVENTF_LEFTUP = 0x0004
 
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-# The colour of a block of colour on the screen. A block goes through the
-# conversion that turns the colour of the code into the colour of the screen.
-function To-Pixel([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
 
-# The colours the check looks for: the ground of the map, the lines of the
-# file that are not on screen, and the lines that are on screen.
-$GROUND_RGB = To-Pixel @(0.062, 0.071, 0.094)
-$LINE_RGB = To-Pixel @(0.28, 0.31, 0.38)
-$VISIBLE_RGB = To-Pixel @(0.52, 0.56, 0.64)
+# The colours the check looks for.
+#
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$GROUND_RGB = @(16, 18, 24)      # the ground of the map, minimap.background
+$LINE_RGB = @(71, 79, 97)        # the lines of the file that are not on screen, codeweaver.minimap.line
+$VISIBLE_RGB = @(133, 143, 163)  # the lines that are on screen, codeweaver.minimap.visibleLine
 
 # The places of the parts of the window, in the pixels of the window.
 $ACTIVITY_BAR_WIDTH = 48.0

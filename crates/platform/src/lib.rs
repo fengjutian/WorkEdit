@@ -19,6 +19,7 @@ mod explorer_menu;
 pub mod extension_host;
 pub mod file_icons;
 pub mod find;
+mod folder_picker;
 mod folding;
 mod git;
 mod groups;
@@ -425,6 +426,11 @@ pub struct NativeApplication {
     /// folders has one tree for each of them.
     tree: Option<FileForest>,
     folder_opened_explicitly: bool,
+    /// The dialog that asks for a folder, when it is open.
+    ///
+    /// The dialog runs on a thread of its own: the window keeps drawing
+    /// while the person looks for a folder.
+    folder_picker: Option<folder_picker::Pending>,
     recent_projects: Vec<PathBuf>,
     /// The workspace that is open, when there is one.
     ///
@@ -664,6 +670,12 @@ pub struct NativeApplication {
     /// test that opens an empty window must not read or write the session of
     /// the person who runs the tests.
     session_path: Option<PathBuf>,
+    /// Whether the shape of the window could not be written the last time.
+    ///
+    /// The mistake is said once. The shape of the window changes often,
+    /// and every save that failed would take the place of the message
+    /// that the person is waiting for.
+    session_saving_failed: bool,
     /// The title the window was last given.
     ///
     /// The title is set on the window only when it changes: a window system
@@ -677,6 +689,13 @@ pub struct NativeApplication {
     /// just been shown, and a window that shows nothing until the mouse
     /// moves is a window that looks broken.
     window_made_at: Option<Instant>,
+    /// Whether the window has been shown to the person.
+    ///
+    /// The window is made out of sight and is shown when there is a picture
+    /// to show. A window that is shown before its first frame is on the
+    /// screen shows the white of a place that was never painted, and that
+    /// white is the first thing a person sees when the editor starts.
+    window_shown: bool,
     /// Whether the keyboard is on the activity bar.
     ///
     /// The keyboard is on one thing at a time: the terminal has it, the find
@@ -1092,6 +1111,7 @@ impl NativeApplication {
             groups,
             tree,
             folder_opened_explicitly: false,
+            folder_picker: None,
             recent_projects: Vec::new(),
             open_workspace: None,
             extensions: Vec::new(),
@@ -1153,8 +1173,10 @@ impl NativeApplication {
             settings_in_force: workspace_settings::Resolved::default(),
             settings_path,
             session_path: None,
+            session_saving_failed: false,
             last_title: None,
             window_made_at: None,
+            window_shown: false,
             activity_focus: false,
             agent_panel_open: false,
         };
@@ -1839,8 +1861,18 @@ impl NativeApplication {
             return;
         };
         let session = self.session();
-        if let Err(said) = session::write(&path, &session) {
-            self.status = Some(format!("窗口的样子没有记住：{said}"));
+        match session::write(&path, &session) {
+            Ok(()) => self.session_saving_failed = false,
+            Err(said) => {
+                // The mistake is said once. The shape of the window changes
+                // often, and every save that failed would take the place of
+                // the message that the person is waiting for.
+                if !self.session_saving_failed {
+                    self.session_saving_failed = true;
+                    self.status = Some(format!("窗口的样子没有记住：{said}"));
+                }
+                self.note(&format!("会话写不进去：{said}"));
+            }
         }
         let layout = serde_json::json!({
             "zen": self.zen_mode, "centered": self.centered_layout, "fullscreen": self.fullscreen,
@@ -2918,21 +2950,81 @@ impl NativeApplication {
             self.status = Some("当前已打开工作区，请使用「把文件夹加进工作区」".to_owned());
             return;
         }
-        #[cfg(windows)]
-        if self.window.is_some() {
-            match pick_folder_on_windows() {
-                Ok(Some(path)) => {
-                    self.open_project_folder(&path);
-                    return;
-                }
-                Ok(None) => return,
-                Err(error) => self.note(&format!("文件夹选择器启动失败：{error}")),
-            }
+        if self.window.is_none() {
+            // There is no window to put the dialog on, so the folder is
+            // asked for by hand. This is also what keeps the tests from
+            // opening a dialog on the desk of the person at the
+            // computer.
+            self.ask_for_a_folder_by_hand();
+            return;
         }
+        if self.folder_picker.is_some() {
+            self.status = Some("文件夹选择器已经打开了".to_owned());
+            return;
+        }
+        // The dialog of Windows waits on the thread that opened it. When that
+        // thread is the thread of the window, the window stops answering
+        // while the person looks for a folder, and Windows says the window
+        // does not answer. So the dialog runs on a thread of its own, and
+        // the window hears the answer the next time it wakes up.
+        self.folder_picker = Some(folder_picker::Pending::start(self.window_handle()));
+        self.status = Some("选一个文件夹…".to_owned());
+    }
+
+    /// Asks for a folder by hand, when the dialog of the system is not there.
+    fn ask_for_a_folder_by_hand(&mut self) {
         self.git = None;
         self.search = None;
         self.add_folder_box = Some(RenameBox::message("打开文件夹"));
         self.status = Some("输入文件夹路径，按 Enter 打开".to_owned());
+    }
+
+    /// Collects what the dialog that asks for a folder answered.
+    ///
+    /// The dialog runs on a thread of its own, so the window has to wake up
+    /// to hear what the person said.
+    fn pump_folder_picker(&mut self) -> bool {
+        let Some(picker) = self.folder_picker.as_ref() else {
+            return false;
+        };
+        let Some(answer) = picker.poll() else {
+            return false;
+        };
+        self.folder_picker = None;
+        match answer {
+            folder_picker::Answer::Picked(path) => {
+                self.open_project_folder(&path);
+            }
+            folder_picker::Answer::Cancelled => {
+                self.status = Some("没有选文件夹".to_owned());
+            }
+            folder_picker::Answer::Failed(error) => {
+                self.note(&format!("文件夹选择器启动失败：{error}"));
+                self.ask_for_a_folder_by_hand();
+            }
+        }
+        true
+    }
+
+    /// The handle of the window, as Windows knows it.
+    ///
+    /// The dialog of the system needs it to know which window it belongs to.
+    #[cfg(windows)]
+    fn window_handle(&self) -> Option<isize> {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let window = self.window.as_ref()?;
+        match window.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as isize),
+            _ => None,
+        }
+    }
+
+    /// The handle of the window, as Windows knows it.
+    ///
+    /// There is no such handle on the other systems.
+    #[cfg(not(windows))]
+    fn window_handle(&self) -> Option<isize> {
+        None
     }
 
     fn open_project_folder(&mut self, path: &Path) -> bool {
@@ -7890,7 +7982,13 @@ impl NativeApplication {
             .with_title(WINDOW_TITLE)
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)))
-            .with_min_inner_size(LogicalSize::new(640.0, 480.0));
+            .with_min_inner_size(LogicalSize::new(640.0, 480.0))
+            // The window is made out of sight and is shown when its first
+            // frame is on the screen. A window that is shown before it has
+            // been painted shows the white of a place that was never
+            // filled in, and that white is the first thing a person sees
+            // when the editor starts.
+            .with_visible(false);
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -11496,6 +11594,21 @@ impl ApplicationHandler for NativeApplication {
         {
             window.request_redraw();
         }
+        // A window that has no picture to show is shown anyway after a
+        // while. A window that never appears is worse than a window that
+        // shows a blank page: a person cannot tell a window that is broken
+        // from a window that is not there at all.
+        if !self.window_shown
+            && self
+                .window_made_at
+                .is_some_and(|made| made.elapsed() > Duration::from_secs(5))
+        {
+            self.window_shown = true;
+            if let Some(window) = self.window.as_ref() {
+                window.set_visible(true);
+                window.request_redraw();
+            }
+        }
         // The agent answers on its own thread, so the window has to wake up
         // from time to time to hear what it said. Without this, the panel
         // stays as it was until the user happened to move the mouse.
@@ -11530,6 +11643,13 @@ impl ApplicationHandler for NativeApplication {
         // The host of the extensions is a program of its own, so the window
         // has to wake up to hear what it said.
         if self.pump_extension_host()
+            && let Some(window) = self.window.as_ref()
+        {
+            window.request_redraw();
+        }
+        // The dialog that asks for a folder runs on a thread of its own, so
+        // the window has to wake up to hear what the person answered.
+        if self.pump_folder_picker()
             && let Some(window) = self.window.as_ref()
         {
             window.request_redraw();
@@ -12331,7 +12451,21 @@ impl ApplicationHandler for NativeApplication {
                     },
                 );
                 match renderer.render(&scene, scale_factor) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        // The window is shown when there is a picture to
+                        // show. Until that moment it is out of sight, and
+                        // the person never sees the white of a window that
+                        // has not been painted yet.
+                        if !self.window_shown {
+                            self.window_shown = true;
+                            window.set_visible(true);
+                            // The frame that was drawn while the window was
+                            // out of sight may have been thrown away by the
+                            // system, so the window is drawn again now that
+                            // it is on the screen.
+                            window.request_redraw();
+                        }
+                    }
                     Err(RendererError::Surface(wgpu::SurfaceError::Lost)) => {
                         renderer.resize(window.inner_size());
                         window.request_redraw();
@@ -14389,36 +14523,6 @@ fn write_windows_clipboard(value: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let status = child.wait().map_err(|error| error.to_string())?;
     if status.success() { Ok(()) } else { Err(status.to_string()) }
-}
-
-#[cfg(windows)]
-fn pick_folder_on_windows() -> Result<Option<PathBuf>, String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const PICK_FOLDER: &str = r#"
-        $ErrorActionPreference = 'Stop'
-        Add-Type -AssemblyName System.Windows.Forms
-        $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-        try {
-            $dialog.ShowNewFolderButton = $false
-            if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-                [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-                [Console]::Write($dialog.SelectedPath)
-            }
-        } finally {
-            $dialog.Dispose()
-        }
-    "#;
-    let output = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", PICK_FOLDER])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-    }
-    let path = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
-    Ok((!path.is_empty()).then(|| PathBuf::from(path)))
 }
 
 /// Draws the agent panel on the right of the window.

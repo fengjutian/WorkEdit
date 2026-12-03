@@ -122,21 +122,15 @@ $SWP_SHOWWINDOW = 0x0040
 $WM_KEYDOWN = 0x0100
 $WM_KEYUP = 0x0101
 
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Screen([double[]]$linear) {
-    return @($linear | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-# The colour of the text in the agent panel.
-$PANEL_TEXT_RGB = To-Bytes @(0.84, 0.87, 0.92)
-# The colour of the dirty mark on a tab: text, so the colour is the one the
-# code writes.
-$DIRTY_RGB = To-Bytes @(0.30, 0.58, 0.96)
+# The colours the check looks for.
+#
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$PANEL_TEXT_RGB = @(209, 219, 237)  # the text of the agent panel, codeweaver.text.soft
+$DIRTY_RGB = @(77, 148, 245)        # the dot of a tab that has changes, focusBorder
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -171,6 +165,13 @@ $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
 $appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSCommandPath))
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
+
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    (Join-Path $appData 'CodeWeaver\settings.json'),
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
 
 New-Item -ItemType Directory -Force -Path $run | Out-Null
 $runExe = Join-Path $run 'codeweaver-editor.exe'

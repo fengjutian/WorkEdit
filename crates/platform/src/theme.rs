@@ -21,10 +21,9 @@
 //! the document are named by the **scopes** of TextMate (`keyword`,
 //! `entity.name.function`, …), which is how VS Code names them too.
 //!
-//! The theme that is in force by default is the one the editor has always
-//! had: a very dark window with a blue accent. The themes of VS Code are
-//! there as well, and a person can pick one of them in the panel of the
-//! settings.
+//! The theme that is in force by default is **Dark 2026**, the dark theme
+//! VS Code 1.150 ships with. The themes of VS Code are all there, and a
+//! person can pick one of them in the panel of the settings.
 
 pub mod builtin;
 pub mod parse;

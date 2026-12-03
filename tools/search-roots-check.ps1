@@ -33,6 +33,13 @@ $appData = Join-Path $run ([System.IO.Path]::GetFileNameWithoutExtension($PSComm
 $env:APPDATA = $appData
 New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Out-Null
 
+# The theme the check is drawn with. The colours the check looks for are the
+# colours of this theme, and the screen shows them as they are.
+[System.IO.File]::WriteAllText(
+    (Join-Path $appData 'CodeWeaver\settings.json'),
+    '{ "workbench.colorTheme": "CodeWeaver Dark" }',
+    [Text.UTF8Encoding]::new($false))
+
 $project = Join-Path $run 'search-roots-project'
 $workspaceFile = Join-Path $project 'roots.code-workspace'
 $shotPanel = Join-Path $logs 'search-roots-panel.png'
@@ -108,24 +115,16 @@ $VK_CONTROL = 0x11
 $VK_RETURN = 0x0D
 $VK_F = 0x46
 
-function To-Srgb([double]$value) {
-    if ($value -le 0.0031308) { return $value * 12.92 }
-    return 1.055 * [Math]::Pow($value, 1.0 / 2.4) - 0.055
-}
-function To-Bytes([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round($_ * 255) })
-}
-# The colour of a block of colour on the screen. A block goes through the
-# conversion that turns the colour of the code into the colour of the screen;
-# the text does not.
-function To-Pixel([double[]]$value) {
-    return @($value | ForEach-Object { [int][Math]::Round((To-Srgb $_) * 255) })
-}
-# The ground of the panel, the colour of the text in the box and the colour of
-# the place of a result.
-$GROUND_RGB = To-Pixel @(0.055, 0.063, 0.082)
-$TYPED_RGB = To-Bytes @(0.86, 0.89, 0.94)
-$PLACE_RGB = To-Bytes @(0.62, 0.70, 0.86)
+# The colours the check looks for.
+#
+# The screen shows the colours of the theme as they are: what the theme says
+# is what is on the screen, and the numbers below are the numbers of that
+# colour. The theme is the one the check writes into the settings of the
+# editor, so the colours do not depend on the theme of the person who runs
+# the check.
+$GROUND_RGB = @(14, 16, 21)    # the ground of the panel, panel.background
+$TYPED_RGB = @(219, 227, 240)  # the word that is written in the box, list.foreground
+$PLACE_RGB = @(219, 227, 240)  # the place of a result, list.foreground
 
 # The places of the panel of the search, in the pixels of the window.
 $BOX_X = 16
