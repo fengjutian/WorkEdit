@@ -640,8 +640,8 @@ try {
 
         $empty = Save-Window $handle $shotEmpty
         Write-Host "saved $shotEmpty"
-        $emptyRows = Count-InkRows $empty.Bitmap ($empty.Left + $sideLeft) ($empty.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
-        $emptyResults = $emptyRows - 1
+        $emptyRows = Count-InkRows $empty.Bitmap ($empty.Left + $sideLeft) ($empty.Top + $resultTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $emptyResults = [Math]::Max(0, $emptyRows - 1)
         Write-Host "rows of results for the word that is only in the build products: $emptyResults"
         Check 'the build products are not searched' ($emptyResults -le 0) "$emptyResults rows of results in the side bar"
 
@@ -685,15 +685,24 @@ try {
         # and once more to write it to the disk. There are three places: the
         # file that is open, the file in the other folder, and the file that
         # has the word in another case.
-        for ($i = 0; $i -lt 4; $i++) {
+        #
+        # The file on the disk is looked at after every key, and the keys
+        # stop when the file says the new text: the number of places is a
+        # guess, and a guess that is wrong leaves the file unwritten.
+        $other = Join-Path $project 'other\notes2.txt'
+        $onDisk = ''
+        for ($i = 0; $i -lt 8; $i++) {
             Send-Key $VK_RETURN
-            Start-Sleep -Milliseconds 500
+            Start-Sleep -Milliseconds 700
+            if (Test-Path $other) {
+                $onDisk = [System.IO.File]::ReadAllText($other)
+                if ($onDisk -match 'the pin is over here') { break }
+            }
         }
         Start-Sleep -Seconds 5
 
         # The file that is not open in the editor goes to disk.
-        $other = Join-Path $project 'other\notes2.txt'
-        $onDisk = [System.IO.File]::ReadAllText($other)
+        if (-not $onDisk) { $onDisk = [System.IO.File]::ReadAllText($other) }
         Write-Host "the file on disk says: $onDisk"
         Check 'the text is replaced in the files that were found' `
             ($onDisk -match 'the pin is over here') "the file says: $onDisk"
