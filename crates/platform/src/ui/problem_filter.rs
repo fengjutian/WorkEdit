@@ -89,15 +89,17 @@ impl ProblemFilter {
         let path = path.to_lowercase();
         let message = message.to_lowercase();
         // The words have to come in the order they were typed: each one
-        // somewhere after the one before it. The path and the message are
-        // searched together, so "main unused" finds a diagnostic in main.rs
-        // that says "unused".
+        // somewhere after the one before it.
+        //
+        // The path and the message are searched as **one** text, with the
+        // path in front: a person who types "main unused" is looking for a
+        // problem in main.rs that says "unused", and the words of the path
+        // come before the words of the message because the path comes
+        // before the message.
+        let haystack = format!("{path} {message}");
         let mut at = 0;
         for word in &words {
-            let found = path[at..]
-                .find(word.as_str())
-                .or_else(|| message[at..].find(word.as_str()));
-            match found {
+            match haystack[at..].find(word.as_str()) {
                 Some(place) => at += place + word.len(),
                 None => return false,
             }

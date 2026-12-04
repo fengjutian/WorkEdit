@@ -6,6 +6,8 @@
 //! would say something different from what the status bar says about the
 //! caret, and the person would not know which of the two is right.
 
+use std::collections::BTreeMap;
+
 use codeweaver_render::{FrameScene, Rect, TextFamily, TextStyle};
 use codeweaver_text::Buffer;
 use codeweaver_ui::{RowKind, TextMeasurer, VisualLine};
@@ -14,11 +16,19 @@ use crate::folding::{FoldArrow, arrow_rect, arrow_at};
 use crate::icons::Icon;
 use crate::theme::Palette;
 
+/// The mark of a line that git knows has changed.
+///
+/// The mark is the change itself: it is defined where git is asked, and it
+/// is used here to say what happened to the line.
+pub use crate::git::LineChange as GitMark;
+
 /// The space between the numbers and the text of the document.
 const PADDING: f32 = 8.0;
 /// How far the number is moved down, so that its bottom line is the bottom
 /// line of the text.
 const BASELINE_OFFSET: f32 = 3.0;
+/// How wide the band of a line that git knows has changed is.
+const GIT_BAND_WIDTH: f32 = 3.0;
 
 /// One line number, and where it is drawn.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +41,8 @@ pub struct GutterLine {
     pub rect: Rect,
     /// The arrow that folds the region that starts on this line, if there is one.
     pub fold: Option<FoldArrow>,
+    /// The mark of git, when git knows that this line has changed.
+    pub git: Option<GitMark>,
 }
 
 /// The numbers of the lines that are on screen.
@@ -79,7 +91,34 @@ pub fn lines(
                 } else {
                     None
                 },
+                git: None,
             }
+        })
+        .collect()
+}
+
+/// The numbers of the lines that are on screen, with the marks of git.
+///
+/// The numbers are the same ones `lines` gives: the marks of git are put on
+/// them, so that the line that has changed can be seen without being told
+/// about it in words.
+///
+/// `git` says what happened to a line, by the number of the line, counting
+/// from one.
+pub fn lines_with_git(
+    buffer: &Buffer,
+    visual: &[VisualLine],
+    gutter: Rect,
+    current: usize,
+    line_height: f32,
+    arrows: &[FoldArrow],
+    git: &BTreeMap<usize, GitMark>,
+) -> Vec<GutterLine> {
+    lines(buffer, visual, gutter, current, line_height, arrows)
+        .into_iter()
+        .map(|mut line| {
+            line.git = git.get(&line.number).copied();
+            line
         })
         .collect()
 }
@@ -108,6 +147,26 @@ pub fn draw(
             scene.push_quad(
                 number.rect,
                 theme.window.editor_gutter_background,
+                viewport,
+            );
+        }
+        // The band of a line that git knows has changed is on the left of
+        // the numbers: it says what happened to the line in one color, and
+        // the color is the one of the change itself.
+        if let Some(mark) = number.git {
+            let color = match mark {
+                GitMark::Added => theme.window.git_added,
+                GitMark::Modified => theme.window.git_modified,
+                GitMark::Deleted => theme.window.git_deleted,
+            };
+            scene.push_quad(
+                Rect::new(
+                    gutter.origin.x,
+                    number.rect.origin.y,
+                    GIT_BAND_WIDTH,
+                    line_height,
+                ),
+                color,
                 viewport,
             );
         }
@@ -237,12 +296,14 @@ mod tests {
                 current: false,
                 rect: Rect::new(0.0, 0.0, 56.0, 22.0),
                 fold: None,
+                git: None,
             },
             GutterLine {
                 number: 100,
                 current: false,
                 rect: Rect::new(0.0, 22.0, 56.0, 22.0),
                 fold: None,
+                git: None,
             },
         ];
         draw(
@@ -286,6 +347,7 @@ mod tests {
                 line: 0,
                 folded: true,
             }),
+            git: None,
         }];
         draw(
             &mut scene,
@@ -303,6 +365,165 @@ mod tests {
                 .iter()
                 .any(|run| run.family == TextFamily::Icon),
             "the arrow of the region is drawn"
+        );
+    }
+
+    /// A diff of one file, as `git diff --unified=0` gives it.
+    fn diff(hunks: &str) -> String {
+        format!(
+            "diff --git a/a.txt b/a.txt
+index 1111111..2222222 100644
+--- a/a.txt
++++ b/a.txt
+{hunks}"
+        )
+    }
+
+    #[test]
+    fn a_diff_of_nothing_has_no_changed_lines() {
+        let changes = crate::git::changed_lines("");
+        assert!(changes.added().is_empty());
+        assert!(changes.deleted().is_empty());
+        assert!(changes.modified().is_empty());
+        assert!(changes.marks().is_empty());
+    }
+
+    #[test]
+    fn the_lines_that_are_new_are_found() {
+        let changes = crate::git::changed_lines(&diff(
+            "@@ -10,0 +11,2 @@ fn main() {
++one
++two
+",
+        ));
+        assert_eq!(changes.added(), vec![11..13]);
+        assert!(changes.deleted().is_empty());
+        assert!(changes.modified().is_empty());
+    }
+
+    #[test]
+    fn the_lines_that_are_gone_are_found() {
+        let changes = crate::git::changed_lines(&diff(
+            "@@ -5,2 +4,0 @@ fn main() {
+-old
+-old
+",
+        ));
+        assert_eq!(changes.deleted(), vec![5..7]);
+        assert!(changes.added().is_empty());
+        assert!(changes.modified().is_empty());
+    }
+
+    #[test]
+    fn a_line_that_took_the_place_of_another_line_is_changed() {
+        let changes = crate::git::changed_lines(&diff(
+            "@@ -5,1 +5,1 @@ fn main() {
+-old
++new
+",
+        ));
+        assert_eq!(changes.modified(), vec![5..6]);
+        assert_eq!(changes.deleted(), vec![5..6]);
+        assert!(changes.added().is_empty());
+    }
+
+    #[test]
+    fn every_piece_of_a_change_is_found() {
+        let changes = crate::git::changed_lines(&diff(
+            "@@ -1,0 +2,1 @@
++one
+@@ -8,1 +9,1 @@
+-old
++new
+",
+        ));
+        assert_eq!(changes.added(), vec![2..3]);
+        assert_eq!(changes.modified(), vec![9..10]);
+    }
+
+    #[test]
+    fn the_header_without_a_count_is_read() {
+        let changes = crate::git::changed_lines(&diff(
+            "@@ -1 +1 @@
+-old
++new
+",
+        ));
+        assert_eq!(changes.modified(), vec![1..2]);
+    }
+
+    #[test]
+    fn the_marks_of_the_lines_are_given() {
+        let changes = crate::git::changed_lines(&diff(
+            "@@ -1,0 +2,1 @@
++one
+@@ -8,1 +9,1 @@
+-old
++new
+@@ -20,2 +21,0 @@
+-gone
+-gone
+",
+        ));
+        let marks = changes.marks();
+        assert_eq!(marks.get(&2), Some(&GitMark::Added));
+        assert_eq!(marks.get(&9), Some(&GitMark::Modified));
+        // The lines that are gone have no line of their own: the mark is on
+        // the line above the place where they were taken away.
+        assert_eq!(marks.get(&21), Some(&GitMark::Deleted));
+    }
+
+    #[test]
+    fn the_mark_of_a_line_is_taken_from_the_map() {
+        let buffer = buffer();
+        let mut git = BTreeMap::new();
+        git.insert(2usize, GitMark::Added);
+        let numbers = lines_with_git(
+            &buffer,
+            &rows(&buffer),
+            gutter(),
+            0,
+            LINE_HEIGHT,
+            &[],
+            &git,
+        );
+        assert_eq!(numbers[1].git, Some(GitMark::Added));
+        assert!(numbers[0].git.is_none());
+        assert!(numbers[2].git.is_none());
+    }
+
+    #[test]
+    fn the_band_of_a_line_that_has_changed_is_drawn() {
+        let mut scene = FrameScene::default();
+        let mut measurer = MonospaceMeasurer::new(8.0);
+        let theme = theme();
+        let numbers = vec![GutterLine {
+            number: 1,
+            current: false,
+            rect: Rect::new(gutter().origin.x, gutter().origin.y, 56.0, LINE_HEIGHT),
+            fold: None,
+            git: Some(GitMark::Added),
+        }];
+        draw(
+            &mut scene,
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+            gutter(),
+            &numbers,
+            FONT_SIZE,
+            LINE_HEIGHT,
+            &mut measurer,
+            &theme,
+        );
+        assert!(
+            scene
+                .quads
+                .iter()
+                .any(|quad| quad.color == theme.window.git_added),
+            "the band of the line that was added is drawn"
+        );
+        assert!(
+            scene.quads.iter().any(|quad| quad.bounds.size.width == 3.0),
+            "the band is a narrow one"
         );
     }
 }

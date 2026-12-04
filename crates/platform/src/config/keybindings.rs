@@ -380,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_binding_without_a_when_has_none() {
-        // 老的文件没有 when 这个字段，它必须还是能用。
+        // An old file has no when in it, and it still has to work.
         let changes = parse(r#"[{ "key": "f2", "command": "editor.rename" }]"#);
         assert!(changes.errors.is_empty(), "got {:?}", changes.errors);
         assert_eq!(changes.bindings.len(), 1);
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(changes.errors.len(), 1, "got {:?}", changes.errors);
         assert!(changes.errors[0].contains("第 1 条"), "got {:?}", changes.errors);
         assert!(changes.errors[0].contains("&&"), "got {:?}", changes.errors);
-        // 这一条还是要用的：读不出来的只是它的条件。
+        // The binding is still good: only its condition could not be read.
         assert_eq!(changes.bindings.len(), 1);
         assert_eq!(changes.bindings[0].command, "editor.rename");
         assert_eq!(changes.bindings[0].when, None);
@@ -446,7 +446,7 @@ mod tests {
         );
         assert_eq!(errors.len(), 1, "got {errors:?}");
         assert!(errors[0].contains("when"), "got {errors:?}");
-        // 其余的键位照常改了。
+        // The other bindings are changed as they were.
         assert_eq!(
             registry
                 .get("editor.format")

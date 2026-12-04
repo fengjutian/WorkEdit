@@ -16,10 +16,10 @@
 
 use std::collections::HashMap;
 
-/// 一个上下文键的值。
+/// The value of a context key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContextValue {
-    /// 是或不是。
+    /// Whether it is true or false.
     Bool(bool),
     /// 一段字。
     Text(String),

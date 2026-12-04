@@ -62,32 +62,35 @@ impl FileContent {
     }
 }
 
-/// 一个文件在一次跨文件编辑里留下的账。
+/// The record one file leaves behind in a cross-file edit.
 ///
-/// 它记两头的账：逆事务把文件退回这次编辑之前的样子，正向事务把这次编辑
-/// 再做一遍。两头都要有：撤销只需要逆事务，重做需要正向事务，而逆事务
-/// 推不出正向事务（它只知道自己换掉了什么，不知道换上去的是什么）。
+/// It keeps the books on both ends: the inverse transaction takes the file back
+/// to how it was before this edit, the forward transaction makes this edit
+/// again. Both are needed: an undo only needs the inverse transaction, a redo
+/// needs the forward one, and the inverse transaction does not imply the forward
+/// one (it only knows what it replaced, not what replaced it).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentUndo {
-    /// 这个文件在编辑器的路径。
+    /// The path of this file in the editor.
     pub path: PathBuf,
-    /// 退回这次编辑要用的逆事务。
+    /// The inverse transaction that takes this edit back.
     pub inverse: Transaction,
-    /// 这次编辑本身：把这次编辑再做一遍要用的正向事务。
+    /// The edit itself: the forward transaction that makes this edit again.
     pub transaction: Transaction,
-    /// 编辑之前的光标。
+    /// The carets before the edit.
     pub carets_from: Vec<TextOffset>,
-    /// 编辑之后的光标。
+    /// The carets after the edit.
     pub carets_to: Vec<TextOffset>,
-    /// 这个文件改前改后的文本。
+    /// The text of this file before and after the edit.
     ///
-    /// 没有它的时候，这份账只管缓冲区里的文件：文件被关掉又打开，逆事务就
-    /// 落不进任何地方了。
+    /// Without it the record only covers files that live in a buffer: once the
+    /// file is closed and opened again, the inverse transaction has nowhere to
+    /// land.
     pub content: Option<FileContent>,
 }
 
 impl DocumentUndo {
-    /// 一个文件在一次跨文件编辑里留下的账。
+    /// The record one file leaves behind in a cross-file edit.
     pub fn new(
         path: impl Into<PathBuf>,
         inverse: Transaction,
@@ -105,7 +108,7 @@ impl DocumentUndo {
         }
     }
 
-    /// 一份连着改前改后文本的账。
+    /// A record that also carries the text before and after the edit.
     pub fn with_content(
         path: impl Into<PathBuf>,
         inverse: Transaction,
@@ -125,43 +128,45 @@ impl DocumentUndo {
     }
 }
 
-/// 一个撤销单元现在是什么状态。
+/// The state one undo unit is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupState {
-    /// 这次编辑还在文档里：组里带的是这次编辑本身。
+    /// The edit is still in the document: the group carries the edit itself.
     Applied,
-    /// 这次编辑已经被退回去了：组里带的是逆事务。
+    /// The edit has been taken back: the group carries the inverse transaction.
     Undone,
 }
 
-/// 一次跨文件的编辑，也就是工作区撤销栈里的一步。
+/// A cross-file edit, which is one step of the workspace undo stack.
 ///
-/// 一个组是一次编辑，不管它改了几个文件：用户按一次 Ctrl+Z，这一组里的
-/// 文件全退回去。
+/// A group is one edit, no matter how many files it touches: when the user
+/// presses Ctrl+Z once, every file of the group goes back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UndoGroup {
-    /// 组里的文件，按这一次要走的顺序排好。
+    /// The files of the group, in the order this time has to walk them.
     entries: Vec<Arc<DocumentUndo>>,
-    /// 这一组现在是什么状态。
+    /// The state this group is in.
     state: GroupState,
-    /// 这一组做完的时候，编辑器里的样子。
+    /// How the editor looked when this group was done.
     mark: Option<UndoMark>,
 }
 
 impl UndoGroup {
-    /// 一次跨文件的编辑。
+    /// A cross-file edit.
     ///
-    /// `entries` 按当初**应用**的顺序排：先改的 A 在前，后改的 B 在后。
-    /// 撤销的时候这个顺序会被倒过来（见 [`WorkspaceUndo::undo`]）。
+    /// `entries` is in the order the edit was **applied** in: A, which was
+    /// changed first, comes before B, which was changed later. Undoing turns
+    /// that order around (see [`WorkspaceUndo::undo`]).
     pub fn new(entries: Vec<DocumentUndo>) -> Self {
         Self::with_mark(entries, None)
     }
 
-    /// 一次跨文件的编辑，外加它做完时编辑器里的样子。
+    /// A cross-file edit, together with how the editor looked when it was done.
     ///
-    /// 标记是给「谁是最新的那一次」这个问题用的：用户在批量编辑之后又在某个
-    /// 文档里改过，那么 Ctrl+Z 应该先退那次改动，而不是这一组。没有标记的组
-    /// 永远当最新的处理。
+    /// The mark answers the question of which edit is the most recent one: when
+    /// the user has changed something in a document after the bulk edit, Ctrl+Z
+    /// should take that change back first, not this group. A group without a
+    /// mark always counts as the most recent one.
     pub fn with_mark(entries: Vec<DocumentUndo>, mark: Option<UndoMark>) -> Self {
         Self {
             entries: entries.into_iter().map(Arc::new).collect(),
@@ -170,38 +175,40 @@ impl UndoGroup {
         }
     }
 
-    /// 这一组做完时编辑器里的样子。
+    /// How the editor looked when this group was done.
     pub fn mark(&self) -> Option<&UndoMark> {
         self.mark.as_ref()
     }
 
-    /// 这一组现在是什么状态。
+    /// The state this group is in.
     pub fn state(&self) -> GroupState {
         self.state
     }
 
-    /// 组里的文件，按这一次要走的顺序排好。
+    /// The files of the group, in the order this time has to walk them.
     pub fn entries(&self) -> &[Arc<DocumentUndo>] {
         &self.entries
     }
 
-    /// 这次编辑动了几个文件。
+    /// How many files this edit touched.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// 这次编辑没有动任何文件。
+    /// This edit touched no file at all.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// 这一组要走的一步一步。
+    /// The steps this group walks.
     ///
-    /// 顺序就是该走的顺序：撤销拿到的组是回退顺序（后改的文件先退），
-    /// 重做拿到的组是应用顺序（先改的文件先做）。
+    /// The order is the order to walk: the group that an undo gets is in
+    /// rollback order (the file changed last goes first), the group that a redo
+    /// gets is in apply order (the file changed first goes first).
     ///
-    /// 事务也跟着方向走：撤销时是逆事务，重做时是正向事务。
-    /// 光标是这一步走完之后文档应该有的光标。
+    /// The transaction follows the direction: on an undo it is the inverse
+    /// transaction, on a redo the forward one. The carets are the carets the
+    /// document should have once the step is done.
     pub fn steps(&self) -> impl Iterator<Item = DocumentStep<'_>> {
         let state = self.state;
         self.entries.iter().map(move |entry| match state {
@@ -222,9 +229,11 @@ impl UndoGroup {
         })
     }
 
-    /// 同一个组的另一个状态：条目的顺序倒过来，方向也倒过来。
+    /// The other state of the same group: the entries are in the other order and
+    /// the direction is the other one.
     ///
-    /// 应用顺序和回退顺序互为反面，所以倒一次就够了。
+    /// Apply order and rollback order are each other's reverse, so reversing
+    /// once is enough.
     fn flipped(&self) -> Self {
         let mut entries = self.entries.clone();
         entries.reverse();
@@ -240,26 +249,29 @@ impl UndoGroup {
     }
 }
 
-/// 一组跨文件编辑做完的时候，编辑器里的样子。
+/// How the editor looked when a group of cross-file edits was done.
 ///
-/// 撤销栈要知道这一组是不是**最新的**那一次编辑：用户在批量编辑之后又在
-/// 某个文档里改过，那么 Ctrl+Z 应该先退那次改动，而不是这一组。这个标记记的
-/// 就是每个打开的文档在那时的撤销栈深度——深度变了，就是有人动过它。
+/// The undo stack has to know whether this group is the **most recent** edit:
+/// when the user has changed something in a document after the bulk edit, Ctrl+Z
+/// should take that change back first, not this group. The mark records the
+/// undo stack depth of every open document at that moment — a depth that has
+/// changed means someone touched the document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UndoMark {
-    /// 每个打开的文档，和它那时候的撤销栈深度。
+    /// Every open document and its undo stack depth at that time.
     pub depths: Vec<(PathBuf, usize)>,
 }
 
 impl UndoMark {
-    /// 一组文档的深度。
+    /// The depths of a group of documents.
     pub fn new(depths: Vec<(PathBuf, usize)>) -> Self {
         Self { depths }
     }
 
-    /// 这个文档在那时的撤销栈深度。
+    /// The undo stack depth of this document at that time.
     ///
-    /// 没有记过的文档是刚打开的：它的深度是零。
+    /// A document that was not recorded is a newly opened one: its depth is
+    /// zero.
     pub fn depth_of(&self, path: &Path) -> Option<usize> {
         self.depths
             .iter()
@@ -268,33 +280,36 @@ impl UndoMark {
     }
 }
 
-/// 一组里的一步：一个文件要写回去的东西。
+/// One step of a group: what has to be written back to one file.
 #[derive(Clone, Copy, Debug)]
 pub struct DocumentStep<'a> {
-    /// 这个文件留下的那份账。
+    /// The record this file left behind.
     ///
-    /// 账上有两头的信息：逆事务和正向事务，还有改前改后的文本。往回退的时候
-    /// 需要的是逆事务，往回做的时候需要的是正向事务，要认出当前该用哪一个，
-    /// 就得看见这份账本身。
+    /// The record holds both ends: the inverse transaction and the forward one,
+    /// plus the text before and after the edit. Going back needs the inverse
+    /// transaction, going forward needs the forward one, and to tell which one
+    /// is the one to use now, the record itself has to be in sight.
     pub entry: &'a DocumentUndo,
-    /// 这个文件。
+    /// This file.
     pub path: &'a Path,
-    /// 要应用的事务。
+    /// The transaction to apply.
     pub transaction: &'a Transaction,
-    /// 这一步走完之后，这个文件应该有的光标。
+    /// The carets this file should have once the step is done.
     pub carets: &'a [TextOffset],
-    /// 这一步是把文件退回去，还是把文件改回去。
+    /// Whether this step takes the file back or makes the file again.
     pub undoing: bool,
 }
 
-/// 把一组里的事务写回文档。
+/// Writes the transactions of a group back into the documents.
 ///
-/// 工作区撤销栈只管账，文本住在文档里。谁把事务写回去，由调用方实现。
+/// The workspace undo stack only keeps the records, the text lives in the
+/// documents. Who writes a transaction back is up to the caller.
 pub trait UndoApplier {
-    /// 把一步写回它的文档。
+    /// Writes one step back into its document.
     ///
-    /// `step.transaction` 是这一步要应用的事务（撤销时是逆事务，重做时是正向
-    /// 事务），`step.carets` 是这一步走完之后文档应该有的光标。
+    /// `step.transaction` is the transaction this step applies (the inverse
+    /// transaction on an undo, the forward one on a redo), `step.carets` are the
+    /// carets the document should have once the step is done.
     fn apply(&mut self, step: &DocumentStep<'_>) -> Result<(), String>;
 }
 
@@ -307,39 +322,44 @@ where
     }
 }
 
-/// 工作区级别的撤销栈：改了一个以上文件的编辑都在这里。
+/// The workspace level undo stack: every edit that touches more than one file
+/// lives here.
 ///
-/// 栈里的一步是一整个跨文件编辑，不是单个文件的一步。
-/// 用户按一次 Ctrl+Z，这一组里的文件全退回去。
+/// One step of the stack is a whole cross-file edit, not a single step in a
+/// single file. When the user presses Ctrl+Z once, every file of the group
+/// goes back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspaceUndo {
-    /// 还在文档里的编辑。
+    /// The edits that are still in the documents.
     undo: Vec<UndoGroup>,
-    /// 已经退回去、还能再做回来的编辑。
+    /// The edits that have been taken back and can be made again.
     redo: Vec<UndoGroup>,
 }
 
 impl WorkspaceUndo {
-    /// 一个空栈。
+    /// An empty stack.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 压入一个撤销单元。
+    /// Pushes one undo unit.
     ///
-    /// 压入新单元时清空 redo 栈：文档里的文本已经不是 redo 那边以为的样子
-    /// 了，那条分支不能再走。这和编辑器自己的 undo 栈是一个道理。
+    /// Pushing a new unit clears the redo stack: the text in the documents is
+    /// not what the redo side thinks it is anymore, so that branch cannot be
+    /// walked again. This is the same rule as the editor's own undo stack.
     pub fn push(&mut self, group: UndoGroup) {
         // A new change invalidates the redo branch.
         self.redo.clear();
         self.undo.push(group);
     }
 
-    /// 取出最近的一次跨文件编辑，把它变成「已经退回去」的样子。
+    /// Takes the most recent cross-file edit and turns it into the "taken back"
+    /// state.
     ///
-    /// 拿到的组里，每个文件带的是逆事务，文件的顺序是**回退顺序**：
-    /// 当初后改的文件先退。调用方照着 [`UndoGroup::steps`] 的顺序应用，
-    /// 这一组就整个退回去了。
+    /// Every file of the group that comes out carries the inverse transaction,
+    /// and the files are in **rollback order**: the file that was changed last
+    /// goes back first. The caller applies them in the order
+    /// [`UndoGroup::steps`] gives, and the whole group goes back.
     pub fn undo(&mut self) -> Option<UndoGroup> {
         let group = self.undo.pop()?;
         let undone = group.flipped();
@@ -347,9 +367,11 @@ impl WorkspaceUndo {
         Some(undone)
     }
 
-    /// 取出最近一次退回去的编辑，把它变成「又做回来了」的样子。
+    /// Takes the most recent edit that was taken back and turns it into the
+    /// "made again" state.
     ///
-    /// 拿到的组里，每个文件带的是正向事务，文件的顺序是**应用顺序**。
+    /// Every file of the group that comes out carries the forward transaction,
+    /// and the files are in **apply order**.
     pub fn redo(&mut self) -> Option<UndoGroup> {
         let group = self.redo.pop()?;
         let applied = group.flipped();
@@ -357,12 +379,15 @@ impl WorkspaceUndo {
         Some(applied)
     }
 
-    /// 撤销最近的一次跨文件编辑，把每个文件都写回去。
+    /// Takes the most recent cross-file edit back and writes every file.
     ///
-    /// 这就是一次 Ctrl+Z 在跨文件编辑上的样子：组里的文件一个不落。
+    /// This is what one Ctrl+Z looks like for a cross-file edit: every file of
+    /// the group is written back, none of them is left out.
     ///
-    /// 写到一半写不进去时，这一组会被从 redo 栈里拿走：退了一半的编辑已经
-    /// 不能原样再做一遍了，硬做只会把还没退的文件改得更乱。
+    /// When a file cannot be written halfway through, the group is taken off the
+    /// redo stack: an edit that is half taken back cannot be made again as it
+    /// was, and forcing it would only make the files that are not taken back
+    /// worse.
     pub fn undo_with<A: UndoApplier>(
         &mut self,
         applier: &mut A,
@@ -379,7 +404,8 @@ impl WorkspaceUndo {
         Ok(Some(group))
     }
 
-    /// 把最近一次退回去的编辑再做一遍，把每个文件都写回去。
+    /// Makes the most recent edit that was taken back again and writes every
+    /// file.
     pub fn redo_with<A: UndoApplier>(
         &mut self,
         applier: &mut A,
@@ -396,47 +422,47 @@ impl WorkspaceUndo {
         Ok(Some(group))
     }
 
-    /// 栈顶的那一组，还没退回去的那一组。
+    /// The group at the top of the stack, the one that has not been taken back.
     ///
-    /// 调用方靠它认出「最新的那一次编辑」是谁。
+    /// The caller uses it to tell which edit is the most recent one.
     pub fn peek(&self) -> Option<&UndoGroup> {
         self.undo.last()
     }
 
-    /// 有没有可以退回去的跨文件编辑。
+    /// Whether there is a cross-file edit to take back.
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
 
-    /// 有没有可以再做回来的跨文件编辑。
+    /// Whether there is a cross-file edit to make again.
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
 
-    /// 还能退回去几步。
+    /// How many steps can still be taken back.
     pub fn depth(&self) -> usize {
         self.undo.len()
     }
 
-    /// 还能再做回来几步。
+    /// How many steps can still be made again.
     pub fn redo_depth(&self) -> usize {
         self.redo.len()
     }
 }
 
-/// 一次查找替换的命中：哪个文件、哪个位置、换成什么。
+/// One hit of a find and replace: which file, which place, what to put there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditMatch {
-    /// 命中所在的文件。
+    /// The file the hit is in.
     pub path: PathBuf,
-    /// 命中在文件里的位置。
+    /// The place of the hit in the file.
     pub range: Range<TextOffset>,
-    /// 换成什么。
+    /// What to put there.
     pub replacement: String,
 }
 
 impl EditMatch {
-    /// 一次查找替换的命中。
+    /// One hit of a find and replace.
     pub fn new(
         path: impl Into<PathBuf>,
         range: Range<TextOffset>,
@@ -450,17 +476,17 @@ impl EditMatch {
     }
 }
 
-/// 一个文件上的编辑计划。
+/// A plan of edits on one file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileEditPlan {
-    /// 这个文件。
+    /// This file.
     pub path: PathBuf,
-    /// 这些编辑，按它们要用的顺序排好。
+    /// The edits, in the order they have to be applied in.
     pub edits: Vec<TextEdit>,
 }
 
 impl FileEditPlan {
-    /// 一个文件上的编辑计划。
+    /// A plan of edits on one file.
     pub fn new(path: impl Into<PathBuf>, edits: Vec<TextEdit>) -> Self {
         Self {
             path: path.into(),
@@ -468,39 +494,45 @@ impl FileEditPlan {
         }
     }
 
-    /// 这些编辑的事务。
+    /// The transaction of these edits.
     ///
-    /// `base_version` 是编辑进文件之前那个文件的版本：拿旧版本算出来的
-    /// 事务会被 buffer 拒掉，而不是把文档改坏。
+    /// `base_version` is the version of the file before the edits go in: a
+    /// transaction that was computed against an old version is rejected by the
+    /// buffer, instead of the document being damaged.
     pub fn transaction(&self, base_version: BufferVersion) -> Transaction {
         Transaction::new(base_version, self.edits.clone())
     }
 }
 
-/// 一次改了一个以上文件的编辑。
+/// An edit that touches more than one file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BulkEdit {
-    /// 这次编辑动了哪些文件，按应用的顺序排好。
+    /// The files this edit touches, in the order they are applied in.
     pub plans: Vec<FileEditPlan>,
 }
 
 impl BulkEdit {
-    /// 一次改了一个以上文件的编辑。
+    /// An edit that touches more than one file.
     pub fn new(plans: Vec<FileEditPlan>) -> Self {
         Self { plans }
     }
 
-    /// 把这次编辑变成**一个**撤销单元。
+    /// Turns this edit into **one** undo unit.
     ///
-    /// 一次 BulkEdit 只占工作区撤销栈里的一步：这就是「一个 Ctrl+Z 全退」
-    /// 的由来——不管这次编辑动了几个文件，栈里都只有一步。
+    /// One BulkEdit takes one step of the workspace undo stack: that is where
+    /// "one Ctrl+Z takes everything back" comes from — no matter how many files
+    /// this edit touches, the stack only gets one step.
     ///
-    /// 每个文件的逆事务由调用方填：模块手上没有各个文件的 buffer，算不出
-    /// 逆事务——逆事务里装着被换掉的原文，只有真正把编辑写进 buffer 的人
-    /// 拿得到。`entry` 对每个文件问一次，答出来的是这个文件应用之后的账；
-    /// 答 `None` 表示这个文件最后没有改动，不进这个撤销单元。
+    /// The caller fills in the inverse transaction of every file: the module
+    /// does not have the buffers of the individual files and cannot compute the
+    /// inverse transaction — it holds the text that was replaced, and only the
+    /// one who wrote the edits into the buffer has it. `entry` is asked once
+    /// for every file, and the answer is the record of that file after the
+    /// edit was applied; answering `None` means the file did not change in the
+    /// end and does not go into this undo unit.
     ///
-    /// 组的顺序就是计划的顺序：先改的文件先退（回退时倒过来）。
+    /// The order of the group is the order of the plans: the file changed first
+    /// goes back first (reversed when the group is taken back).
     pub fn into_undo_group<F>(&self, mut entry: F) -> UndoGroup
     where
         F: FnMut(&FileEditPlan) -> Option<DocumentUndo>,
@@ -510,10 +542,12 @@ impl BulkEdit {
     }
 }
 
-/// 把一组命中整理成一次跨文件的编辑计划。
+/// Sorts a group of hits into a cross-file edit plan.
 ///
-/// 同一个文件里的命中按位置排好：buffer 的事务要求编辑不重叠而且有序，
-/// 乱序的编辑会被 buffer 拒掉。文件的顺序是命中第一次出现的顺序。
+/// The hits of one file are sorted by place: a buffer transaction wants the
+/// edits to be ordered and not to overlap, and edits out of order are rejected
+/// by the buffer. The order of the files is the order in which the hits first
+/// appear.
 pub fn plan_bulk_edit(matches: &[EditMatch]) -> BulkEdit {
     let mut plans: Vec<FileEditPlan> = Vec::new();
     for hit in matches {
@@ -530,9 +564,10 @@ pub fn plan_bulk_edit(matches: &[EditMatch]) -> BulkEdit {
     BulkEdit::new(plans)
 }
 
-/// 规划一次跨文件的查找替换。
+/// Plans a find and replace across files.
 ///
-/// `files` 是要搜的文件和它们的文本。没有命中的文件不进计划。
+/// `files` are the files to search and their text. A file without a hit does
+/// not go into the plan.
 pub fn plan_replace(
     files: &[(PathBuf, String)],
     query: &str,
@@ -553,7 +588,7 @@ pub fn plan_replace(
 mod tests {
     use super::*;
 
-    /// 记下写回文档的东西。
+    /// Records what is written back into the documents.
     #[derive(Default)]
     struct Recorder {
         steps: Vec<(PathBuf, Transaction, Vec<TextOffset>)>,
@@ -577,7 +612,7 @@ mod tests {
         )
     }
 
-    /// 一个动了这些文件的组。
+    /// A group that touches these files.
     fn group(paths: &[&str]) -> UndoGroup {
         UndoGroup::new(
             paths
