@@ -12,9 +12,11 @@
 //!   that cannot be read says which part of it cannot be read, so that the
 //!   person can find it in the line.
 //! - **Asking** ([`Clause::allows`]) asks the tree one question with the
-//!   定义的键当作假的：一条命令不该因为一个没人告诉它的键就用不了。
+//!   keys as they are now. A key that is not defined is false: a command
+//!   should not be unusable because of a key nobody told it about.
 //!
-//! 这个模块不碰窗口，也不碰 buffer：它只是字和字的关系，所以能被单测。
+//! This module touches no window and no buffer: it is only about how words
+//! relate to words, so it can be tested on its own.
 
 use std::collections::HashMap;
 
