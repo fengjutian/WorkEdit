@@ -37,6 +37,7 @@ $work = Join-Path $logs 'agent'
 $fixture = Join-Path $work 'fixture.txt'
 $shotPanel = Join-Path $logs 'agent-panel.png'
 $shotDiff = Join-Path $logs 'agent-diff.png'
+$shotApproved = Join-Path $logs 'agent-approved.png'
 $shotApplied = Join-Path $logs 'agent-applied.png'
 $report = Join-Path $logs 'agent-check.json'
 
@@ -283,6 +284,10 @@ function Send-Key([IntPtr]$handle, [int]$virtualKey, [int]$scanCode) {
 # message that is only posted to the window does not change that state.
 # Injected keys go to the window that has the focus, so the editor is brought
 # to the front first, and the window that had it is given back at the end.
+#
+# Every step waits a little: the window reads the state of the modifiers when
+# it looks at the message, and a chord that is injected all at once can be
+# read as a key without its modifiers.
 function Send-Chord([int[]]$modifiers, [int]$virtualKey) {
     $sequence = @()
     foreach ($modifier in $modifiers) {
@@ -296,6 +301,7 @@ function Send-Chord([int[]]$modifiers, [int]$virtualKey) {
     foreach ($step in $sequence) {
         $flags = if ($step[1]) { 2 } else { 0 }
         [Win32]::keybd_event([byte]$step[0], 0, [uint32]$flags, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 60
     }
 }
 
@@ -630,6 +636,17 @@ try {
         Start-Sleep -Milliseconds 500
         Send-Chord @(0x11, 0x12) 0x41
         Start-Sleep -Milliseconds 500
+
+        # The picture of the approved change is taken before the change is
+        # written, so that a failure says which of the two steps did not
+        # happen: the panel says how many blocks are approved, and the body
+        # is still the text that was there.
+        $approvedShot = Save-Window $handle $shotApproved
+        Write-Host "saved $shotApproved"
+        $approved = $approvedShot.Bitmap
+        $saidApproved = Count-Difference $diffShot.Bitmap $approved $panel.Left $panel.Top $panel.Width $panel.Height
+        Write-Host "pixels of the panel that changed after the approval: $saidApproved"
+
         Send-Chord @(0x11, 0x12) 0x0d
         Start-Sleep -Seconds 3
 
@@ -651,7 +668,7 @@ try {
         # The panel keeps the trail of what happened: the change was approved
         # and it was written into the buffer.
         $trail = Count-Difference $diffShot.Bitmap $applied $panel.Left $panel.Top $panel.Width $panel.Height
-        Write-Host "pixels of the panel that changed after the approval: $trail"
+        Write-Host "pixels of the panel that changed after the change was written: $trail"
         Check 'the panel keeps the trail of the change' ($trail -ge 50) "$trail pixels of the panel changed"
 
         # The tab of the file that changed is marked as changed.
@@ -662,6 +679,7 @@ try {
 
         $panelShot.Bitmap.Dispose()
         $diffShot.Bitmap.Dispose()
+        $approved.Dispose()
         $before.Dispose()
         $applied.Dispose()
     }

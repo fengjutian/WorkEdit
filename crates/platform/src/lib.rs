@@ -8254,7 +8254,12 @@ impl NativeApplication {
             }
         }
 
-        if self.modifiers.alt_key() && is_enter(key) {
+        // Alt+Enter asks the server what it offers to do about the place of
+        // the caret. Ctrl+Alt+Enter is the key that writes the approved
+        // blocks of a proposed change into the buffer, so the control key
+        // makes it another key: a change that is approved but never written
+        // is not approved at all.
+        if self.modifiers.alt_key() && !self.modifiers.control_key() && is_enter(key) {
             self.request_code_action();
             return true;
         }
@@ -18006,6 +18011,15 @@ fn push_agent_panel(
             }
 
             // A change the agent proposes, block by block.
+            //
+            // The keys that decide about it are said here: a change that is
+            // approved but never written is not approved at all, and nobody
+            // can approve what they cannot see the key of.
+            if !panel.pending_diffs.is_empty() {
+                body.push_str(
+                    "\nCtrl+Alt+1 选块 / Ctrl+Alt+A 批准 / Ctrl+Alt+N 拒绝 / Ctrl+Alt+Enter 写入\n",
+                );
+            }
             for proposal in &panel.pending_diffs {
                 body.push_str(&format!(
                     "\n变更 {path} · 批准 {approved} / 拒绝 {rejected}\n",
@@ -26092,6 +26106,103 @@ mod tests {
         app.apply_pending_diff();
         assert_eq!(app.panes[front_tab(&app.groups)].editor.text(), "first\nkeep\nLAST\n");
         assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+    }
+
+    #[test]
+    fn the_key_that_writes_the_approved_blocks_is_not_the_key_of_the_code_actions() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+
+        // Alt+Enter asks the server what it offers to do about the place of
+        // the caret.
+        app.modifiers = ModifiersState::ALT;
+        assert!(
+            app.handle_action_key(&named(NamedKey::Enter)),
+            "Alt+Enter is the key of the code actions"
+        );
+
+        // Ctrl+Alt+Enter writes the approved blocks of a change into the
+        // buffer. The code actions must not take it: a change that is
+        // approved but never written is not approved at all.
+        app.modifiers = ModifiersState::CONTROL | ModifiersState::ALT;
+        assert!(
+            !app.handle_action_key(&named(NamedKey::Enter)),
+            "Ctrl+Alt+Enter is not the key of the code actions"
+        );
+    }
+
+    #[test]
+    fn the_approved_blocks_reach_the_buffer_through_the_keys() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let endpoint = root.parent().unwrap().join("codeweaver-hermes-lab/dist/acp/server.js");
+        if !endpoint.is_file() {
+            eprintln!("Skipping ACP integration test: {} is unavailable", endpoint.display());
+            return;
+        }
+        let node = std::env::var("CODEWEAVER_TEST_NODE").unwrap_or_else(|_| "node".into());
+        if let Err(error) = std::process::Command::new(&node).arg("--version").output() {
+            assert!(std::env::var_os("CODEWEAVER_TEST_NODE").is_none(), "could not start configured Node.js: {error}");
+            eprintln!("Skipping ACP integration test: could not start Node.js: {error}");
+            return;
+        }
+        let fixture = root.join("crates/agent-acp/tests/fixtures/mock-acp-agent.mjs");
+        let directory = scratch_dir("acp-keys-review");
+        let path = directory.join("fixture.txt");
+        let original = "first\nkeep\nlast\n";
+        std::fs::write(&path, original).unwrap();
+        let mut app = NativeApplication::new(Some(path.clone())).unwrap();
+        let mut session = AgentSession::start(&EndpointSettings {
+            program: node,
+            args: vec![fixture.to_string_lossy().into_owned(), "snapshot".into()],
+            cwd: directory,
+        }).unwrap();
+        session.start_prompt_with_context("Propose a change", &[]).unwrap();
+        app.agent = Some(session);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.agent.as_ref().unwrap().is_running() && std::time::Instant::now() < deadline {
+            app.pump_agent();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            app.agent.as_ref().unwrap().panel().diff_for("fixture.txt").unwrap().hunks.len(),
+            2
+        );
+
+        // The keys the person presses, in the order the window hands them
+        // out: the code actions are asked before the agent is.
+        app.modifiers = ModifiersState::CONTROL | ModifiersState::ALT;
+        assert!(
+            app.handle_agent_key(&character("1")),
+            "Ctrl+Alt+1 picks the first block"
+        );
+        assert!(
+            app.handle_agent_key(&character("a")),
+            "Ctrl+Alt+A approves the picked block"
+        );
+        assert!(
+            !app.handle_action_key(&named(NamedKey::Enter)),
+            "Ctrl+Alt+Enter is not the key of the code actions"
+        );
+        assert!(
+            app.handle_agent_key(&named(NamedKey::Enter)),
+            "Ctrl+Alt+Enter writes the approved blocks"
+        );
+
+        let proposal = app.agent.as_ref().unwrap().panel().diff_for("fixture.txt").unwrap();
+        assert_eq!(proposal.approved_count(), 1, "one block is approved");
+        assert_eq!(
+            app.panes[front_tab(&app.groups)].editor.text(),
+            "FIRST\nkeep\nlast\n",
+            "the approved block is in the buffer"
+        );
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            original,
+            "the file on disk is not written yet"
+        );
     }
 
     #[test]
