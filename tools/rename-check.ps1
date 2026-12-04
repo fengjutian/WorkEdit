@@ -574,6 +574,7 @@ try {
         $previous = Focus-Editor $handle
         Send-Chord @($VK_CONTROL) $VK_Z
         $undone = $null
+        $lastShot = $null
         $back = 0
         for ($attempt = 1; $attempt -le 4; $attempt++) {
             Start-Sleep -Seconds 2
@@ -584,13 +585,27 @@ try {
                 $undone = $shot
                 break
             }
-            $shot.Bitmap.Dispose()
+            # The last shot is kept: the mark of the file says whether the
+            # undo happened at all, and that is the fact the check needs
+            # when the text on the screen does not look the way it did
+            # before.
+            if ($attempt -lt 4) {
+                $shot.Bitmap.Dispose()
+            } else {
+                $lastShot = $shot
+            }
         }
         Check 'one undo takes the renaming back' ($null -ne $undone) "$back pixels of the body differ from the text before the renaming"
 
+        # The mark of the file is the fact that says whether the undo
+        # happened at all: a file whose text is the text on the disk is not
+        # marked as changed. It is measured even when the text on the
+        # screen does not look the way it did before, because that is the
+        # question the check has to answer.
         $dotAfterUndo = 0
-        if ($undone) {
-            $dotAfterUndo = Count-Color $undone.Bitmap $dotRect.Left $dotRect.Top $dotRect.Width $dotRect.Height $DIRTY_RGB 18
+        $shotForMark = if ($undone) { $undone } else { $lastShot }
+        if ($shotForMark) {
+            $dotAfterUndo = Count-Color $shotForMark.Bitmap $dotRect.Left $dotRect.Top $dotRect.Width $dotRect.Height $DIRTY_RGB 18
             Write-Host "pixels of the dirty mark after the undo: $dotAfterUndo"
             Check 'the file is not marked as changed after the undo' ($dotAfterUndo -lt 3) "$dotAfterUndo pixels of the dirty mark"
         }

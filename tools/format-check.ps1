@@ -516,6 +516,7 @@ try {
         $previous = Focus-Editor $handle
         Send-Chord @($VK_CONTROL) $VK_Z
         $undone = $null
+        $lastShot = $null
         $back = 0
         for ($attempt = 1; $attempt -le 4; $attempt++) {
             Start-Sleep -Seconds 2
@@ -526,14 +527,28 @@ try {
                 $undone = $shot
                 break
             }
-            $shot.Bitmap.Dispose()
+            # The last shot is kept: the mark of the file says whether the
+            # undo happened at all, and that is the fact the check needs
+            # when the text on the screen does not look the way it did
+            # before.
+            if ($attempt -lt 4) {
+                $shot.Bitmap.Dispose()
+            } else {
+                $lastShot = $shot
+            }
         }
         Check 'one undo takes the formatting back' ($null -ne $undone) "$back pixels of the body differ from the text before the formatting"
 
+        # The mark of the file is the fact that says whether the undo
+        # happened at all: a file whose text is the text on the disk is not
+        # marked as changed. It is measured even when the text on the
+        # screen does not look the way it did before, because that is the
+        # question the check has to answer.
         $dotAfterUndo = 0
-        if ($undone) {
-            $markRegionUndone = Region $undone $strip.x $markTop $strip.width $markHeight
-            $dotAfterUndo = Count-Color $undone.Bitmap $markRegionUndone.Left $markRegionUndone.Top $markRegionUndone.Width $markRegionUndone.Height $DIRTY_RGB 18
+        $shotForMark = if ($undone) { $undone } else { $lastShot }
+        if ($shotForMark) {
+            $markRegionUndone = Region $shotForMark $strip.x $markTop $strip.width $markHeight
+            $dotAfterUndo = Count-Color $shotForMark.Bitmap $markRegionUndone.Left $markRegionUndone.Top $markRegionUndone.Width $markRegionUndone.Height $DIRTY_RGB 18
             Write-Host "pixels of the dirty mark after the undo: $dotAfterUndo"
             Check 'the file is not marked as changed after the undo' ($dotAfterUndo -le $markBefore + 2) "$dotAfterUndo pixels of the dirty mark, $markBefore before the formatting"
         }
@@ -545,7 +560,7 @@ try {
             pixels = @{
                 changedByFormatting = $changed
                 differentAfterUndo = $back
-                dirtyMark = $dot
+                dirtyMark = $mark
                 dirtyMarkBefore = $markBefore
                 dirtyMarkAfterUndo = $dotAfterUndo
             }

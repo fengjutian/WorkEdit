@@ -3230,8 +3230,6 @@ impl NativeApplication {
             Section::Builtin(Activity::Files) => vec![
                 sidebar::TitleAction { title: "新文件".to_owned(), command: "explorer.newFile".to_owned() },
                 sidebar::TitleAction { title: "新文件夹".to_owned(), command: "explorer.newFolder".to_owned() },
-                sidebar::TitleAction { title: "重命名".to_owned(), command: "explorer.rename".to_owned() },
-                sidebar::TitleAction { title: "删除".to_owned(), command: "explorer.delete".to_owned() },
                 sidebar::TitleAction {
                     title: "刷新".to_owned(),
                     command: "explorer.refresh".to_owned(),
@@ -3240,6 +3238,8 @@ impl NativeApplication {
                     title: "全部折叠".to_owned(),
                     command: "explorer.collapseAll".to_owned(),
                 },
+                sidebar::TitleAction { title: "重命名".to_owned(), command: "explorer.rename".to_owned() },
+                sidebar::TitleAction { title: "删除".to_owned(), command: "explorer.delete".to_owned() },
             ],
             Section::Builtin(Activity::Search) => vec![sidebar::TitleAction {
                 title: "替换".to_owned(),

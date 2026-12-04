@@ -60,6 +60,11 @@ pub enum Icon {
     ChevronRight,
     /// Application settings.
     Settings,
+    NewFile,
+    NewFolder,
+    Refresh,
+    CollapseAll,
+    Ellipsis,
 }
 
 impl Icon {
@@ -88,6 +93,11 @@ impl Icon {
             Icon::ChevronDown => '\u{eab4}',
             Icon::ChevronRight => '\u{eab6}',
             Icon::Settings => '\u{eb52}',
+            Icon::NewFile => '\u{ea7f}',
+            Icon::NewFolder => '\u{ea80}',
+            Icon::Refresh => '\u{eb37}',
+            Icon::CollapseAll => '\u{eac5}',
+            Icon::Ellipsis => '\u{ea7c}',
         }
     }
 
@@ -112,6 +122,11 @@ impl Icon {
             Icon::ChevronDown => "chevron-down",
             Icon::ChevronRight => "chevron-right",
             Icon::Settings => "settings-gear",
+            Icon::NewFile => "new-file",
+            Icon::NewFolder => "new-folder",
+            Icon::Refresh => "refresh",
+            Icon::CollapseAll => "collapse-all",
+            Icon::Ellipsis => "ellipsis",
         }
     }
 }
@@ -145,7 +160,7 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, icon: Icon, colo
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 18] = [
+    const ALL: [Icon; 23] = [
         Icon::Files,
         Icon::Search,
         Icon::SourceControl,
@@ -164,6 +179,11 @@ mod tests {
         Icon::ChevronDown,
         Icon::ChevronRight,
         Icon::Settings,
+        Icon::NewFile,
+        Icon::NewFolder,
+        Icon::Refresh,
+        Icon::CollapseAll,
+        Icon::Ellipsis,
     ];
 
     #[test]

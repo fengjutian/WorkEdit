@@ -126,6 +126,18 @@ pub struct TitleButton {
 }
 
 pub const MORE_COMMAND: &str = "workbench.sidebarMore";
+const ICON_BUTTON_WIDTH: f32 = 24.0;
+
+fn title_icon(command: &str) -> Option<icons::Icon> {
+    match command {
+        "explorer.newFile" => Some(icons::Icon::NewFile),
+        "explorer.newFolder" => Some(icons::Icon::NewFolder),
+        "explorer.refresh" => Some(icons::Icon::Refresh),
+        "explorer.collapseAll" => Some(icons::Icon::CollapseAll),
+        MORE_COMMAND => Some(icons::Icon::Ellipsis),
+        _ => None,
+    }
+}
 
 /// Works out where the buttons of the title bar are.
 ///
@@ -146,7 +158,14 @@ pub fn title_buttons(
     let title_width = measurer.measure(title, 12.0).width.min(panel.size.width * 0.5);
     let left = panel.origin.x + 2.0 * PADDING + title_width;
     for action in actions {
-        let width = measurer.measure(&action.title, 12.0).width + 14.0;
+        if matches!(action.command.as_str(), "explorer.rename" | "explorer.delete") {
+            break;
+        }
+        let width = if title_icon(&action.command).is_some() {
+            ICON_BUTTON_WIDTH
+        } else {
+            measurer.measure(&action.title, 12.0).width + 14.0
+        };
         if right - width < left {
             break;
         }
@@ -163,7 +182,7 @@ pub fn title_buttons(
         });
     }
     if buttons.len() < actions.len() {
-        let width = measurer.measure("更多", 12.0).width + 14.0;
+        let width = ICON_BUTTON_WIDTH;
         let left = left.min((panel.max_x() - PADDING - width).max(panel.origin.x + 2.0 * PADDING));
         while right - width < left {
             let Some(button) = buttons.pop() else { break; };
@@ -325,6 +344,19 @@ pub fn draw(
     // The buttons of the title bar are on the right of the title: they are
     // what the person can do with the section that is on screen.
     for button in buttons {
+        if let Some(icon) = title_icon(&button.command) {
+            let size = 16.0;
+            let x = button.rect.origin.x + (button.rect.size.width - size) / 2.0;
+            let y = button.rect.origin.y + (button.rect.size.height - size) / 2.0;
+            icons::draw(
+                scene,
+                panel,
+                Rect::new(x, y, size, size),
+                icon,
+                theme.window.side_bar_title_foreground,
+            );
+            continue;
+        }
         // The ground of a button: it is a shade of the panel of its own.
         scene.push_quad(button.rect, theme.window.side_bar_border, viewport);
         scene.push_text(
