@@ -98,10 +98,28 @@ jobs:
           # The editor writes the places of the parts of the window into a
           # file, and the checks read them from there. The file is the
           # evidence of the numbers the checks measured against.
-          $layout = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check\layout.json'
+          $layout = '.dev-logs/layout.json'
           if (Test-Path $layout) {
-            New-Item -ItemType Directory -Force -Path '.dev-logs' | Out-Null
-            Copy-Item $layout '.dev-logs/layout.json' -Force
+            New-Item -ItemType Directory -Force -Path 'regression-shots' | Out-Null
+            Copy-Item $layout 'regression-shots/layout.json' -Force
+          }
+
+      # The pictures are the evidence of the pixels: a check that counts
+      # pixels of a colour cannot be judged without the picture it counted
+      # them in. The error output of the editor is the evidence of a crash.
+      #
+      # They are copied into a folder whose name does not begin with a dot
+      # before they are uploaded: the step that uploads artifacts leaves out
+      # the paths that begin with a dot, and the pictures of the checks live
+      # in such a folder. The step said that it had nothing to upload, and
+      # the pictures of two rounds of checks were lost.
+      - name: Collect the pictures
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path 'regression-shots' | Out-Null
+          foreach ($kind in @('*.png', '*.json', '*-app-err.log', '*-app-out.log')) {
+            Copy-Item ".dev-logs/$kind" 'regression-shots' -Force -ErrorAction SilentlyContinue
           }
 
       - name: Keep the pictures
@@ -109,12 +127,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: window-regression-shots
-          # The pictures are the evidence of the pixels: a check that counts
-          # pixels of a colour cannot be judged without the picture it counted
-          # them in. The error output of the editor is the evidence of a
-          # crash.
-          path: |
-            .dev-logs/*.png
-            .dev-logs/*.json
-            .dev-logs/*-app-err.log
+          path: regression-shots
+          include-hidden-files: true
           if-no-files-found: warn

@@ -191,7 +191,7 @@ function Save-Window([IntPtr]$handle, [string]$path) {
     $client = New-Object Win32+RECT
     for ($attempt = 0; $attempt -lt 5; $attempt++) {
         [Win32]::ShowWindow($handle, 9) | Out-Null
-        [Win32]::SetWindowPos($handle, $TOPMOST, 40, 40, 1201, 751, $SWP_SHOWWINDOW) | Out-Null
+        Set-CheckWindow $handle 1201 751
         Start-Sleep -Seconds 2
         [Win32]::GetClientRect($handle, [ref]$client) | Out-Null
         if ($client.Right -gt 0 -and $client.Bottom -gt 0) { break }
@@ -352,7 +352,7 @@ function Start-Editor([string[]]$arguments) {
     Start-Sleep -Seconds 3
     $script:Factor = [Win32]::GetDpiForWindow($handle) / 96.0
     $script:Scale = $script:Factor
-    [Win32]::SetWindowPos($handle, $TOPMOST, 40, 40, 1200, 750, $SWP_SHOWWINDOW) | Out-Null
+    Set-CheckWindow $handle 1200 750
     Start-Sleep -Seconds 2
     return @{ Process = $process; Handle = $handle }
 }

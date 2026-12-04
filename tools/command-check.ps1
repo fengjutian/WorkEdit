@@ -25,6 +25,9 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+# The size of the window of the check and the places of the parts of the
+# window are in the file that all the checks share.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -250,7 +253,7 @@ function Save-Window([IntPtr]$handle, [string]$path) {
     $client = New-Object Win32+RECT
     for ($attempt = 0; $attempt -lt 5; $attempt++) {
         [Win32]::ShowWindow($handle, 9) | Out-Null
-        [Win32]::SetWindowPos($handle, $TOPMOST, 40, 40, 1201, 751, $SWP_SHOWWINDOW) | Out-Null
+        Set-CheckWindow $handle 1201 751
         Start-Sleep -Seconds 2
         [Win32]::GetClientRect($handle, [ref]$client) | Out-Null
         if ($client.Right -gt 0 -and $client.Bottom -gt 0) { break }
@@ -329,7 +332,7 @@ function Start-Editor([string[]]$arguments) {
     Start-Sleep -Seconds 3
     $script:Factor = [Win32]::GetDpiForWindow($handle) / 96.0
     $script:Scale = $script:Factor
-    [Win32]::SetWindowPos($handle, $TOPMOST, 40, 40, 1200, 750, $SWP_SHOWWINDOW) | Out-Null
+    Set-CheckWindow $handle 1200 750
     Start-Sleep -Seconds 2
 
     # The real cursor must not be over the editor: its own messages arrive

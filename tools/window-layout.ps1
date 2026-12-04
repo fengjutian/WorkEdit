@@ -146,3 +146,60 @@ function Get-Columns($Layout) {
     }
     return $columns
 }
+
+
+# The size of the window of a check.
+#
+# A check wants a window that is big enough for everything it looks at, but
+# a window that hangs over the edge of the screen cannot be clicked on the
+# part that hangs over: the runner of the CI has a screen of 1024 by 768 and
+# the window was 1201 by 751 at the point (40, 40), so the map of the
+# document on the right of the text and the bar at the bottom of the window
+# were off the screen. A click on them landed somewhere else, and the check
+# said that the editor was wrong. The window is made as big as the screen
+# allows.
+function Get-CheckWindow([int]$width, [int]$height) {
+    $margin = 40
+    $screen = Get-ScreenSize
+    if ($screen) {
+        $widest = $screen.Width - (2 * $margin)
+        $highest = $screen.Height - (2 * $margin)
+        if ($width -gt $widest) { $width = $widest }
+        if ($height -gt $highest) { $height = $highest }
+    }
+    # A window that is too small for the editor is no good either.
+    if ($width -lt 700) { $width = 700 }
+    if ($height -lt 500) { $height = 500 }
+    return @{ X = $margin; Y = $margin; Width = $width; Height = $height }
+}
+
+# The size of the screen of this machine.
+#
+# The screen is asked of Windows itself, so the number is the number of the
+# machine the check runs on, and not a number that was written down once.
+function Get-ScreenSize {
+    if (-not ('CheckScreen' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class CheckScreen {
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+}
+'@
+    }
+    $width = [CheckScreen]::GetSystemMetrics(0)
+    $height = [CheckScreen]::GetSystemMetrics(1)
+    if ($width -le 0 -or $height -le 0) { return $null }
+    return @{ Width = $width; Height = $height }
+}
+
+# Puts the window of a check where the check can reach all of it.
+#
+# The window is put on top of the others, so that the click of the check
+# lands on the editor and not on the window that was there before.
+function Set-CheckWindow([IntPtr]$handle, [int]$width = 1201, [int]$height = 751) {
+    $place = Get-CheckWindow $width $height
+    $topmost = [IntPtr](-1)
+    $show = 0x0040
+    [Win32]::SetWindowPos($handle, $topmost, $place.X, $place.Y, $place.Width, $place.Height, $show) | Out-Null
+}
