@@ -275,6 +275,7 @@ fn panel_edge_at(layout: &WindowLayout, point: Point) -> Option<PanelEdge> {
 /// question that was asked while the session was starting travels with it, so
 /// that the first prompt is not lost.
 struct StartingAgent {
+    submitted_draft: Option<String>,
     /// The session, or the reason it could not be started.
     result: Receiver<std::result::Result<AgentSession, String>>,
     /// The question that was waiting for the session.
@@ -8311,11 +8312,11 @@ impl NativeApplication {
     }
 
     /// Starts an agent turn with a question written by the user.
-    fn start_agent_turn_with_prompt(&mut self, prompt: String) {
+    fn start_agent_turn_with_prompt(&mut self, prompt: String) -> bool {
         self.agent_panel_open = true;
         if prompt.trim().is_empty() {
             self.agent_error = Some("请输入问题后再发送".to_owned());
-            return;
+            return false;
         }
 
         if self.agent.is_none() {
@@ -8324,9 +8325,10 @@ impl NativeApplication {
                 // newer question replaces the one that was waiting.
                 if let Some(starting) = self.starting_agent.as_mut() {
                     starting.question = Some(prompt);
+                    starting.submitted_draft = None;
                 }
                 self.status = Some("agent 正在启动…".to_owned());
-                return;
+                return false;
             }
             let Some(mut settings) = self.endpoint.clone().or_else(EndpointSettings::from_env)
             else {
@@ -8334,7 +8336,7 @@ impl NativeApplication {
                     "the agent endpoint is not configured; set CODEWEAVER_ACP_COMMAND and CODEWEAVER_ACP_ARGS"
                         .to_owned(),
                 );
-                return;
+                return false;
             };
             // The agent works in the directory of the open file, so its
             // context is the file the user is actually looking at.
@@ -8350,22 +8352,36 @@ impl NativeApplication {
                 let _ = sender.send(AgentSession::start(&settings).map_err(|error| error.to_string()));
             });
             self.starting_agent = Some(StartingAgent {
+                submitted_draft: None,
                 result,
                 question: Some(prompt),
             });
             self.agent_error = None;
             self.status = Some("agent 正在启动…".to_owned());
-            return;
+            return false;
         }
 
+        self.send_agent_prompt(&prompt)
+    }
+
+    fn send_agent_prompt(&mut self, prompt: &str) -> bool {
         // The files the user may send travel with the question, and the list
         // is up to date before it is read.
         self.refresh_agent_context();
         let context = self.chosen_context();
-        if let Some(session) = self.agent.as_mut()
-            && let Err(error) = session.start_prompt_with_context(&prompt, &context)
-        {
-            eprintln!("could not start the turn: {error}");
+        let Some(session) = self.agent.as_mut() else {
+            return false;
+        };
+        match session.start_prompt_with_context(prompt, &context) {
+            Ok(()) => {
+                self.agent_error = None;
+                true
+            }
+            Err(error) => {
+                self.agent_error = Some(format!("发送失败：{error}"));
+                self.status = self.agent_error.clone();
+                false
+            }
         }
     }
 
@@ -8401,15 +8417,11 @@ impl NativeApplication {
                         self.agent = Some(session);
                         self.agent_error = None;
                         self.status = Some("agent 已就绪".to_owned());
-                        if let Some(prompt) = starting.question {
-                            self.refresh_agent_context();
-                            let context = self.chosen_context();
-                            if let Some(session) = self.agent.as_mut()
-                                && let Err(error) =
-                                    session.start_prompt_with_context(&prompt, &context)
-                            {
-                                eprintln!("could not start the turn: {error}");
-                            }
+                        if let Some(prompt) = starting.question
+                            && self.send_agent_prompt(&prompt)
+                            && starting.submitted_draft.as_deref() == Some(self.agent_input.text())
+                        {
+                            self.agent_input.set_text("");
                         }
                     }
                     Err(reason) => {
@@ -8442,11 +8454,13 @@ impl NativeApplication {
     }
 
     fn submit_agent_input(&mut self) {
-        let prompt = self.agent_input.text().trim().to_owned();
-        if !prompt.is_empty() {
+        let draft = self.agent_input.text().to_owned();
+        let prompt = draft.trim();
+        if self.start_agent_turn_with_prompt(prompt.to_owned()) {
             self.agent_input.set_text("");
+        } else if !prompt.is_empty() && let Some(starting) = self.starting_agent.as_mut() {
+            starting.submitted_draft = Some(draft);
         }
-        self.start_agent_turn_with_prompt(prompt);
     }
 
     /// Handles text editing and submission in the AI conversation input.

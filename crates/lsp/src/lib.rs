@@ -24,7 +24,7 @@ use std::{
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
@@ -246,7 +246,10 @@ pub struct Client {
     /// Whether the handshake is done.
     ready: Arc<AtomicBool>,
     /// What the server said it can do when it was greeted.
-    abilities: Arc<Mutex<Abilities>>,
+    ///
+    /// It is said once, when the server answers the handshake, and it is
+    /// not said again: the server does not change its mind about it.
+    abilities: Arc<OnceLock<Abilities>>,
     /// The document that was opened before the handshake was done.
     waiting: Arc<Mutex<Option<Waiting>>>,
     /// The last lines the server wrote to its error output.
@@ -304,7 +307,7 @@ impl Client {
         let running = Arc::new(AtomicBool::new(true));
         let ready = Arc::new(AtomicBool::new(false));
         let waiting: Arc<Mutex<Option<Waiting>>> = Arc::new(Mutex::new(None));
-        let abilities: Arc<Mutex<Abilities>> = Arc::new(Mutex::new(Abilities::default()));
+        let abilities: Arc<OnceLock<Abilities>> = Arc::new(OnceLock::new());
 
         // The server writes what it thinks about the program to its error
         // output. Nobody is watching it, but when the server dies that text
@@ -399,10 +402,7 @@ impl Client {
 
     /// How the server wants to be told about changes.
     pub fn sync_kind(&self) -> TextDocumentSyncKind {
-        self.abilities
-            .lock()
-            .expect("the abilities lock is not poisoned")
-            .sync_kind
+        self.abilities().sync_kind
     }
 
     /// Whether a change has to be sent with the whole text of the document.
@@ -747,10 +747,7 @@ impl Client {
     }
 
     pub fn supports_inlay_hints(&self) -> bool {
-        self.abilities
-            .lock()
-            .expect("the abilities lock is not poisoned")
-            .inlay_hints
+        self.abilities().inlay_hints
     }
 
     pub fn request_inlay_hints(
@@ -943,19 +940,12 @@ impl Client {
     /// The list is empty when the server does not do this: the editor then
     /// does not ask it at all.
     pub fn on_type_triggers(&self) -> Vec<String> {
-        self.abilities
-            .lock()
-            .expect("the abilities lock is not poisoned")
-            .on_type_triggers
-            .clone()
+        self.abilities().on_type_triggers
     }
 
     /// Whether the server can say whether a place can be renamed.
     pub fn supports_prepare_rename(&self) -> bool {
-        self.abilities
-            .lock()
-            .expect("the abilities lock is not poisoned")
-            .prepare_rename
+        self.abilities().prepare_rename
     }
 
     /// Returns the answers of the code action requests that arrived since the
@@ -992,35 +982,39 @@ impl Client {
     }
 
     /// What the server said it can do when it was greeted.
+    ///
+    /// A server that has not answered the handshake yet can do nothing.
     pub fn abilities(&self) -> Abilities {
-        self.abilities
-            .lock()
-            .expect("the abilities lock is not poisoned")
-            .clone()
+        self.abilities.get().cloned().unwrap_or_default()
+    }
+
+    /// The legend of the semantic tokens the server paints with.
+    ///
+    /// The numbers of the tokens mean nothing without it, so the editor
+    /// asks for the tokens only when the server has one.
+    pub fn semantic_tokens_legend(&self) -> Option<&SemanticTokensLegend> {
+        self.abilities.get()?.semantic_tokens.as_ref()
     }
 
     /// Whether the server paints the tokens of a document.
     pub fn supports_semantic_tokens(&self) -> bool {
         self.abilities
-            .lock()
-            .expect("the abilities lock is not poisoned")
-            .supports_semantic_tokens()
+            .get()
+            .is_some_and(|abilities| abilities.supports_semantic_tokens())
     }
 
     /// Whether the server can say what a call looks like.
     pub fn supports_signature_help(&self) -> bool {
         self.abilities
-            .lock()
-            .expect("the abilities lock is not poisoned")
-            .supports_signature_help()
+            .get()
+            .is_some_and(|abilities| abilities.supports_signature_help())
     }
 
     /// Whether the server offers lenses above the code.
     pub fn supports_code_lens(&self) -> bool {
         self.abilities
-            .lock()
-            .expect("the abilities lock is not poisoned")
-            .supports_code_lens()
+            .get()
+            .is_some_and(|abilities| abilities.supports_code_lens())
     }
 
     /// The next id of a request.
@@ -1073,7 +1067,7 @@ fn handshake(
     next_id: &Arc<Mutex<i64>>,
     ready: &Arc<AtomicBool>,
     waiting: &Arc<Mutex<Option<Waiting>>>,
-    abilities: &Arc<Mutex<Abilities>>,
+    abilities: &Arc<OnceLock<Abilities>>,
     root: &Path,
 ) {
     let id = {
@@ -1121,27 +1115,27 @@ fn handshake(
     // do: the characters it wants to hear about when a character is typed,
     // and whether it can say whether a place can be renamed.
     if let Ok(result) = serde_json::from_value::<crate::protocol::InitializeResult>(answer) {
-        let mut abilities = abilities
-            .lock()
-            .expect("the abilities lock is not poisoned");
+        let mut read = Abilities::default();
         // The three things the server says it can do about the code itself:
         // the tokens it paints, the help it gives about a call, and the
         // lenses it offers above it. They are read before the others,
         // because the others are taken out of the answer.
-        abilities.semantic_tokens = result.capabilities.semantic_tokens_legend();
-        abilities.signature_help = result.capabilities.supports_signature_help();
-        abilities.code_lens = result.capabilities.supports_code_lens();
-        abilities.sync_kind = result.capabilities.text_document_sync;
-        abilities.inlay_hints = matches!(
+        read.semantic_tokens = result.capabilities.semantic_tokens_legend();
+        read.signature_help = result.capabilities.supports_signature_help();
+        read.code_lens = result.capabilities.supports_code_lens();
+        read.sync_kind = result.capabilities.text_document_sync;
+        read.inlay_hints = matches!(
             result.capabilities.inlay_hint_provider,
             Some(Value::Bool(true) | Value::Object(_))
         );
         if let Some(options) = result.capabilities.document_on_type_formatting_provider {
-            abilities.on_type_triggers = options.triggers();
+            read.on_type_triggers = options.triggers();
         }
         if let Some(options) = result.capabilities.rename_provider {
-            abilities.prepare_rename = options.prepare_provider.unwrap_or(false);
+            read.prepare_rename = options.prepare_provider.unwrap_or(false);
         }
+        // The server says this once, and it does not say it again.
+        let _ = abilities.set(read);
     }
 
     let _ = write_frame(

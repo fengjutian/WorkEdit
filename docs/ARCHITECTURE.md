@@ -14,18 +14,13 @@
 
 ## 依赖方向
 
-```text
-app -> workbench/ui/editor-core（待建）
-app -> platform -> render
-ui  -> render-api（待从 render 中抽出）
-editor-core -> text
-agent-acp -> editor-core transaction（待建）
-```
-
-实际落地为：
+下图列出主要依赖路径。完整依赖以各 crate 的 Cargo 清单为准，按功能找源码可查阅
+[代码地图](CODEBASE_MAP.md)。
 
 ```text
+app -> platform
 platform -> agent-ui -> agent-acp
+platform -> workbench
 platform -> editor-core -> text
 platform -> syntax -> text
 platform -> lsp -> text
@@ -34,8 +29,8 @@ platform -> render
 platform -> ui -> text
 ```
 
-`agent-acp` 是纯传输层，只依赖 serde；`agent-ui` 是编辑器的会话模型。阶段 2
-的 Diff 审批会让 `agent-ui` 依赖 `editor-core` 的事务接口，届时该边才建立。
+`agent-acp` 负责协议和传输，`agent-ui` 管理编辑器侧会话。涉及文本修改时，
+仍须遵守下文的事务与版本检查约束。
 
 `workspace` 是文件系统的唯一入口：UI 不直接读写文件，只调用
 `Workspace::open` / `Workspace::save`。保存前会检查文件在磁盘上是否被改过，

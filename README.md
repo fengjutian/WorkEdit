@@ -5,6 +5,12 @@
 Möbius Editor 是一款自研原生代码编辑器，支持通过 ACP 接入 CodeWeaver 的 Agent 运行时。渲染基于 `wgpu`，窗口事件基于 `winit`；项目会借鉴
 GPUI 的单向状态更新、帧调度和组件化思想，但不依赖 GPUI，也不复制其实现。
 
+## 开发与协作
+
+- [协作指南](AGENTS.md) 说明搜索范围、修改边界和验证方式。
+- [代码地图](docs/CODEBASE_MAP.md) 按功能定位源码入口。
+- [架构约束](docs/ARCHITECTURE.md) 和 [ADR 索引](docs/adr/README.md) 记录分层约束与设计理由。
+
 ## 当前状态
 
 阶段 0 的原型已经包含：  
@@ -142,7 +148,7 @@ cargo run -p codeweaver-text --example text_report --release
 - `render`：GPU surface、device、queue、帧与图元渲染，不处理业务状态。
 - `text`：Rope 文本模型、Snapshot、UTF-8 offset、Transaction 与逆事务、Anchor。
 - `editor-core`：Selection、输入命令与 undo/redo 历史。
-- 未来的 `ui`、`text`、`editor-core` 只能通过稳定接口使用下层能力。
+- `ui`、`text`、`editor-core` 通过稳定接口使用下层能力。
 
 详细路线见 [`../doc/EDITOR_DEVELOPMENT_PLAN.md`](../doc/EDITOR_DEVELOPMENT_PLAN.md)，
 文本模型的设计决策见 [`docs/adr/0001-rope-and-anchor.md`](docs/adr/0001-rope-and-anchor.md)。
