@@ -643,6 +643,7 @@ pub struct NativeApplication {
     git: Option<GitPanel>,
     /// The box that asks git something, when it is asking.
     git_box: Option<GitBox>,
+    git_clone_result: Option<Receiver<std::result::Result<PathBuf, String>>>,
     /// The branch the repository of the open file is on.
     ///
     /// Git is not asked every frame: the branch is read when the file
@@ -1528,6 +1529,7 @@ impl NativeApplication {
             terminal_cursor: None,
             git: None,
             git_box: None,
+            git_clone_result: None,
             current_branch: None,
             source_control: None,
             explorer_selection: None,
@@ -9376,10 +9378,13 @@ impl NativeApplication {
                 None => {
                     let mut open = sidebar::Row::text(self.translator.t("panel.explorer.open_folder"), "");
                     open.action = SideBarAction::RunCommand("workspace.openFolder".to_owned());
+                    let mut clone = sidebar::Row::text(self.translator.t("command.git.clone"), "");
+                    clone.action = SideBarAction::RunCommand("git.clone".to_owned());
                     let mut rows = vec![
                         sidebar::Row::text(self.translator.t("panel.explorer.no_folder"), ""),
                         sidebar::Row::text(self.translator.t("panel.explorer.open_prompt"), ""),
                         open,
+                        clone,
                     ];
                     if !self.recent_projects.is_empty() {
                         rows.push(sidebar::Row::text(self.translator.t("panel.explorer.recent"), ""));
@@ -11152,6 +11157,27 @@ impl NativeApplication {
                     GitAsking::Push { remote, branch } => {
                         self.push_the_branch(&remote, &branch);
                     }
+                    GitAsking::CloneUrl => {
+                        let url = asking.input.text().trim();
+                        if git::is_clone_url(url) {
+                            asking = GitBox {
+                                asking: GitAsking::CloneDestination { url: url.to_owned() },
+                                input: RenameBox::message(self.translator.t("git.clone.destination")),
+                            };
+                        } else {
+                            self.status = Some(self.translator.t("git.clone.invalid_url").to_owned());
+                        }
+                        keep = true;
+                    }
+                    GitAsking::CloneDestination { url } => {
+                        let path = Path::new(asking.input.text().trim());
+                        if !path.is_absolute() || path.file_name().is_none() {
+                            self.status = Some(self.translator.t("git.clone.invalid_destination").to_owned());
+                            keep = true;
+                        } else {
+                            self.start_repository_clone(url, path.to_path_buf());
+                        }
+                    }
                 }
             }
             Key::Named(NamedKey::Backspace) => asking.input.backspace(),
@@ -11172,6 +11198,60 @@ impl NativeApplication {
         }
         if keep {
             self.git_box = Some(asking);
+        }
+        true
+    }
+
+    fn ask_repository_clone(&mut self) {
+        if self.git_clone_result.is_some() {
+            self.status = Some(self.translator.t("git.clone.running").to_owned());
+            return;
+        }
+        self.take_the_keyboard_from_the_terminal();
+        self.agent_input_focused = false;
+        self.git_box = Some(GitBox {
+            asking: GitAsking::CloneUrl,
+            input: RenameBox::message(self.translator.t("git.clone.url")),
+        });
+    }
+
+    fn start_repository_clone(&mut self, url: String, path: PathBuf) {
+        let (send, receive) = std::sync::mpsc::channel();
+        match std::thread::Builder::new().name("repository-clone".to_owned()).spawn(move || {
+            let result = git::clone_repository(&url, &path).map(|()| path);
+            let _ = send.send(result);
+        }) {
+            Ok(_) => {
+                self.git_clone_result = Some(receive);
+                self.status = Some(self.translator.t("git.clone.running").to_owned());
+            }
+            Err(error) => {
+                self.status = Some(format!("{} {error}", self.translator.t("git.clone.failed")));
+            }
+        }
+    }
+
+    fn pump_repository_clone(&mut self) -> bool {
+        let Some(receiver) = &self.git_clone_result else { return false; };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err(self.translator.t("git.clone.disconnected").to_owned())
+            }
+        };
+        self.git_clone_result = None;
+        match result {
+            Ok(path) => {
+                if self.open_workspace.is_some() {
+                    self.status = Some(format!("{} {}", self.translator.t("git.clone.completed"), path.display()));
+                } else {
+                    self.open_project_folder(&path);
+                }
+            }
+            Err(error) => {
+                self.status = Some(format!("{} {error}", self.translator.t("git.clone.failed")));
+            }
         }
         true
     }
@@ -12665,6 +12745,7 @@ impl NativeApplication {
             "git.commitSidebar" => self.open_source_control_commit_input(),
             "git.showBranches" => self.open_the_git_panel(GitView::Branches),
             "git.fetch" => self.fetch_from_the_command(),
+            "git.clone" => self.ask_repository_clone(),
             "git.pull" => self.update_from_the_command(),
             "git.push" => self.ask_to_push_from_the_command(),
             "extension.install" => self.open_the_install_extension_box(),
@@ -14101,6 +14182,9 @@ impl ApplicationHandler for NativeApplication {
         // the window has to wake up to hear what the person answered.
         if self.pump_folder_picker()
         {
+            self.ask_the_windows_to_be_drawn();
+        }
+        if self.pump_repository_clone() {
             self.ask_the_windows_to_be_drawn();
         }
         if self.poll_explorer_tree()
@@ -25263,7 +25347,7 @@ mod tests {
         second.set_session_path(session);
         assert_eq!(second.recent_projects, vec![selected.clone()]);
         let rows = second.sidebar_rows(Rect::new(0.0, 0.0, 220.0, 300.0));
-        assert_eq!(rows[4].action, SideBarAction::OpenFolder(selected));
+        assert!(rows.iter().any(|row| row.action == SideBarAction::OpenFolder(selected.clone())));
     }
 
     #[test]

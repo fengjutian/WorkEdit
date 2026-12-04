@@ -389,7 +389,7 @@ pub fn draw_rows(
     theme: &Palette,
 ) {
     for row in rows {
-        if matches!(&row.action, Action::RunCommand(id) if id == "workspace.openFolder") {
+        if matches!(&row.action, Action::RunCommand(id) if matches!(id.as_str(), "workspace.openFolder" | "git.clone")) {
             scene.push_quad(row.rect, theme.window.button_background, panel);
             let width = measurer.measure(&row.title, 12.0).width.ceil().min(row.rect.size.width);
             scene.push_text(

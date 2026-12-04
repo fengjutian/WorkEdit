@@ -22,12 +22,12 @@ use std::collections::HashMap;
 pub enum ContextValue {
     /// Whether it is true or false.
     Bool(bool),
-    /// 一段字。
+    /// A piece of text.
     Text(String),
 }
 
 impl ContextValue {
-    /// 这个值当成一句话读，是什么。
+    /// What the value says when it is read as text.
     ///
     /// 是或不是读成 `true` 和 `false`，这样它也能跟字比。
     fn as_text(&self) -> &str {

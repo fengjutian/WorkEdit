@@ -12,3 +12,5 @@ pub use panel::{
     AgentPanel, ContextItem, ContextSource, DiffProposal, HunkDecision, HunkEntry, PendingPermission,
     ToolEntry, TraceEntry, TraceKind,
 };
+
+pub use codeweaver_agent_acp::Usage;

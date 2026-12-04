@@ -736,6 +736,51 @@ pub(crate) fn run(root: &Path, args: &[impl AsRef<str>]) -> Result<String, Strin
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
+pub fn is_clone_url(url: &str) -> bool {
+    if url.chars().any(char::is_whitespace) {
+        return false;
+    }
+    if let Some(rest) = url.strip_prefix("https://") {
+        return rest.split_once('/').is_some_and(|(host, path)| {
+            !host.is_empty() && !host.contains('@') && !path.is_empty()
+        });
+    }
+    if let Some(rest) = url.strip_prefix("ssh://") {
+        return rest.split_once('/').is_some_and(|(host, path)| !host.is_empty() && !path.is_empty());
+    }
+    url.strip_prefix("git@").and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(host, path)| !host.is_empty() && !host.contains('/') && !path.is_empty())
+}
+
+pub fn clone_repository(url: &str, destination: &Path) -> Result<(), String> {
+    if !is_clone_url(url) {
+        return Err("A Git HTTPS or SSH URL is required.".to_owned());
+    }
+    match destination.symlink_metadata() {
+        Ok(_) => return Err("The destination already exists. Choose a new folder.".to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    if !destination.parent().is_some_and(Path::is_dir) {
+        return Err("The destination's parent folder does not exist.".to_owned());
+    }
+    let output = Command::new("git")
+        .args(["-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+            "-c", "protocol.ssh.allow=always", "clone", "--", url])
+        .arg(destination)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| format!("Could not start Git: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(stderr.lines().rev().find(|line| !line.trim().is_empty())
+            .map(str::to_owned).unwrap_or_else(|| format!("Git exited with {}", output.status)))
+    }
+}
+
 /// Whether the git of the machine can be started from this process.
 ///
 /// The binary of the tests is built inside the workspace, and the workspace
@@ -781,6 +826,8 @@ pub enum GitView {
 /// What the box of git is asking for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GitAsking {
+    CloneUrl,
+    CloneDestination { url: String },
     /// The name of the branch to make.
     NewBranch,
     /// The confirmation of a push: where it goes.

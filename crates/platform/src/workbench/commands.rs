@@ -545,6 +545,7 @@ pub fn default_registry() -> CommandRegistry {
         // that the panel and the command table are said in one voice.
         command("git.showBranches", "显示分支与远端", "源代码管理", "ctrl+alt+b", When::HasRepository),
         command("git.fetch", "从远端取回", "源代码管理", "ctrl+alt+f", When::HasRepository),
+        command("git.clone", "克隆仓库", "源代码管理", "ctrl+alt+shift+l", When::Always),
         command("git.pull", "从远端更新", "源代码管理", "ctrl+alt+u", When::HasRepository),
         command("git.push", "推到远端", "源代码管理", "ctrl+alt+p", When::HasRepository),
         command("debug.toggleBreakpoint", "切换断点", "调试", "f9", When::HasFile),

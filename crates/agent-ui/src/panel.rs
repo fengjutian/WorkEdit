@@ -18,9 +18,10 @@
 //!   happened, so a run can be read back afterwards.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::time::{Duration, Instant};
 
 use codeweaver_agent_acp::{
-    PermissionOutcome, SessionEvent, StopReason, ToolCallContent, ToolStatus,
+    PermissionOutcome, SessionEvent, StopReason, ToolCallContent, ToolStatus, Usage,
 };
 
 /// The state of one tool call in the panel.
@@ -165,6 +166,18 @@ pub struct TraceEntry {
     pub kind: TraceKind,
     /// What happened, in words.
     pub detail: String,
+    /// How long the turn had been running when this happened.
+    ///
+    /// It is `None` for the things that are not part of a turn: the ones
+    /// that are recorded before the first question or after the last answer.
+    pub at: Option<Duration>,
+    /// Whether this entry is part of the audit.
+    ///
+    /// The audit is the list of the things that **changed** something: the
+    /// approvals, the changes that were written into the buffer and the
+    /// checks that ran. The rest of the trace is there to be read, not to be
+    /// accounted for.
+    pub audited: bool,
 }
 
 /// The kinds of thing the trace records.
@@ -182,6 +195,12 @@ pub enum TraceKind {
     Applied,
     /// A check ran.
     Check,
+    /// The turn ended.
+    Finished,
+    /// The endpoint said how many tokens the turn used.
+    Usage,
+    /// The endpoint went away.
+    Disconnected,
 }
 
 impl TraceKind {
@@ -194,7 +213,21 @@ impl TraceKind {
             TraceKind::Approval => "审批",
             TraceKind::Applied => "应用",
             TraceKind::Check => "检查",
+            TraceKind::Finished => "结束",
+            TraceKind::Usage => "用量",
+            TraceKind::Disconnected => "断开",
         }
+    }
+
+    /// Whether this kind of thing is part of the audit by itself.
+    ///
+    /// The audit is what a person has to be able to read back: what was
+    /// approved, what was written and what was checked.
+    fn audited_by_itself(&self) -> bool {
+        matches!(
+            self,
+            TraceKind::Approval | TraceKind::Applied | TraceKind::Check
+        )
     }
 }
 
@@ -241,6 +274,21 @@ pub struct AgentPanel {
     pub patches: BTreeMap<String, String>,
     /// What happened, in the order it happened.
     pub trace: Vec<TraceEntry>,
+    /// How many tokens the last turn used.
+    ///
+    /// It is `None` when the endpoint did not say: the panel says "未上报"
+    /// then, and not a number of zero.
+    pub usage: Option<Usage>,
+    /// The tokens of all the turns of this session, added up.
+    ///
+    /// It is `None` when no turn has reported anything.
+    pub total_usage: Option<Usage>,
+    /// How long the current turn has been running.
+    ///
+    /// It is `None` when no turn is running.
+    pub elapsed: Option<Duration>,
+    /// When the current turn started, for the timeline.
+    turn_started: Option<Instant>,
 }
 
 /// One completed exchange in the conversation.
@@ -253,6 +301,59 @@ pub struct ConversationTurn {
 impl AgentPanel {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Records one thing that happened.
+    ///
+    /// The time of the thing and whether it is part of the audit are worked
+    /// out here, so that every kind of thing is recorded the same way.
+    fn record(&mut self, kind: TraceKind, detail: String) {
+        let at = self.elapsed;
+        let audited = kind.audited_by_itself();
+        self.trace.push(TraceEntry {
+            kind,
+            detail,
+            at,
+            audited,
+        });
+    }
+
+    /// The entries that are part of the audit.
+    ///
+    /// The audit is what has to be read back: what was approved, what was
+    /// written into the buffer and what was checked.
+    pub fn audit(&self) -> Vec<&TraceEntry> {
+        self.trace.iter().filter(|entry| entry.audited).collect()
+    }
+
+    /// The entries of the timeline, newest last.
+    ///
+    /// The timeline is the whole trace: it is what happened, in the order it
+    /// happened.
+    pub fn timeline(&self) -> &[TraceEntry] {
+        &self.trace
+    }
+
+    /// Works out how long the current turn has been running.
+    ///
+    /// The editor calls this once per frame: the clock of the panel is the
+    /// clock of the turn, and the turn does not move on its own.
+    pub fn refresh_the_clock(&mut self) {
+        if let Some(started) = self.turn_started {
+            self.elapsed = Some(started.elapsed());
+        }
+    }
+
+    /// What the panel says about the tokens of the session.
+    ///
+    /// An endpoint that does not report the tokens is said to not report
+    /// them: the panel does not show a zero, because a zero says the turn
+    /// used nothing, which is not what happened.
+    pub fn usage_summary(&self) -> String {
+        match self.total_usage {
+            None => "未上报".to_owned(),
+            Some(usage) => usage.summary(),
+        }
     }
 
     /// Applies one event from the agent.
@@ -290,10 +391,7 @@ impl AgentPanel {
                         kind: kind.clone(),
                     }),
                 }
-                self.trace.push(TraceEntry {
-                    kind: TraceKind::Tool,
-                    detail: title.clone(),
-                });
+                self.record(TraceKind::Tool, title.clone());
                 // A change the agent proposes comes with the tool call that
                 // proposes it.
                 for item in content {
@@ -352,14 +450,31 @@ impl AgentPanel {
                 // A turn that ends cannot still be waiting for a decision.
                 self.pending_permission = None;
                 self.permission_queue.clear();
+                self.elapsed = None;
+                self.record(TraceKind::Finished, stop_reason_label(stop_reason));
+            }
+            SessionEvent::Usage { usage } => {
+                // The tokens of the last turn, and the sum of all of them.
+                self.usage = Some(usage);
+                self.total_usage = Some(match self.total_usage {
+                    None => usage,
+                    Some(previous) => Usage {
+                        input: add(previous.input, usage.input),
+                        output: add(previous.output, usage.output),
+                        total: add(previous.total, usage.total),
+                    },
+                });
+                self.record(TraceKind::Usage, usage.summary());
             }
             SessionEvent::Disconnected { reason } => {
                 self.running = false;
-                self.error = Some(reason);
+                self.error = Some(reason.clone());
                 // Nothing can be approved any more: the endpoint that would
                 // have answered is gone.
                 self.pending_permission = None;
                 self.permission_queue.clear();
+                self.elapsed = None;
+                self.record(TraceKind::Disconnected, reason);
             }
         }
     }
@@ -379,10 +494,10 @@ impl AgentPanel {
         self.last_stop_reason = None;
         self.error = None;
         self.running = true;
-        self.trace.push(TraceEntry {
-            kind: TraceKind::Turn,
-            detail: "开始新的一轮".to_owned(),
-        });
+        self.usage = None;
+        self.turn_started = Some(Instant::now());
+        self.elapsed = Some(Duration::ZERO);
+        self.record(TraceKind::Turn, "开始新的一轮".to_owned());
     }
 
     /// Starts a turn and remembers the user's question beside its answer.
@@ -475,10 +590,7 @@ impl AgentPanel {
         if hunks.is_empty() {
             return;
         }
-        self.trace.push(TraceEntry {
-            kind: TraceKind::Change,
-            detail: format!("{path} · {} 个变更块", hunks.len()),
-        });
+        self.record(TraceKind::Change, format!("{path} · {} 个变更块", hunks.len()));
         self.patches.insert(path.clone(), patch.to_owned());
         let proposal = DiffProposal {
             from_snapshot: false,
@@ -565,10 +677,7 @@ impl AgentPanel {
             return;
         };
         hunk.decision = decision;
-        self.trace.push(TraceEntry {
-            kind: TraceKind::Approval,
-            detail: format!("{} · 第 {} 块", path, index + 1),
-        });
+        self.record(TraceKind::Approval, format!("{} · 第 {} 块", path, index + 1));
     }
 
     /// Decides every block of the proposed change.
@@ -580,10 +689,7 @@ impl AgentPanel {
             hunk.decision = decision;
         }
         let count = proposal.hunks.len();
-        self.trace.push(TraceEntry {
-            kind: TraceKind::Approval,
-            detail: format!("{path} · 全部 {count} 块"),
-        });
+        self.record(TraceKind::Approval, format!("{path} · 全部 {count} 块"));
     }
 
     /// The blocks the user approved for the given path.
@@ -609,18 +715,35 @@ impl AgentPanel {
 
     /// Records that a change was written into the buffer.
     pub fn record_applied(&mut self, detail: String) {
-        self.trace.push(TraceEntry {
-            kind: TraceKind::Applied,
-            detail,
-        });
+        self.record(TraceKind::Applied, detail);
     }
 
     /// Records that a check ran.
     pub fn record_check(&mut self, detail: String) {
-        self.trace.push(TraceEntry {
-            kind: TraceKind::Check,
-            detail,
-        });
+        self.record(TraceKind::Check, detail);
+    }
+}
+
+/// Adds two numbers, when both of them are there.
+///
+/// A number that is not known stays not known: adding to nothing would make
+/// a sum that says more than it knows.
+fn add(left: Option<u64>, right: Option<u64>) -> Option<u64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left + right),
+        _ => None,
+    }
+}
+
+/// What the panel says about the way a turn ended.
+fn stop_reason_label(reason: StopReason) -> String {
+    match reason {
+        StopReason::EndTurn => "正常结束".to_owned(),
+        StopReason::MaxTokens => "达到 token 上限".to_owned(),
+        StopReason::MaxTurnRequests => "达到请求次数上限".to_owned(),
+        StopReason::Refusal => "被拒绝".to_owned(),
+        StopReason::Cancelled => "被取消".to_owned(),
+        StopReason::Unknown => "原因不明".to_owned(),
     }
 }
 

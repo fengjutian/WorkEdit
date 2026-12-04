@@ -478,15 +478,7 @@ index 1111111..2222222 100644
         let buffer = buffer();
         let mut git = BTreeMap::new();
         git.insert(2usize, GitMark::Added);
-        let numbers = lines_with_git(
-            &buffer,
-            &rows(&buffer),
-            gutter(),
-            0,
-            LINE_HEIGHT,
-            &[],
-            &git,
-        );
+        let numbers = lines_with_git(&buffer, &rows(&buffer), gutter(), 0, LINE_HEIGHT, &[], &git);
         assert_eq!(numbers[1].git, Some(GitMark::Added));
         assert!(numbers[0].git.is_none());
         assert!(numbers[2].git.is_none());

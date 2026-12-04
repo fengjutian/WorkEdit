@@ -58,17 +58,18 @@ struct HistoryEntry {
     carets_to: Vec<TextOffset>,
 }
 
-/// 一次编辑的撤销信息。
+/// The undo information of one edit.
 ///
-/// 逆事务是把文档退回这次编辑之前要用的东西，光标是这次编辑前后的光标。
-/// 谁要把这一步交给工作区的撤销栈，拿到的就是它。
+/// The inverse transaction is what takes the document back to the state
+/// before the edit, and the carets are the carets from before and after it.
+/// Whoever hands this step to the workspace undo stack takes this entry.
 #[derive(Clone, Debug)]
 pub struct UndoEntry {
-    /// 把文档退回这次编辑之前要用的逆事务。
+    /// The inverse transaction that takes the document back before the edit.
     pub inverse: Transaction,
-    /// 编辑之前的光标。
+    /// The carets before the edit.
     pub carets_from: Vec<TextOffset>,
-    /// 编辑之后的光标。
+    /// The carets after the edit.
     pub carets_to: Vec<TextOffset>,
 }
 
