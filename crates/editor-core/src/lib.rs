@@ -510,20 +510,27 @@ impl Editor {
         Ok(())
     }
 
-    /// 应用一个外面给来的逆事务，把这个文档退回去。
+    /// Applies an inverse transaction that comes from outside and takes this
+    /// document back.
     ///
-    /// 工作区撤销栈里的一步可能动了好几个文件：用户撤销的时候，栈把每个
-    /// 文件的逆事务分别送回各自的编辑器，这里就是它们落脚的地方。
+    /// One step of the workspace undo stack may have touched several files:
+    /// when the user undoes, the stack sends the inverse transaction of every
+    /// file back to its own editor, and this is where they land.
     ///
-    /// 这次回退**不记进这个文档自己的 undo / redo 栈**。理由：那一次编辑归
-    /// 工作区撤销栈管，这里再记一份，同一次编辑就能被退两次——第二次会把
-    /// 已经退回去的文本再退一遍，而逆事务里的偏移是针对编辑之前的文本算的。
-    /// `Buffer::replay` 不检查版本，所以第二次不会报错，只会把文本改坏。
+    /// This rollback is **not written into the undo / redo stack of this
+    /// document**. The reason: that edit belongs to the workspace undo stack,
+    /// and a second copy here would let the same edit be undone twice. The
+    /// second time would take text that is already back once more, and the
+    /// offsets in the inverse transaction were computed against the text
+    /// before the edit. `Buffer::replay` does not check the version, so the
+    /// second time would not fail, it would only corrupt the text.
     ///
-    /// 用 `replay` 而不是 `apply`：逆事务是针对别的版本算出来的，版本对不上
-    /// 在这里是正常的，`apply` 会把它当成过期的写入拒掉。
+    /// It uses `replay` and not `apply`: the inverse transaction was computed
+    /// against another version, so a version that does not match is normal
+    /// here, and `apply` would reject it as a stale write.
     ///
-    /// `carets` 是回退之后这个文档应该有的光标：编辑之前的光标。
+    /// `carets` are the carets this document should have after the rollback:
+    /// the carets from before the edit.
     pub fn undo_external(
         &mut self,
         transaction: Transaction,
@@ -532,12 +539,16 @@ impl Editor {
         self.apply_external(transaction, carets)
     }
 
-    /// 应用一个外面给来的正向事务，把这个文档改回去。
+    /// Applies a forward transaction that comes from outside and changes this
+    /// document again.
     ///
-    /// [`Editor::undo_external`] 的另一半：把退回去的编辑再做一遍。
-    /// 这次也不记进这个文档自己的 undo / redo 栈——那一次编辑归工作区撤销栈管。
+    /// The other half of [`Editor::undo_external`]: it does the edit that was
+    /// rolled back one more time. This one is not written into the undo /
+    /// redo stack of this document either, because that edit belongs to the
+    /// workspace undo stack.
     ///
-    /// `carets` 是重做之后这个文档应该有的光标：编辑之后的光标。
+    /// `carets` are the carets this document should have after the redo: the
+    /// carets from after the edit.
     pub fn redo_external(
         &mut self,
         transaction: Transaction,
@@ -546,7 +557,7 @@ impl Editor {
         self.apply_external(transaction, carets)
     }
 
-    /// 把外面给来的事务写进这个文档。
+    /// Writes a transaction that comes from outside into this document.
     fn apply_external(
         &mut self,
         transaction: Transaction,

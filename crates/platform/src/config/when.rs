@@ -79,29 +79,29 @@ impl ContextKeys {
         self.set(key, ContextValue::Text(text.to_owned()));
     }
 
-    /// 一个键的值。
+    /// The value of a key.
     pub fn get(&self, key: &str) -> Option<&ContextValue> {
         self.values.get(key)
     }
 
-    /// 这个键在不在表里。
+    /// Whether a key is in the table.
     pub fn contains(&self, key: &str) -> bool {
         self.values.contains_key(key)
     }
 
-    /// 拿走一个键，剩下它的值。
+    /// Takes a key away and leaves its value.
     pub fn remove(&mut self, key: &str) -> Option<ContextValue> {
         self.values.remove(key)
     }
 }
 
-/// 一条 when 子句：读过之后的样子。
+/// One when clause: what it looks like after it has been read.
 ///
-/// 树是这样长的：
+/// The tree is shaped like this:
 ///
 /// ```text
 /// editorTextFocus && !editorReadonly
-/// └─ 与
+/// └─ and
 ///    ├─ 键 editorTextFocus
 ///    └─ 取反
 ///       └─ 键 editorReadonly
