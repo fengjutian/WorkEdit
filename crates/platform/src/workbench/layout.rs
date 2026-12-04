@@ -152,6 +152,63 @@ pub struct WindowLayout {
 }
 
 impl WindowLayout {
+    /// The layout as plain numbers, in JSON.
+    ///
+    /// The checks under `tools/` count pixels in the window, and they have to
+    /// know where the parts of the window are. A number that is written down
+    /// twice — once in the editor and once in a check — is a number that goes
+    /// wrong: the menu bar was thirty pixels tall in the editor and nothing
+    /// at all in the checks, and a third of the checks failed for that
+    /// reason alone. The numbers are written out **here**, and the checks
+    /// read them.
+    pub fn as_json(&self) -> serde_json::Value {
+        use serde_json::json;
+        let rect = |rect: Rect| {
+            json!({
+                "x": rect.origin.x,
+                "y": rect.origin.y,
+                "width": rect.size.width,
+                "height": rect.size.height,
+            })
+        };
+        let column = self.columns.first();
+        let text = column.map(|column| column.body);
+        json!({
+            "clientWidth": self.size.width,
+            "clientHeight": self.size.height,
+            "menuBarHeight": MENU_BAR_HEIGHT,
+            "tabBarHeight": TAB_BAR_HEIGHT,
+            "breadcrumbsHeight": breadcrumbs::HEIGHT,
+            "activityBarWidth": self.activity_bar.size.width,
+            "sidebarWidth": self.sidebar.size.width,
+            "gutterWidth": GUTTER_WIDTH,
+            "statusBarHeight": STATUS_BAR_HEIGHT,
+            "gap": GAP,
+            "tabBarTop": self.menu_bar.max_y(),
+            "textTop": text.map(|rect| rect.origin.y),
+            "textLeft": text.map(|rect| rect.origin.x),
+            "statusBarTop": self.status_bar.origin.y,
+            "menuBar": rect(self.menu_bar),
+            "activityBar": rect(self.activity_bar),
+            "sidebar": rect(self.sidebar),
+            "statusBar": rect(self.status_bar),
+            "minimap": column.and_then(|column| column.minimap).map(rect),
+            "columns": self
+                .columns
+                .iter()
+                .map(|column| {
+                    json!({
+                        "tabBar": rect(column.tab_bar),
+                        "breadcrumbs": rect(column.breadcrumbs),
+                        "gutter": rect(column.gutter),
+                        "body": rect(column.body),
+                        "minimap": column.minimap.map(rect),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        })
+    }
+
     /// Works out where everything is.
     ///
     /// `bottom` is the room that is kept at the bottom of the window for the

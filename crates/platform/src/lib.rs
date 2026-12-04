@@ -13517,12 +13517,35 @@ fn hover_text(value: &serde_json::Value) -> Option<String> {
 fn key_letter<T: AsRef<str>>(key: &Key<T>) -> Option<char> {
     match key {
         Key::Character(character) => character.as_ref().chars().next(),
-        Key::Unidentified(NativeKey::Windows(code)) => {
-            let letter = char::from_u32(u32::from(*code))?;
-            // Only the letters and the digits are shortcuts; the other codes
-            // are keys like Enter, which are named by the window.
-            letter.is_ascii_alphanumeric().then_some(letter)
-        }
+        Key::Unidentified(NativeKey::Windows(code)) => windows_key_character(*code),
+        _ => None,
+    }
+}
+
+/// The character a key of the Windows keyboard stands for.
+///
+/// The letters and the digits are their own code. The keys of the layout (the
+/// backslash, the comma, the semicolon) have codes of their own, and those
+/// codes are not characters: the backslash is 0xDC, and the character of
+/// 0xDC is not a backslash at all. Without this table a shortcut with a
+/// punctuation key in it can never be pressed.
+fn windows_key_character(code: u16) -> Option<char> {
+    let letter = char::from_u32(u32::from(code))?;
+    if letter.is_ascii_alphanumeric() {
+        return Some(letter);
+    }
+    match code {
+        0xBA => Some(';'),
+        0xBB => Some('='),
+        0xBC => Some(','),
+        0xBD => Some('-'),
+        0xBE => Some('.'),
+        0xBF => Some('/'),
+        0xC0 => Some('`'),
+        0xDB => Some('['),
+        0xDC => Some('\\'),
+        0xDD => Some(']'),
+        0xDE => Some('\''),
         _ => None,
     }
 }
@@ -16511,6 +16534,17 @@ mod tests {
         assert_eq!(key_letter(&unnamed(0x41)), Some('A'));
         assert_eq!(key_letter(&unnamed(0x31)), Some('1'));
         assert_eq!(key_letter(&unnamed(0x0d)), None);
+    }
+
+    #[test]
+    fn the_keys_of_the_layout_are_the_characters_they_stand_for() {
+        // The code of the backslash is 0xDC, and the character of 0xDC is not
+        // a backslash: without the table a shortcut with such a key in it can
+        // never be pressed.
+        assert_eq!(key_letter(&unnamed(0xDC)), Some('\\'));
+        assert_eq!(key_letter(&unnamed(0xBC)), Some(','));
+        assert_eq!(key_letter(&unnamed(0xBA)), Some(';'));
+        assert_eq!(key_letter(&unnamed(0xBF)), Some('/'));
     }
 
     /// A key that has a name, like Enter or Escape.

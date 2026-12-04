@@ -120,6 +120,46 @@ function Stop-StrayEditor {
     Start-Sleep -Milliseconds 300
 }
 
+# Asks the machine whether the mouse and the keyboard reach its windows.
+#
+# A machine whose agent runs as a service (a CI runner) has no desktop that
+# somebody is sitting at, and the clicks land nowhere. A check that fails
+# there is not a fault of the editor. The probe answers the question with
+# evidence, so that the report can say "not verified here" instead of
+# guessing.
+$probe = @{ ran = $false; interactive = $null; inFront = $null; mouse = $null; keyboard = $null; note = '' }
+if ($Group -ne 'external') {
+    $probeScript = Join-Path $PSScriptRoot 'probe-desktop-input.ps1'
+    if (Test-Path $probeScript) {
+        $probeOut = Join-Path $reportDir 'desktop-input.out.log'
+        $probeErr = Join-Path $reportDir 'desktop-input.err.log'
+        Write-Output '--- asking the machine whether the mouse and the keyboard reach its windows'
+        $probeProcess = Start-Process -FilePath 'powershell.exe' `
+            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$probeScript`"") `
+            -PassThru -NoNewWindow -RedirectStandardOutput $probeOut -RedirectStandardError $probeErr
+        $probeProcess.WaitForExit(120 * 1000) | Out-Null
+        $probeProcess.WaitForExit()
+        $probeAnswer = Join-Path $root '.dev-logs\desktop-input.json'
+        if (Test-Path $probeAnswer) {
+            try {
+                $found = Get-Content -Path $probeAnswer -Raw -Encoding UTF8 | ConvertFrom-Json
+                $probe.ran = $true
+                $probe.interactive = [bool]$found.interactive
+                $probe.inFront = [bool]$found.inFront
+                $probe.mouse = [bool]$found.mouse
+                $probe.keyboard = [bool]$found.keyboard
+            } catch {
+                $probe.note = 'the answer of the probe could not be read'
+            }
+        } else {
+            $probe.note = 'the probe did not answer'
+        }
+        Write-Output ("    the mouse reaches the windows: {0}; the keyboard reaches them: {1}" -f $probe.mouse, $probe.keyboard)
+    } else {
+        $probe.note = 'the probe is not there'
+    }
+}
+
 $results = @()
 foreach ($check in $selected) {
     $name = $check.BaseName
@@ -139,7 +179,7 @@ foreach ($check in $selected) {
         $results += [pscustomobject]@{
             name = $name; group = $Group; result = 'timeout'
             seconds = [int]$watch.Elapsed.TotalSeconds; exit = -1; log = $stdout
-            assertions = @(); note = ''
+            assertions = @(); note = ''; why = ''
         }
         Write-Output ("    timed out after {0}s" -f $TimeoutSeconds)
         continue
@@ -173,16 +213,34 @@ foreach ($check in $selected) {
         $note = 'the check stopped before it could write its report'
     }
 
+    # A check that drives a device this machine does not have cannot be
+    # judged here: it is "not verified", not "failed". The device the check
+    # uses is read out of the check itself, so the answer follows what the
+    # check really does.
+    $why = ''
+    if ($verdict -ne 'passed' -and $probe.ran) {
+        $text = Get-Content -Path $check.FullName -Raw
+        $usesMouse = ($text -match 'mouse_event') -or ($text -match 'Click-At')
+        $usesKeys = ($text -match 'keybd_event') -or ($text -match 'Send-Chord')
+        if ($usesMouse -and -not $probe.mouse) {
+            $verdict = 'not verified'
+            $why = 'the mouse does not reach the windows of this machine'
+        } elseif ($usesKeys -and -not $probe.keyboard) {
+            $verdict = 'not verified'
+            $why = 'the keyboard does not reach the windows of this machine'
+        }
+    }
+
     $results += [pscustomobject]@{
         name = $name; group = $Group; result = $verdict
         seconds = [int]$watch.Elapsed.TotalSeconds; exit = $code; log = $stdout
-        assertions = $assertions; note = $note
+        assertions = $assertions; note = $note; why = $why
     }
-    Write-Output ("    {0} ({1}s, exit {2}) {3}" -f $verdict, [int]$watch.Elapsed.TotalSeconds, $code, $note)
+    Write-Output ("    {0} ({1}s, exit {2}) {3} {4}" -f $verdict, [int]$watch.Elapsed.TotalSeconds, $code, $note, $why)
 }
 Stop-StrayEditor
 
-$failed = @($results | Where-Object { $_.result -ne 'passed' })
+$failed = @($results | Where-Object { $_.result -eq 'failed' -or $_.result -eq 'timeout' })
 $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
 
 # How many things the checks looked at, and how many of them went wrong.
@@ -199,10 +257,11 @@ $report = Join-Path $reportDir 'report.md'
 # The report of the group is written next to the report of the run: two
 # groups do not overwrite each other's evidence.
 $groupReport = Join-Path $reportDir "report-$Group.md"
+$notVerified = @($results | Where-Object { $_.result -eq 'not verified' })
 $lines = @()
 $lines += '# The window-level regression'
 $lines += ''
-$lines += ("Run at {0}. Group: {1}. {2} checks, {3} passed, {4} failed." -f $stamp, $Group, $results.Count, ($results.Count - $failed.Count), $failed.Count)
+$lines += ("Run at {0}. Group: {1}. {2} checks: {3} passed, {4} failed, {5} could not be verified on this machine." -f $stamp, $Group, $results.Count, ($results.Count - $failed.Count), $failed.Count, $notVerified.Count)
 $lines += ''
 $lines += ("Of the things the checks looked at, {0} went wrong." -f $lookedBad)
 $lines += ''
@@ -213,6 +272,13 @@ $lines += ''
 # one, and a check that fails only there is not proof of a fault.
 $lines += ('- the session is interactive: {0}' -f [Environment]::UserInteractive)
 $lines += ('- the system: {0}' -f [System.Environment]::OSVersion.VersionString)
+if ($probe.ran) {
+    $lines += ('- the probe window came to the front: {0}' -f $probe.inFront)
+    $lines += ('- the mouse reaches the windows: {0}' -f $probe.mouse)
+    $lines += ('- the keyboard reaches the windows: {0}' -f $probe.keyboard)
+} else {
+    $lines += ('- the mouse and the keyboard were not asked about: {0}' -f $probe.note)
+}
 $lines += ''
 $lines += '| check | result | seconds | exit | log |'
 $lines += '|---|---|---:|---:|---|'
@@ -220,6 +286,16 @@ foreach ($result in $results) {
     $lines += ('| {0} | {1} | {2} | {3} | `{4}` |' -f $result.name, $result.result, $result.seconds, $result.exit, (Split-Path -Leaf $result.log))
 }
 $lines += ''
+if ($notVerified.Count -gt 0) {
+    $lines += '## What could not be verified here'
+    $lines += ''
+    $lines += 'These checks need a device that this machine does not have. They are not proof of a fault: run them on a machine with a desktop.'
+    $lines += ''
+    foreach ($result in $notVerified) {
+        $lines += ('- {0}: {1}' -f $result.name, $result.why)
+    }
+    $lines += ''
+}
 if ($failed.Count -gt 0) {
     $lines += '## What failed'
     $lines += ''
@@ -249,10 +325,28 @@ if ($failed.Count -gt 0) {
 $json = Join-Path $reportDir 'report.json'
 [System.IO.File]::WriteAllText($json, ($results | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
 
+# The verdict is written down as well: the workflow that runs this has to be
+# able to tell "a check failed" from "a check could not be judged here", and
+# the exit code of a script is not enough to say which one it was.
+$verdict = if ($failed.Count -gt 0) {
+    'failed'
+} elseif ($notVerified.Count -gt 0) {
+    'not verified'
+} else {
+    'passed'
+}
+[System.IO.File]::WriteAllText(
+    (Join-Path $reportDir 'verdict.txt'), $verdict, (New-Object System.Text.UTF8Encoding($false)))
+
 Write-Output ''
 Write-Output ("Report: {0}" -f $report)
-Write-Output ("{0} passed, {1} failed." -f ($results.Count - $failed.Count), $failed.Count)
+Write-Output ("{0} passed, {1} failed, {2} could not be verified on this machine." -f ($results.Count - $failed.Count), $failed.Count, $notVerified.Count)
 if ($failed.Count -gt 0) {
     exit 1
+}
+if ($notVerified.Count -gt 0) {
+    # Nothing failed that this machine can see, but some of the checks could
+    # not be judged here. That is not a pass, and it is not a fail either.
+    exit 2
 }
 exit 0

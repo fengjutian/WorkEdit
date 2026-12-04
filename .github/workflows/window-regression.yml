@@ -66,6 +66,17 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
 
+      # Two of the checks need a program of their own: the fake language
+      # server and the fake debug adapter. They are built here, or the checks
+      # stop before their first assertion and say nothing about the editor.
+      - name: Build the programs the checks need
+        run: |
+          cargo build -p codeweaver-lsp --bin fake-lsp-server
+          cargo build -p codeweaver-dap
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+
       - name: Run the checks that need the desktop
         run: pwsh -File tools/run-window-regression.ps1 -Group window -SkipBuild
         env:
@@ -87,8 +98,10 @@ jobs:
           name: window-regression-shots
           # The pictures are the evidence of the pixels: a check that counts
           # pixels of a colour cannot be judged without the picture it counted
-          # them in.
+          # them in. The error output of the editor is the evidence of a
+          # crash.
           path: |
             .dev-logs/*.png
             .dev-logs/*.json
+            .dev-logs/*-app-err.log
           if-no-files-found: warn

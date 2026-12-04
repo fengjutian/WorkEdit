@@ -103,12 +103,60 @@ impl Keybinding {
             if named.next().is_some() {
                 return false;
             }
-            return first.is_some_and(|key| key.eq_ignore_ascii_case(&letter));
+            let Some(key) = first else {
+                return false;
+            };
+            if key.eq_ignore_ascii_case(&letter) {
+                return true;
+            }
+            // Shift turns some keys into other characters: the backslash into
+            // the pipe, the comma into the smaller-than sign. A binding that
+            // names the key is still that key when the keyboard gives the
+            // character that shift makes of it — otherwise `ctrl+shift+\` can
+            // never be pressed on a keyboard that says `|`.
+            if !key.is_ascii_alphanumeric() && !letter.is_ascii_alphanumeric() {
+                return the_key_of(letter).eq_ignore_ascii_case(&key);
+            }
+            false
+        } else {
+            match pressed.name.as_deref() {
+                Some(name) => self.key == name,
+                None => false,
+            }
         }
-        match pressed.name.as_deref() {
-            Some(name) => self.key == name,
-            None => false,
-        }
+    }
+}
+
+/// The key a character is on, when the character is one that shift makes.
+///
+/// The keyboard of the United States says one thing without shift and another
+/// with it: the backslash is a pipe with shift. A shortcut that names the
+/// key (`ctrl+shift+\`) has to be found when the keyboard gives the character
+/// that shift makes of it (`|`).
+fn the_key_of(character: char) -> char {
+    match character {
+        '!' => '1',
+        '@' => '2',
+        '#' => '3',
+        '$' => '4',
+        '%' => '5',
+        '^' => '6',
+        '&' => '7',
+        '*' => '8',
+        '(' => '9',
+        ')' => '0',
+        '_' => '-',
+        '+' => '=',
+        '{' => '[',
+        '}' => ']',
+        '|' => '\\',
+        ':' => ';',
+        '"' => '\'',
+        '<' => ',',
+        '>' => '.',
+        '?' => '/',
+        '~' => '`',
+        _ => character,
     }
 }
 
@@ -471,6 +519,32 @@ fn command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shortcut_with_a_key_of_the_layout_is_found_when_the_keyboard_says_the_shifted_character() {
+        let mut registry = CommandRegistry::new();
+        registry
+            .register(
+                Command::new("view.splitDown", "向下分屏", "视图")
+                    .with_key("ctrl+shift+\\")
+                    .expect("the key is read"),
+            )
+            .expect("the command is added");
+
+        // The keyboard says the pipe: shift makes it out of the backslash,
+        // and the binding names the key itself.
+        let pressed = PressedKey {
+            letter: Some('|'),
+            ctrl: true,
+            shift: true,
+            ..PressedKey::default()
+        };
+        assert_eq!(
+            registry.by_key(&pressed).map(|command| command.id.as_str()),
+            Some("view.splitDown"),
+            "the shortcut is found"
+        );
+    }
 
     #[test]
     fn a_keybinding_is_read_from_the_way_it_is_written() {

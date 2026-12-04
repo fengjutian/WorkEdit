@@ -888,7 +888,7 @@ pub fn draw_panel(
         let shown = panel.branch_items.len().min(room);
         let first = panel
             .selected()
-            .saturating_sub(shown - 1)
+            .saturating_sub(shown.saturating_sub(1))
             .min(panel.branch_items.len().saturating_sub(1));
         for (index, item) in panel.branch_items.iter().enumerate().skip(first).take(shown) {
             let row = index - first;
@@ -961,7 +961,7 @@ pub fn draw_panel(
         let shown = panel.commits.len().min(room);
         let first = panel
             .selected()
-            .saturating_sub(shown - 1)
+            .saturating_sub(shown.saturating_sub(1))
             .min(panel.commits.len().saturating_sub(1));
         for (index, commit) in panel.commits.iter().enumerate().skip(first).take(shown) {
             let row = index - first;
@@ -1006,7 +1006,7 @@ pub fn draw_panel(
         let shown = panel.entries.len().min(room);
         let first = panel
             .selected()
-            .saturating_sub(shown - 1)
+            .saturating_sub(shown.saturating_sub(1))
             .min(panel.entries.len().saturating_sub(1));
         for (index, entry) in panel.entries.iter().enumerate().skip(first).take(shown) {
             let row = index - first;
@@ -1211,9 +1211,31 @@ mod tests {
         std::fs::write(directory.join(name), text).expect("the file is written");
     }
 
+    /// The panel of the changes with nothing in it is drawn.
+    ///
+    /// A repository that has nothing changed is the normal case, not the
+    /// strange one: the panel says that there is nothing, and it does not
+    /// fall over while it says it.
     #[test]
-    fn the_root_of_a_repository_is_the_folder_with_the_git_directory() {
-        let Some(directory) = repository("git-root") else {
+    fn the_panel_with_nothing_in_it_is_drawn() {
+        let mut scene = codeweaver_render::FrameScene::default();
+        let size = codeweaver_render::Size::new(1200.0, 800.0);
+        let viewport = codeweaver_render::Rect::new(0.0, 0.0, size.width, size.height);
+        let theme = crate::theme::builtin::registry()
+            .by_id_or_first("CodeWeaver Dark")
+            .clone();
+        let mut measurer = codeweaver_ui::MonospaceMeasurer::new(10.0);
+
+        // The three pages of the panel: the files, the commits, the branches.
+        for view in [GitView::Files, GitView::Commits, GitView::Branches] {
+            let mut panel = GitPanel::new(PathBuf::from("C:/there-is-no-repository"), Vec::new());
+            panel.view = view;
+            draw_panel(&mut scene, viewport, size, &panel, &mut measurer, &theme.palette);
+        }
+    }
+
+    #[test]
+    fn the_root_of_a_repository_is_the_folder_with_the_git_directory() {        let Some(directory) = repository("git-root") else {
             return;
         };
         write(&directory, "main.rs", "fn main() {}\n");
