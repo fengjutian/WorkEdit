@@ -3,7 +3,7 @@
 use std::{
     io::{Read, Write},
     path::Path,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc},
 };
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -13,8 +13,10 @@ use crate::task::{TaskOutput, TaskState};
 pub struct Terminal {
     master: Option<Box<dyn MasterPty + Send>>,
     child: Option<Box<dyn Child + Send + Sync>>,
-    input: mpsc::SyncSender<Vec<u8>>,
+    input: Option<mpsc::SyncSender<Vec<u8>>>,
     screen: Arc<Mutex<vt100::Parser>>,
+    drained: Arc<AtomicBool>,
+    exit: Option<TaskState>,
 }
 
 impl Terminal {
@@ -29,8 +31,10 @@ impl Terminal {
         let child = pair.slave.spawn_command(command)?;
         drop(pair.slave);
 
-        let screen = Arc::new(Mutex::new(vt100::Parser::new(size.rows, size.cols, 0)));
+        let screen = Arc::new(Mutex::new(vt100::Parser::new(size.rows, size.cols, 2_000)));
         let parsed = Arc::clone(&screen);
+        let drained = Arc::new(AtomicBool::new(false));
+        let read_finished = Arc::clone(&drained);
         std::thread::spawn(move || {
             let mut bytes = [0; 8192];
             while let Ok(count) = reader.read(&mut bytes) {
@@ -39,6 +43,7 @@ impl Terminal {
                 }
                 parsed.lock().unwrap().process(&bytes[..count]);
             }
+            read_finished.store(true, Ordering::Release);
         });
 
         let (input, pending) = mpsc::sync_channel::<Vec<u8>>(128);
@@ -49,7 +54,8 @@ impl Terminal {
                 }
             }
         });
-        Ok(Self { master: Some(pair.master), child: Some(child), input, screen })
+        Ok(Self { master: Some(pair.master), child: Some(child), input: Some(input),
+            screen, drained, exit: None })
     }
 
     pub fn resize(&self, size: PtySize) -> anyhow::Result<()> {
@@ -67,17 +73,41 @@ impl Terminal {
     }
 
     pub fn write_input(&self, text: &str) -> Result<(), String> {
-        self.input.try_send(text.as_bytes().to_vec()).map_err(|error| match error {
+        let input = self.input.as_ref().ok_or("终端输入已关闭")?;
+        self.screen.lock().unwrap().set_scrollback(0);
+        input.try_send(text.as_bytes().to_vec()).map_err(|error| match error {
             mpsc::TrySendError::Full(_) => "终端输入队列已满".to_owned(),
             mpsc::TrySendError::Disconnected(_) => "终端输入已关闭".to_owned(),
         })
     }
 
+    pub fn scroll(&self, lines: isize) {
+        let mut parser = self.screen.lock().unwrap();
+        let offset = parser.screen().scrollback().saturating_add_signed(lines);
+        parser.set_scrollback(offset);
+    }
+
     pub fn output(&mut self) -> TaskOutput {
-        let state = match self.child.as_mut().expect("the terminal owns its child").try_wait() {
-            Ok(Some(status)) => TaskState::Finished(status.exit_code() as i32),
-            Ok(None) => TaskState::Running,
-            Err(error) => TaskState::Failed(error.to_string()),
+        if let Some(child) = self.child.as_mut() {
+            self.exit = match child.try_wait() {
+                Ok(Some(status)) => Some(TaskState::Finished(status.exit_code() as i32)),
+                Ok(None) => None,
+                Err(error) => Some(TaskState::Failed(error.to_string())),
+            };
+            if self.exit.is_some() {
+                self.input.take();
+                if let Some(master) = self.master.take() {
+                    std::thread::spawn(move || drop(master));
+                }
+                if matches!(self.exit, Some(TaskState::Finished(_))) {
+                    self.child.take();
+                }
+            }
+        }
+        let state = if self.drained.load(Ordering::Acquire) {
+            self.exit.clone().unwrap_or_default()
+        } else {
+            TaskState::Running
         };
         let parser = self.screen.lock().unwrap();
         let screen = parser.screen();
@@ -88,22 +118,22 @@ impl Terminal {
     pub fn cursor(&self) -> Option<(u16, u16)> {
         let parser = self.screen.lock().unwrap();
         let screen = parser.screen();
-        (!screen.hide_cursor()).then(|| screen.cursor_position())
+        (screen.scrollback() == 0 && !screen.hide_cursor()).then(|| screen.cursor_position())
     }
 }
 
 impl Drop for Terminal {
     fn drop(&mut self) {
+        self.input.take();
         let master = self.master.take();
-        let child = self.child.take();
-        std::thread::spawn(move || {
-            if let Some(mut child) = child {
+        if let Some(mut child) = self.child.take() {
+            std::thread::spawn(move || {
                 if !matches!(child.try_wait(), Ok(Some(_))) {
                     let _ = child.kill();
                 }
                 drop(master);
                 let _ = child.wait();
-            }
-        });
+            });
+        }
     }
 }

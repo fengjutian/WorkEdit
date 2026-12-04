@@ -11179,13 +11179,6 @@ impl NativeApplication {
         }
     }
 
-    /// Sends a command from the command picker to the active shell.
-    fn send_to_the_terminal(&mut self, line: &str) {
-        if !line.trim().is_empty() {
-            self.write_terminal_input(&format!("{line}\r"));
-        }
-    }
-
     /// Handles the keys of the panel that finds text in the files.
     ///
     /// Ctrl+Shift+F opens the panel. While the panel is open it takes every
@@ -12299,6 +12292,24 @@ impl ApplicationHandler for NativeApplication {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let height = self.window_size(window.scale_factor()).height;
+                if self.visible_bottom_tab() == Some(BottomTab::Terminal)
+                    && let Some(terminal) = self.terminal_task.as_ref()
+                    && let Some(point) = self.cursor
+                {
+                    let size = self.window_size(window.scale_factor());
+                    let panel = task_panel_rect(size, self.window_layout(size).bottom_height);
+                    if bottom_panel::content(panel).contains(point) {
+                        let lines = match delta {
+                            MouseScrollDelta::LineDelta(_, y) => (y * 3.0).round() as isize,
+                            MouseScrollDelta::PixelDelta(pixels) => {
+                                (pixels.y / (18.0 * window.scale_factor())).round() as isize
+                            }
+                        };
+                        terminal.scroll(lines);
+                        window.request_redraw();
+                        return;
+                    }
+                }
                 if let Some(preview) = &mut self.document_preview {
                     let lines = match delta {
                         MouseScrollDelta::LineDelta(_, y) => (y * 3.0).round() as isize,
@@ -14782,7 +14793,7 @@ fn push_task_panel(
     size: Size,
     height: f32,
     panel: &TaskPanel<'_>,
-    measurer: &mut dyn TextMeasurer,
+    measurer: &mut RendererMeasurer,
     theme: &theme::Palette,
 ) {
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
@@ -14855,7 +14866,7 @@ fn push_task_panel(
         && let Some(row) = usize::from(row).checked_sub(first)
         && row < shown
     {
-        let cell_width = measurer.measure("M", 13.0).width;
+        let cell_width = measurer.monospace_cell_width(13.0);
         scene.push_quad(
             Rect::new(rect.origin.x + 12.0 + f32::from(column) * cell_width,
                 rect.origin.y + 32.0 + row as f32 * height, 2.0, height),
@@ -17103,6 +17114,16 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+
+        app.write_terminal_input("echo pty-final-line\rexit\r");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.terminal_task.is_some() {
+            app.pump_terminal();
+            assert!(Instant::now() < deadline, "the PTY did not drain after the shell exited");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(app.terminal_output.state, TaskState::Finished(0));
+        assert!(app.terminal_output.lines.iter().any(|line| line.trim() == "pty-final-line"));
     }
 
     #[test]

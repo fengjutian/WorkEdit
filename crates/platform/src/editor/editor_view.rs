@@ -917,6 +917,10 @@ impl<'a> RendererMeasurer<'a> {
     pub fn new(renderer: &'a mut Renderer, family: TextFamily) -> Self {
         RendererMeasurer { renderer, family }
     }
+
+    pub fn monospace_cell_width(&mut self, font_size: f32) -> f32 {
+        self.renderer.measure_text("M", font_size, TextFamily::Monospace).width
+    }
 }
 
 impl TextMeasurer for RendererMeasurer<'_> {
