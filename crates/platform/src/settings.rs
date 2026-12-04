@@ -49,6 +49,9 @@ pub const AUTO_SAVE: &str = crate::auto_save::MODE;
 /// The name of the setting that says how long the editor waits before it
 /// saves a file by itself.
 pub const AUTO_SAVE_DELAY: &str = crate::auto_save::DELAY;
+/// The name of the setting that says when the work that is not saved is
+/// kept.
+pub const HOT_EXIT: &str = crate::hot_exit::SETTING;
 
 /// Where the changes of the settings go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,6 +254,8 @@ pub struct Values {
     /// How long the editor waits before it saves a file by itself, in
     /// milliseconds.
     pub auto_save_delay: f64,
+    /// When the work that is not saved is kept.
+    pub hot_exit: String,
 }
 
 /// The settings the editor has.///
@@ -355,6 +360,23 @@ pub fn catalog(values: &Values) -> Vec<Setting> {
                 step: 100.0,
             },
             default: Value::Number(crate::auto_save::DEFAULT_DELAY as f64),
+        },
+        Setting {
+            id: HOT_EXIT,
+            title: "退出时保留未保存的改动",
+            description: "编辑器退出或崩溃后，没有保存的文件在下次启动时被放回编辑器。",
+            category: "files",
+            control: Control::Choice {
+                options: crate::hot_exit::Mode::all()
+                    .iter()
+                    .map(|mode| Choice {
+                        value: mode.id().to_owned(),
+                        title: mode.title().to_owned(),
+                    })
+                    .collect(),
+                value: values.hot_exit.clone(),
+            },
+            default: Value::Text(crate::hot_exit::Mode::OnExit.id().to_owned()),
         },
     ]
 }
@@ -1304,6 +1326,7 @@ mod tests {
             color_theme: "Dark 2026".to_owned(),
             auto_save: "off".to_owned(),
             auto_save_delay: 1000.0,
+            hot_exit: "onExit".to_owned(),
         }
     }
 
@@ -1321,6 +1344,7 @@ mod tests {
         assert!(settings.iter().any(|setting| setting.id == COLOR_THEME));
         assert!(settings.iter().any(|setting| setting.id == AUTO_SAVE));
         assert!(settings.iter().any(|setting| setting.id == AUTO_SAVE_DELAY));
+        assert!(settings.iter().any(|setting| setting.id == HOT_EXIT));
     }
 
     #[test]
@@ -1405,7 +1429,7 @@ mod tests {
     #[test]
     fn writing_in_the_search_box_narrows_the_list_down() {
         let mut page = Page::new(catalog(&values()));
-        assert_eq!(page.visible().len(), 7);
+        assert_eq!(page.visible().len(), 8);
         page.type_text("字号");
         let visible = page.visible();
         assert_eq!(visible.len(), 1);
@@ -1445,7 +1469,7 @@ mod tests {
         page.move_selection(-1);
         assert_eq!(page.selected_index(), Some(0));
         page.move_selection(9);
-        assert_eq!(page.selected_index(), Some(6));
+        assert_eq!(page.selected_index(), Some(7));
     }
 
     #[test]
@@ -1504,7 +1528,7 @@ mod tests {
         let mut page = Page::new(catalog(&values()));
         page.type_text("字号");
         page.clear_search();
-        assert_eq!(page.visible().len(), 7);
+        assert_eq!(page.visible().len(), 8);
     }
 
     #[test]

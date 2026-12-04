@@ -72,6 +72,9 @@ fn main() -> Result<()> {
     } else {
         application.record_the_session();
     }
+    // The work that was not saved the last time is put back into the
+    // editor: a crash does not throw it away.
+    application.restore_the_hot_exit();
     if let Some(program) = options.adapter.clone() {
         application.set_debug_adapter(AdapterConfig::new(program, options.adapter_args.clone()));
     }

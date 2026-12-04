@@ -39,14 +39,6 @@ pub const TAB_BAR_HEIGHT: f32 = 34.0;
 pub const STATUS_BAR_HEIGHT: f32 = 22.0;
 /// The width of the strip the line numbers are drawn in.
 pub const GUTTER_WIDTH: f32 = 56.0;
-/// Whether the map of the document is shown.
-///
-/// The map is **off** until it is a map of the text: the marks that were
-/// drawn in its place said nothing about the file, and a strip that says
-/// nothing is a strip that takes room from the text. The code that draws the
-/// map is still here, behind this switch.
-const MINIMAP_SHOWN: bool = false;
-
 /// The space between the side bar and the text of the document.
 const GAP: f32 = 4.0;
 
@@ -102,7 +94,7 @@ impl ColumnLayout {
         let top = y + TAB_BAR_HEIGHT + breadcrumbs::HEIGHT;
         let text_height = (height - TAB_BAR_HEIGHT - breadcrumbs::HEIGHT).max(1.0);
         let gutter = Rect::new(x + GAP, top, GUTTER_WIDTH, text_height);
-        let (body, minimap) = if MINIMAP_SHOWN && width >= MINIMAP_MIN_WIDTH {
+        let (body, minimap) = if width >= MINIMAP_MIN_WIDTH {
             let minimap = Rect::new(x + width - minimap::WIDTH, top, minimap::WIDTH, text_height);
             let body = Rect::new(
                 gutter.max_x(),
@@ -567,13 +559,13 @@ mod tests {
     }
 
     #[test]
-    fn the_map_of_the_document_is_off_until_it_is_a_map_of_the_text() {
+    fn the_map_of_the_document_is_on_the_right_of_the_text() {
         let layout = WindowLayout::of(size(), 0.0, true, &one());
         let column = layout.column(0).expect("there is a column");
-        assert!(
-            column.minimap.is_none(),
-            "the strip of marks said nothing about the file and took room from the text"
-        );
+        let minimap = column.minimap.expect("a wide column has a map");
+        assert_eq!(minimap.size.width, minimap::WIDTH);
+        assert!(column.body.max_x() <= minimap.origin.x);
+        assert!(minimap.max_x() <= layout.agent_panel.origin.x);
     }
 
     #[test]

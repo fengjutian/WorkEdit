@@ -391,6 +391,7 @@ pub fn default_registry() -> CommandRegistry {
         command("explorer.copyPath", "资源管理器：复制路径", "文件", "ctrl+alt+shift+p", When::Always),
         command("explorer.reveal", "资源管理器：定位当前文件", "文件", "alt+shift+e", When::HasFile),
         command("editor.format", "格式化文档", "编辑", "alt+shift+f", When::HasFile),
+        command("editor.documentPreview", "打开文档预览", "视图", "ctrl+shift+v", When::HasFile),
         command("editor.rename", "重命名", "编辑", "f2", When::HasNameAtCaret),
         command("editor.codeAction", "代码操作", "编辑", "alt+enter", When::HasFile),
         command("editor.gotoDefinition", "转到定义", "导航", "f12", When::HasFile),

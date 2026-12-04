@@ -25,6 +25,7 @@ mod folding;
 mod git;
 mod groups;
 mod gutter;
+mod hot_exit;
 mod icons;
 mod input;
 mod keybindings;
@@ -32,6 +33,7 @@ mod launch;
 mod layout;
 mod lsp;
 mod minimap;
+mod document_preview;
 mod menu_bar;
 mod quick_open;
 mod multicursor;
@@ -573,6 +575,15 @@ pub struct NativeApplication {
     /// that the focus **left**: a keyboard that was never in the editor
     /// cannot leave it.
     auto_save_editor_focused: bool,
+    /// Where the work that is not saved is kept.
+    ///
+    /// A machine that has no place for it keeps nothing: the work is then
+    /// only in the editor, and a crash throws it away.
+    hot_exit_folder: Option<PathBuf>,
+    /// When the work that is not saved was written the last time.
+    hot_exit_written_at: Option<Instant>,
+    /// When the work that is not saved is kept.
+    hot_exit_mode: hot_exit::Mode,
     /// The formatting request that is on its way, and the version of the
     /// text it is about.
     ///
@@ -598,6 +609,7 @@ pub struct NativeApplication {
     preparing_rename: Option<PrepareRename>,
     /// The rename that waits for the user to say yes.
     rename_preview: Option<RenamePreview>,
+    document_preview: Option<document_preview::Preview>,
     /// The box that asks for the new name, when it is open.
     rename_box: Option<RenameBox>,
     /// The box that asks for a command, when it is open.
@@ -1033,6 +1045,9 @@ impl NativeApplication {
                 .unwrap_or(auto_save::DEFAULT_DELAY as f64)
                 .clamp(0.0, 600_000.0) as u64,
         );
+        // Whether the work that is not saved is kept, so that a crash does
+        // not throw it away.
+        let hot_exit_mode = hot_exit::Mode::parse(user_settings.text(hot_exit::SETTING));
         // The keys in the file of the user and the file of the project are
         // put over the ones the editor was built with, before anything is
         // read from the registry: what the editor starts with is what the
@@ -1187,11 +1202,15 @@ impl NativeApplication {
             auto_save_delay,
             auto_save_timer: auto_save::Timer::default(),
             auto_save_editor_focused: true,
+            hot_exit_folder: None,
+            hot_exit_written_at: None,
+            hot_exit_mode,
             formatting: None,
             on_type_formatting: None,
             on_type_off: false,
             preparing_rename: None,
             rename_preview: None,
+            document_preview: None,
             rename_box: None,
             command_box: None,
             commands,
@@ -2179,6 +2198,11 @@ impl NativeApplication {
                 self.status = Some(format!("已保存 {}", document.display_path()));
                 // The file is watched from its new state.
                 self.detector.watch(document.path(), document.fingerprint());
+                // The work is on the disk now: the backup of it is only in
+                // the way.
+                if let Some(folder) = self.hot_exit_folder.as_ref() {
+                    let _ = hot_exit::remove(folder, document.path());
+                }
             }
             Err(error) => {
                 self.status = Some(format!("保存失败：{error}"));
@@ -2312,6 +2336,125 @@ impl NativeApplication {
                 self.page_in_front(),
                 Some(TabKind::Settings) | Some(TabKind::Shortcuts)
             )
+    }
+
+    /// Where the work that is not saved is kept.
+    ///
+    /// The entry point sets this, and a test sets it to a folder of its own:
+    /// a test that wrote to the folder of the person would leave its work
+    /// behind in it.
+    pub fn set_hot_exit_folder(&mut self, folder: PathBuf) {
+        self.hot_exit_folder = Some(folder);
+    }
+
+    /// Writes the work that is not saved into the folder of the backups.
+    ///
+    /// It is done every few seconds, and only when there is something to
+    /// write: a file that is saved is not in the backups.
+    fn pump_hot_exit(&mut self) -> bool {
+        if self.hot_exit_mode == hot_exit::Mode::Off {
+            return false;
+        }
+        let Some(folder) = self.hot_exit_folder.clone() else {
+            return false;
+        };
+        let now = Instant::now();
+        if self
+            .hot_exit_written_at
+            .is_some_and(|at| now.duration_since(at) < Duration::from_secs(5))
+        {
+            return false;
+        }
+        self.hot_exit_written_at = Some(now);
+        let mut written = false;
+        for index in 0..self.panes.len() {
+            let Some(document) = self.panes[index].document.as_ref() else {
+                continue;
+            };
+            if !self.panes[index].is_dirty() {
+                continue;
+            }
+            // A file that is too big is not backed up: writing it again
+            // every few seconds is a cost nobody asked for.
+            if document.path().metadata().map(|data| data.len()).unwrap_or(0) > hot_exit::MAX_BYTES {
+                continue;
+            }
+            let path = document.path().to_path_buf();
+            let text = self.panes[index].editor.text();
+            match hot_exit::write(&folder, &path, &text, hot_exit::now()) {
+                Ok(()) => written = true,
+                Err(error) => self.note(&format!("备份写不进去：{error}")),
+            }
+        }
+        written
+    }
+
+    /// Puts the work that was not saved back into the editor.
+    ///
+    /// This is what the entry point calls when the editor starts: the
+    /// backups of the last run are read, and the text of the files that were
+    /// being worked on is put back into the editor. The file on the disk is
+    /// not touched — the person decides what to do with the text that came
+    /// back, and saving it goes through the same road as every other save.
+    ///
+    /// Returns how many files were put back.
+    pub fn restore_the_hot_exit(&mut self) -> usize {
+        if self.hot_exit_mode == hot_exit::Mode::Off {
+            return 0;
+        }
+        let Some(folder) = self.hot_exit_folder.clone().or_else(hot_exit::folder) else {
+            return 0;
+        };
+        self.hot_exit_folder = Some(folder.clone());
+        let mut restored = 0;
+        let mut changed = 0;
+        for backup in hot_exit::read_all(&folder) {
+            // A file that is not on the disk any more is not put back: the
+            // work was about a file that is gone.
+            if !backup.path.is_file() {
+                continue;
+            }
+            // A file that was changed behind the editor's back while the
+            // work was in the backup is put back all the same, but the
+            // person is told: what comes back is the text of that moment,
+            // not the text that is on the disk now.
+            if backup.mtime != 0 && hot_exit::mtime_of(&backup.path) != backup.mtime {
+                changed += 1;
+            }
+            if self.index_of_the_file(&backup.path).is_none() && !self.open_file(&backup.path) {
+                continue;
+            }
+            let Some(index) = self.index_of_the_file(&backup.path) else {
+                continue;
+            };
+            let length = self.panes[index].editor.buffer().len();
+            if self.panes[index]
+                .editor
+                .replace_ranges(vec![TextOffset(0)..length], &backup.text)
+                .is_err()
+            {
+                continue;
+            }
+            restored += 1;
+        }
+        if restored > 0 {
+            self.sync_dirty_flags();
+            self.tell_server_about_the_change();
+            self.status = Some(if changed > 0 {
+                format!("从上次退出恢复了 {restored} 个文件（{changed} 个在磁盘上被改过）")
+            } else {
+                format!("从上次退出恢复了 {restored} 个文件")
+            });
+        }
+        restored
+    }
+
+    /// The place of a file that is open, if it is open.
+    fn index_of_the_file(&self, path: &Path) -> Option<usize> {
+        self.tabs
+            .tabs()
+            .iter()
+            .position(|tab| tab.path.as_ref().is_some_and(|open| open == path))
     }
 
     /// Tells the language server about the document that is on screen.
@@ -3616,6 +3759,7 @@ impl NativeApplication {
             color_theme: self.theme.id.clone(),
             auto_save: self.auto_save_mode.id().to_owned(),
             auto_save_delay: self.auto_save_delay.as_millis() as f64,
+            hot_exit: self.hot_exit_mode.id().to_owned(),
         }
     }
 
@@ -3870,6 +4014,11 @@ impl NativeApplication {
                 if let Some(millis) = value.number() {
                     self.auto_save_delay =
                         Duration::from_millis(millis.clamp(0.0, 600_000.0) as u64);
+                }
+            }
+            settings::HOT_EXIT => {
+                if let SettingValue::Text(text) = value {
+                    self.hot_exit_mode = hot_exit::Mode::parse(Some(text));
                 }
             }
             _ => {}
@@ -10633,6 +10782,16 @@ impl NativeApplication {
             "explorer.rename" => self.open_explorer_edit("rename"),
             "explorer.delete" => self.open_explorer_edit("delete"),
             "editor.format" => self.request_format(),
+            "editor.documentPreview" => {
+                let pane = &self.panes[front_tab(&self.groups)];
+                let path = pane.document.as_ref().map(|document| document.path());
+                self.document_preview = path.and_then(|path| {
+                    document_preview::Preview::open(path, || pane.editor.text())
+                });
+                if self.document_preview.is_none() {
+                    self.note("文档预览支持 JSON、YAML 和 Markdown");
+                }
+            }
             "editor.rename" => self.open_rename_box(),
             "editor.codeAction" => self.request_code_action(),
             "editor.gotoDefinition" => self.request_navigation(NavigationRequest::Definition),
@@ -11932,6 +12091,9 @@ impl ApplicationHandler for NativeApplication {
         {
             window.request_redraw();
         }
+        // The work that is not saved is written to a backup every few
+        // seconds, so that a crash does not throw it away.
+        self.pump_hot_exit();
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             std::time::Instant::now() + Duration::from_millis(100),
         ));
@@ -11985,6 +12147,9 @@ impl ApplicationHandler for NativeApplication {
                 window.request_redraw();
             }
             WindowEvent::Ime(ime) => {
+                if self.document_preview.is_some() {
+                    return;
+                }
                 match ime {
                     Ime::Enabled => self.input.enable_ime(true),
                     Ime::Disabled => self.input.enable_ime(false),
@@ -12103,6 +12268,9 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                if self.document_preview.is_some() {
+                    return;
+                }
                 if button == MouseButton::Left {
                     let scale_factor = window.scale_factor();
                     match state {
@@ -12129,6 +12297,17 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if let Some(preview) = &mut self.document_preview {
+                    let lines = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => (y * 3.0).round() as isize,
+                        MouseScrollDelta::PixelDelta(pixels) => {
+                            (pixels.y / (24.0 * window.scale_factor())).round() as isize
+                        }
+                    };
+                    preview.scroll(-lines);
+                    window.request_redraw();
+                    return;
+                }
                 if self.sidebar.section == Section::Builtin(Activity::Files)
                     && let Some(point) = self.cursor
                     && let Some(tree) = &self.tree
@@ -12196,6 +12375,20 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if let Some(preview) = &mut self.document_preview {
+                    match event.logical_key.as_ref() {
+                        Key::Named(NamedKey::Escape) => self.document_preview = None,
+                        Key::Named(NamedKey::ArrowDown) => preview.scroll(1),
+                        Key::Named(NamedKey::ArrowUp) => preview.scroll(-1),
+                        Key::Named(NamedKey::PageDown) => preview.scroll(15),
+                        Key::Named(NamedKey::PageUp) => preview.scroll(-15),
+                        Key::Named(NamedKey::Home) => preview.scroll(isize::MIN),
+                        Key::Named(NamedKey::End) => preview.scroll(isize::MAX),
+                        _ => {}
+                    }
+                    window.request_redraw();
+                    return;
+                }
                 if self.replace_review.is_some() {
                     if !event.repeat {
                         self.handle_replace_review(&event.logical_key.as_ref());
@@ -12667,6 +12860,7 @@ impl ApplicationHandler for NativeApplication {
                     &columns,
                     &self.input,
                     Chrome {
+                        document_preview: self.document_preview.as_ref(),
                         theme: &self.theme.palette,
                         replace_review: self.replace_review.as_ref(),
                         bottom_tab,
@@ -12864,6 +13058,7 @@ fn keybinding_text<T: AsRef<str>>(modifiers: ModifiersState, key: &Key<T>) -> Op
 
 /// The parts of the frame that are not the text body.
 struct Chrome<'a> {
+    document_preview: Option<&'a document_preview::Preview>,
     /// The colors of the window, from the theme that is in force.
     theme: &'a theme::Palette,
     replace_review: Option<&'a ReplaceReview>,
@@ -13315,6 +13510,11 @@ fn build_scene(
     // The window is cleared with the color of the theme, so the places that
     // no part of the window covers are not the color of some other theme.
     scene.clear = theme.window.window_background;
+
+    if let Some(preview) = chrome.document_preview {
+        preview.draw(&mut scene, viewport, theme);
+        return scene;
+    }
 
     if let Some(review) = chrome.replace_review {
         draw_replace_review(&mut scene, viewport, review, theme);
@@ -15659,17 +15859,7 @@ mod tests {
         let layout = WindowLayout::of(Size::new(1280.0, 800.0), 0.0, true, &Shape::leaf());
         let column = layout.column(0).expect("there is a column");
 
-        // The map is off until it is a map of the text (layout::MINIMAP_SHOWN):
-        // a strip of marks said nothing about the file. When the map comes
-        // back, the check of "clicking the middle jumps to the middle" has to
-        // come back with it.
-        let Some(minimap) = column.minimap else {
-            assert!(
-                column.minimap.is_none(),
-                "the map is off: there is nothing to click"
-            );
-            return;
-        };
+        let minimap = column.minimap.expect("a wide column has a map");
         let pane = &mut app.panes[0];
         let geometry = pane
             .view
@@ -17139,6 +17329,150 @@ mod tests {
         assert!(
             app.tabs.tabs()[0].dirty,
             "a tab that has no file behind it waits for the person"
+        );
+    }
+
+    #[test]
+    fn the_work_that_is_not_saved_is_kept_in_a_backup() {
+        let directory = scratch_dir("hot-exit-backup");
+        let backups = directory.join("backups");
+        let file = directory.join("file.txt");
+        fs::write(&file, "original\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file.clone())).expect("the application starts");
+        app.set_hot_exit_folder(backups.clone());
+        app.hot_exit_mode = hot_exit::Mode::OnExit;
+        app.editor_mut().insert("edited ").unwrap();
+        app.sync_dirty_flags();
+
+        app.pump_hot_exit();
+
+        let written = hot_exit::read_all(&backups);
+        assert_eq!(written.len(), 1, "the work is in a backup");
+        assert_eq!(written[0].path, file);
+        assert_eq!(written[0].text, "edited original\n");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "original\n",
+            "the file on the disk is not touched"
+        );
+    }
+
+    #[test]
+    fn nothing_is_kept_when_the_work_is_not_kept() {
+        let directory = scratch_dir("hot-exit-off");
+        let backups = directory.join("backups");
+        let file = directory.join("file.txt");
+        fs::write(&file, "original\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file.clone())).expect("the application starts");
+        app.set_hot_exit_folder(backups.clone());
+        app.hot_exit_mode = hot_exit::Mode::Off;
+        app.editor_mut().insert("edited ").unwrap();
+        app.sync_dirty_flags();
+
+        app.pump_hot_exit();
+
+        assert!(
+            hot_exit::read_all(&backups).is_empty(),
+            "nothing is kept when the person says nothing is kept"
+        );
+    }
+
+    #[test]
+    fn the_work_that_was_not_saved_is_put_back_into_the_editor() {
+        let directory = scratch_dir("hot-exit-restore");
+        let backups = directory.join("backups");
+        let file = directory.join("file.txt");
+        fs::write(&file, "original\n").unwrap();
+        hot_exit::write(&backups, &file, "the work that was not saved\n", 1)
+            .expect("the backup is written");
+
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.set_hot_exit_folder(backups);
+        app.hot_exit_mode = hot_exit::Mode::OnExit;
+
+        let restored = app.restore_the_hot_exit();
+
+        assert_eq!(restored, 1, "the file that was worked on is back");
+        assert_eq!(app.editor().text(), "the work that was not saved\n");
+        assert!(
+            app.tabs.tabs().iter().any(|tab| tab.dirty),
+            "the file has changes that are not on the disk"
+        );
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "original\n",
+            "the file on the disk is not touched"
+        );
+    }
+
+    #[test]
+    fn a_backup_of_a_file_that_is_gone_is_not_put_back() {
+        let directory = scratch_dir("hot-exit-gone");
+        let backups = directory.join("backups");
+        let gone = directory.join("gone.txt");
+        hot_exit::write(&backups, &gone, "the work\n", 1).expect("the backup is written");
+
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.set_hot_exit_folder(backups);
+        app.hot_exit_mode = hot_exit::Mode::OnExit;
+
+        let restored = app.restore_the_hot_exit();
+
+        assert_eq!(restored, 0, "a file that is not there is not opened");
+        assert_eq!(app.tabs.len(), 1, "there is always a tab to type into");
+    }
+
+    #[test]
+    fn a_file_that_was_changed_while_the_work_was_in_the_backup_is_said_out_loud() {
+        let directory = scratch_dir("hot-exit-changed");
+        let backups = directory.join("backups");
+        let file = directory.join("file.txt");
+        fs::write(&file, "original\n").unwrap();
+        // The backup was made when the file was last changed at the time one
+        // — a file that was changed after that is a file that somebody else
+        // had a hand in.
+        fs::create_dir_all(&backups).unwrap();
+        let data = serde_json::to_vec(&serde_json::json!({
+            "path": file.to_string_lossy().to_owned(),
+            "text": "the work that was not saved\n",
+            "at": 1,
+            "mtime": 1,
+        }))
+        .unwrap();
+        fs::write(backups.join(hot_exit::file_name_of(&file)), data).unwrap();
+
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.set_hot_exit_folder(backups);
+        app.hot_exit_mode = hot_exit::Mode::OnExit;
+
+        app.restore_the_hot_exit();
+
+        let said = app.status.clone().expect("the editor says what happened");
+        assert!(said.contains("被改过"), "got {said}");
+        assert_eq!(app.editor().text(), "the work that was not saved\n");
+    }
+
+    #[test]
+    fn a_saved_file_is_not_kept_anymore() {        let directory = scratch_dir("hot-exit-saved");
+        let backups = directory.join("backups");
+        let file = directory.join("file.txt");
+        fs::write(&file, "original\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file.clone())).expect("the application starts");
+        app.set_hot_exit_folder(backups.clone());
+        app.hot_exit_mode = hot_exit::Mode::OnExit;
+        app.editor_mut().insert("edited ").unwrap();
+        app.sync_dirty_flags();
+        app.pump_hot_exit();
+        assert_eq!(hot_exit::read_all(&backups).len(), 1, "the work is in a backup");
+
+        app.save_tab(active_tab(&app));
+
+        assert!(
+            hot_exit::read_all(&backups).is_empty(),
+            "the work is on the disk now, so the backup is not needed"
         );
     }
 
