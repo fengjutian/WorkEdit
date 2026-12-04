@@ -4,6 +4,7 @@ use std::path::Path;
 
 use codeweaver_render::{FrameScene, Point, Rect, Size, TextFamily, TextStyle};
 use codeweaver_ui::list::ListViewport;
+use codeweaver_ui::tree::{TreeRows, indent_x};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde_yaml::Value;
 
@@ -19,6 +20,7 @@ struct Row {
 pub struct Preview {
     title: String,
     rows: Vec<Row>,
+    tree: Option<TreeRows>,
     first: usize,
     drag_offset: Option<f32>,
 }
@@ -52,19 +54,26 @@ impl Preview {
             "md" | "markdown" => markdown(&source(), &mut rows),
             _ => return None,
         }
+        let tree = matches!(extension.as_str(), "json" | "yaml" | "yml")
+            .then(|| TreeRows::new(rows.iter().map(|row| row.indent)));
         Some(Self {
             title: format!(
                 "{}    ·    Esc 返回编辑",
                 path.file_name()?.to_string_lossy()
             ),
             rows,
+            tree,
             first: 0,
             drag_offset: None,
         })
     }
 
     fn list(&self, height: f32) -> ListViewport {
-        ListViewport::new(self.rows.len(), height - HEADER, ROW_HEIGHT)
+        let count = self
+            .tree
+            .as_ref()
+            .map_or(self.rows.len(), |tree| tree.visible().len());
+        ListViewport::new(count, height - HEADER, ROW_HEIGHT)
     }
 
     pub fn scroll(&mut self, lines: isize, height: f32) {
@@ -96,6 +105,16 @@ impl Preview {
                 bar.thumb_height / 2.0
             };
             self.drag_offset = Some(anchor);
+        } else if point.y >= HEADER && point.x < track.origin.x {
+            let visible = self.list(size.height).visible(self.first);
+            let offset = ((point.y - HEADER) / ROW_HEIGHT).floor() as usize;
+            if offset < visible.len()
+                && let Some(tree) = &mut self.tree
+            {
+                let row = tree.visible()[visible.start + offset];
+                tree.toggle(row);
+                self.scroll(0, size.height);
+            }
         }
     }
 
@@ -135,9 +154,24 @@ impl Preview {
             style.clone(),
         );
         let list = self.list(viewport.size.height);
-        for (index, row) in self.rows[list.visible(self.first)].iter().enumerate() {
-            let x = 24.0 + 20.0 * row.indent.min(16) as f32;
+        for (index, visible_index) in list.visible(self.first).enumerate() {
+            let row_index = self
+                .tree
+                .as_ref()
+                .map_or(visible_index, |tree| tree.visible()[visible_index]);
+            let row = &self.rows[row_index];
+            let mut x = indent_x(24.0, row.indent.min(16), 20.0);
             let y = HEADER + index as f32 * ROW_HEIGHT;
+            if let Some(tree) = &self.tree {
+                if let Some(expanded) = tree.expanded(row_index) {
+                    scene.push_text(
+                        if expanded { "▾" } else { "▸" },
+                        Rect::new(x, y, 16.0, ROW_HEIGHT),
+                        style,
+                    );
+                }
+                x += 16.0;
+            }
             scene.push_text(
                 &row.text,
                 Rect::new(x, y, (viewport.size.width - x - 24.0).max(1.0), ROW_HEIGHT),
@@ -264,6 +298,23 @@ fn markdown(source: &str, rows: &mut Vec<Row>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clicking_a_data_branch_hides_and_restores_its_children() {
+        let mut preview = Preview::open(Path::new("data.json"), || {
+            r#"{"items":[42],"other":true}"#.to_owned()
+        })
+        .unwrap();
+        let size = Size::new(640.0, 400.0);
+        let point = Point {
+            x: 50.0,
+            y: HEADER + ROW_HEIGHT + 2.0,
+        };
+        preview.press(point, size);
+        assert_eq!(preview.tree.as_ref().unwrap().visible(), &[0, 1, 3]);
+        preview.press(point, size);
+        assert_eq!(preview.tree.as_ref().unwrap().visible(), &[0, 1, 2, 3]);
+    }
 
     #[test]
     fn native_preview_parses_nested_values_and_markdown_blocks() {

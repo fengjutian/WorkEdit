@@ -12,6 +12,7 @@
 pub mod layout;
 pub mod list;
 pub mod measure;
+pub mod tree;
 pub mod view;
 
 pub use layout::{InlineHint, TextLayout, VisualLine, VisualPosition, WrapAffinity};

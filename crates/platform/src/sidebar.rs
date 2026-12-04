@@ -344,7 +344,7 @@ pub fn draw_rows(
     theme: &Palette,
 ) {
     for row in rows {
-        let indent = panel.origin.x + PADDING + row.depth as f32 * INDENT;
+        let indent = codeweaver_ui::tree::indent_x(panel.origin.x + PADDING, row.depth, INDENT);
         let kind = kind_of(&row.action);
         let name_x = if row.directory || kind.is_some() {
             indent + MARK_WIDTH
