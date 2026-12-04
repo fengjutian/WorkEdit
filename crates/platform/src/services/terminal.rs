@@ -13,7 +13,7 @@ use crate::task::{TaskOutput, TaskState};
 pub struct Terminal {
     master: Option<Box<dyn MasterPty + Send>>,
     child: Option<Box<dyn Child + Send + Sync>>,
-    input: Option<mpsc::SyncSender<Vec<u8>>>,
+    input: Option<Arc<mpsc::SyncSender<Vec<u8>>>>,
     screen: Arc<Mutex<vt100::Parser>>,
     drained: Arc<AtomicBool>,
     exit: Option<TaskState>,
@@ -35,21 +35,46 @@ impl Terminal {
         let parsed = Arc::clone(&screen);
         let drained = Arc::new(AtomicBool::new(false));
         let read_finished = Arc::clone(&drained);
+        let (input, pending) = mpsc::sync_channel::<Vec<u8>>(128);
+        let input = Arc::new(input);
+        #[cfg(windows)]
+        let startup_input = Arc::downgrade(&input);
         std::thread::spawn(move || {
             let mut bytes = [0; 8192];
+            #[cfg(windows)]
+            let mut cursor_query = Some(0);
             while let Ok(count) = reader.read(&mut bytes) {
                 if count == 0 {
                     break;
+                }
+                #[cfg(windows)]
+                if let Some(matched) = &mut cursor_query {
+                    // ConPTY inherits the cursor and waits for this reply
+                    // before it starts presenting the shell's screen.
+                    const QUERY: &[u8] = b"\x1b[6n";
+                    for &byte in &bytes[..count] {
+                        if byte == QUERY[*matched] {
+                            *matched += 1;
+                            if *matched == QUERY.len() {
+                                if let Some(input) = startup_input.upgrade() {
+                                    let _ = input.send(b"\x1b[1;1R".to_vec());
+                                }
+                                cursor_query = None;
+                                break;
+                            }
+                        } else {
+                            *matched = usize::from(byte == QUERY[0]);
+                        }
+                    }
                 }
                 parsed.lock().unwrap().process(&bytes[..count]);
             }
             read_finished.store(true, Ordering::Release);
         });
 
-        let (input, pending) = mpsc::sync_channel::<Vec<u8>>(128);
         std::thread::spawn(move || {
             while let Ok(bytes) = pending.recv() {
-                if writer.write_all(&bytes).and_then(|_| writer.flush()).is_err() {
+                if writer.write_all(&bytes).is_err() {
                     break;
                 }
             }

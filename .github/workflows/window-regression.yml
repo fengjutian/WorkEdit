@@ -1,0 +1,80 @@
+# The window-level regression of the editor.
+#
+# The checks under tools/ open the editor and drive it with the mouse and the
+# keyboard. They need a Windows desktop with a session of its own, so they run
+# here and not in the workflow of the parent repository: the parent one keeps
+# the editor out on purpose, because those checks take the desktop over.
+#
+# The workflow is manual on purpose. A run takes the machine over for a while,
+# and a machine that is shared with somebody who is working is not a machine
+# to take over without asking. The nightly run can be added by changing the
+# trigger below.
+#
+# A note on the runner of GitHub: the Windows runners run the agent as a
+# service, so the windows the checks open are not on a visible desktop. The
+# checks that draw the window and read the pixels back work there; the ones
+# that type keys may not, because the keyboard of a session nobody is sitting
+# at is a different thing. When a check fails only on the runner, run the
+# same runner on a machine with a desktop before believing the failure.
+
+name: window-regression
+
+on:
+  workflow_dispatch:
+    inputs:
+      group:
+        description: 'Which group of checks to run'
+        default: 'window'
+        type: choice
+        options:
+          - window
+          - external
+          - all
+      filter:
+        description: 'Only the checks whose name matches, e.g. git*'
+        default: '*'
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: The window-level checks
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache the build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: './crates/platform -> target'
+
+      - name: Build the editor
+        run: cargo build -p codeweaver-editor
+        env:
+          TEMP: ${{ runner.temp }}\codeweaver
+          TMP: ${{ runner.temp }}\codeweaver
+
+      - name: Run the checks that need a real program and no desktop
+        run: pwsh -File tools/run-window-regression.ps1 -Group external -SkipBuild
+        env:
+          TEMP: ${{ runner.temp }}\codeweaver
+          TMP: ${{ runner.temp }}\codeweaver
+
+      - name: Run the checks that need the desktop
+        run: pwsh -File tools/run-window-regression.ps1 -Group window -SkipBuild
+        env:
+          TEMP: ${{ runner.temp }}\codeweaver
+          TMP: ${{ runner.temp }}\codeweaver
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-regression-report
+          path: .dev-logs/regression
+          if-no-files-found: warn

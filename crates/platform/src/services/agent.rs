@@ -158,14 +158,14 @@ pub fn session_summary(session: Option<&AgentSession>) -> String {
         Some(session) => {
             let panel = session.panel();
             let state = if panel.running {
-                format!("running {:.1}s", session.elapsed().as_secs_f64())
+                format!("正在回答 · {:.1} 秒", session.elapsed().as_secs_f64())
             } else if let Some(reason) = panel.last_stop_reason {
-                format!("{reason:?}")
+                format!("已停止 · {reason:?}")
             } else {
-                "idle".to_owned()
+                "已连接".to_owned()
             };
-            format!("CodeWeaver Agent · {state}")
+            state
         }
-        None => "CodeWeaver Agent · not configured".to_owned(),
+        None => "未配置".to_owned(),
     }
 }

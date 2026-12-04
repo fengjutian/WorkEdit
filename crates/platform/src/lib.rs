@@ -15032,11 +15032,13 @@ fn push_agent_panel(
 ) {
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
     let panel = layout.agent_panel;
+    let header_height = 76.0;
+    let composer_height = 104.0;
     let content = Rect::new(
         panel.origin.x + 16.0,
-        56.0,
+        header_height + 16.0,
         (panel.size.width - 32.0).max(1.0),
-        (panel.size.height - 142.0).max(1.0),
+        (panel.size.height - header_height - composer_height - 24.0).max(1.0),
     );
 
     scene.push_quad(panel, theme.window.side_bar_background, viewport);
@@ -15046,30 +15048,62 @@ fn push_agent_panel(
         viewport,
     );
 
-    let heading = agent::session_summary(agent);
-    let heading = if agent.is_some_and(|session| session.is_running()) {
-        format!("AI 助手 · {heading} · 正在回答")
-    } else {
-        format!("AI 助手 · {heading}")
-    };
+    // Keep the product name and connection state separate.  The previous
+    // single line became hard to scan and clipped quickly in a narrow panel.
     scene.push_text(
-        heading,
+        "AI 助手".to_owned(),
         Rect::new(
             panel.origin.x + 16.0,
-            16.0,
-            (panel.size.width - 32.0).max(1.0),
-            28.0,
+            14.0,
+            (panel.size.width - 112.0).max(1.0),
+            24.0,
         ),
         TextStyle {
             clip: viewport,
-            color: theme.window.text_quiet,
-            font_size: 14.0,
+            color: theme.window.text_strong,
+            font_size: 15.0,
             line_height: 20.0,
             family: TextFamily::SansSerif,
         },
     );
+    scene.push_text(
+        "CodeWeaver Agent".to_owned(),
+        Rect::new(panel.origin.x + 16.0, 38.0, (panel.size.width - 32.0).max(1.0), 20.0),
+        TextStyle {
+            clip: viewport,
+            color: theme.window.text_muted,
+            font_size: 11.0,
+            line_height: 18.0,
+            family: TextFamily::SansSerif,
+        },
+    );
+    let status = agent::session_summary(agent);
+    let status_width = if agent.is_some() { 72.0 } else { 58.0 };
+    let status_box = Rect::new(panel.max_x() - status_width - 14.0, 15.0, status_width, 22.0);
+    scene.push_quad(status_box, theme.window.input_background, panel);
+    scene.push_quad(
+        Rect::new(status_box.origin.x, status_box.origin.y, 2.0, status_box.size.height),
+        if agent.is_some() { theme.window.success_foreground } else { theme.window.text_dim },
+        panel,
+    );
+    scene.push_text(
+        status,
+        Rect::new(status_box.origin.x + 9.0, status_box.origin.y + 2.0, status_box.size.width - 12.0, 18.0),
+        TextStyle {
+            clip: status_box,
+            color: if agent.is_some() { theme.window.text_soft } else { theme.window.text_muted },
+            font_size: 10.5,
+            line_height: 17.0,
+            family: TextFamily::SansSerif,
+        },
+    );
+    scene.push_quad(
+        Rect::new(panel.origin.x, header_height - 1.0, panel.size.width, 1.0),
+        theme.window.side_bar_border,
+        panel,
+    );
 
-    let body = match agent {
+    let (body, conversation_started) = match agent {
         Some(session) => {
             let panel = session.panel();
             let mut body = String::new();
@@ -15179,36 +15213,89 @@ fn push_agent_panel(
                 }
             }
             if body.is_empty() {
-                "在下方输入问题并按 Enter 发送；Ctrl+. 取消本轮".to_owned()
+                (String::new(), false)
             } else {
-                body
+                (body, true)
             }
         }
         None => match agent_error {
-            Some(error) => format!("Agent 不可用：{error}"),
-            None => "AI 尚未开始对话。请在下方输入问题。".to_owned(),
+            Some(error) => (format!("连接失败\n\n{error}\n\n请检查 Agent 配置后重试。"), true),
+            None => (String::new(), false),
         },
     };
 
-    scene.push_text(
-        body,
-        content,
-        TextStyle {
-            clip: content,
-            color: theme.window.text_soft,
-            font_size: 14.0,
-            line_height: 20.0,
-            family: TextFamily::SansSerif,
-        },
-    );
+    if conversation_started {
+        scene.push_text(
+            body,
+            content,
+            TextStyle {
+                clip: content,
+                color: if agent_error.is_some() { theme.window.error_foreground } else { theme.window.text_soft },
+                font_size: 13.0,
+                line_height: 20.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+    } else {
+        // A compact empty state explains the value of the panel and gives
+        // useful prompt ideas without pretending the examples are buttons.
+        let empty_top = content.origin.y + (content.size.height * 0.22).min(112.0);
+        scene.push_text(
+            "✦".to_owned(),
+            Rect::new(content.origin.x, empty_top, content.size.width, 30.0),
+            TextStyle {
+                clip: content,
+                color: theme.window.accent_bright,
+                font_size: 22.0,
+                line_height: 26.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+        scene.push_text(
+            "有什么可以帮你？".to_owned(),
+            Rect::new(content.origin.x, empty_top + 38.0, content.size.width, 26.0),
+            TextStyle {
+                clip: content,
+                color: theme.window.text_strong,
+                font_size: 16.0,
+                line_height: 22.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+        scene.push_text(
+            "我可以结合当前项目回答问题、定位错误，\n也可以按你的要求修改代码。".to_owned(),
+            Rect::new(content.origin.x, empty_top + 70.0, content.size.width, 48.0),
+            TextStyle {
+                clip: content,
+                color: theme.window.text_quiet,
+                font_size: 12.0,
+                line_height: 20.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+        scene.push_text(
+            "试试这样问\n  解释当前文件的主要逻辑\n  帮我定位这个报错的原因\n  为选中的代码补充测试".to_owned(),
+            Rect::new(content.origin.x, empty_top + 136.0, content.size.width, 90.0),
+            TextStyle {
+                clip: content,
+                color: theme.window.text_muted,
+                font_size: 11.5,
+                line_height: 22.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+    }
 
     let input_box = Rect::new(
         panel.origin.x + 12.0,
-        panel.max_y() - 76.0,
+        panel.max_y() - 92.0,
         (panel.size.width - 24.0).max(1.0),
-        48.0,
+        72.0,
     );
     scene.push_quad(input_box, theme.window.input_background, panel);
+    scene.push_quad(Rect::new(input_box.origin.x, input_box.origin.y, 1.0, input_box.size.height), theme.window.input_border, panel);
+    scene.push_quad(Rect::new(input_box.max_x() - 1.0, input_box.origin.y, 1.0, input_box.size.height), theme.window.input_border, panel);
+    scene.push_quad(Rect::new(input_box.origin.x, input_box.max_y() - 1.0, input_box.size.width, 1.0), theme.window.input_border, panel);
     scene.push_quad(
         Rect::new(input_box.origin.x, input_box.origin.y, input_box.size.width, 1.0),
         if input_focused { theme.window.focus_border } else { theme.window.input_border },
@@ -15221,7 +15308,7 @@ fn push_agent_panel(
     };
     scene.push_text(
         question,
-        Rect::new(input_box.origin.x + 10.0, input_box.origin.y + 8.0, input_box.size.width - 76.0, 24.0),
+        Rect::new(input_box.origin.x + 12.0, input_box.origin.y + 9.0, input_box.size.width - 24.0, 26.0),
         TextStyle {
             clip: input_box,
              color: if input.text().is_empty() { theme.window.text_muted } else { theme.window.input_foreground },
@@ -15230,14 +15317,31 @@ fn push_agent_panel(
             family: TextFamily::SansSerif,
         },
     );
+    let send_box = Rect::new(input_box.max_x() - 58.0, input_box.max_y() - 29.0, 46.0, 21.0);
+    scene.push_quad(
+        send_box,
+        if input.text().trim().is_empty() { theme.window.list_hover_background } else { theme.window.button_background },
+        input_box,
+    );
     scene.push_text(
-        "发送 ↵".to_owned(),
-        Rect::new(input_box.max_x() - 62.0, input_box.origin.y + 8.0, 54.0, 24.0),
+        "Enter 发送".to_owned(),
+        Rect::new(input_box.origin.x + 12.0, input_box.max_y() - 28.0, input_box.size.width - 82.0, 18.0),
         TextStyle {
             clip: input_box,
-            color: theme.window.accent_bright,
-            font_size: 12.0,
-            line_height: 20.0,
+            color: theme.window.text_dim,
+            font_size: 10.0,
+            line_height: 16.0,
+            family: TextFamily::SansSerif,
+        },
+    );
+    scene.push_text(
+        "发送  ↑".to_owned(),
+        Rect::new(send_box.origin.x + 7.0, send_box.origin.y + 2.0, send_box.size.width - 10.0, 17.0),
+        TextStyle {
+            clip: send_box,
+            color: if input.text().trim().is_empty() { theme.window.text_dim } else { theme.window.button_foreground },
+            font_size: 10.5,
+            line_height: 16.0,
             family: TextFamily::SansSerif,
         },
     );
