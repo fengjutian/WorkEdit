@@ -1064,6 +1064,11 @@ pub struct NativeApplication {
     agent_history: Option<agent_history::History>,
     /// Where the history of the agent is remembered.
     agent_history_path: Option<PathBuf>,
+    /// The history of the agent, as it is shown in the panel.
+    ///
+    /// It is `None` until the person asks to see it: a list that is always
+    /// on screen is a list nobody reads.
+    agent_history_text: Option<String>,
     /// The title the window was last given.
     ///
     /// The title is set on the window only when it changes: a window system
@@ -1655,6 +1660,7 @@ impl NativeApplication {
             session_saving_failed: false,
             agent_history: None,
             agent_history_path: None,
+            agent_history_text: None,
             last_title: None,
             window_made_at: None,
             activity_focus: false,
@@ -2348,6 +2354,73 @@ impl NativeApplication {
     /// The history of the agent, when it was read back.
     pub fn agent_history(&self) -> Option<&agent_history::History> {
         self.agent_history.as_ref()
+    }
+
+    /// Shows what the agent did in the runs before this one.
+    ///
+    /// The history is read back when the editor starts, and it is shown when
+    /// the person asks for it: a list that is always on screen is a list
+    /// nobody reads.
+    fn show_the_agent_history(&mut self) {
+        let Some(history) = self.agent_history.clone() else {
+            self.status = Some("没有可看的执行记录".to_owned());
+            return;
+        };
+        if history.executions.is_empty() {
+            self.status = Some("没有可看的执行记录".to_owned());
+            return;
+        }
+        // The text goes into the panel of the agent, so it is shown where the
+        // rest of the conversation is.
+        let mut body = String::from("执行历史\n");
+        for execution in history.newest_first() {
+            body.push_str(&format!(
+                "\n{} · {}\n{}",
+                execution.started_at,
+                if execution.stop_reason.is_empty() {
+                    "结束原因不明".to_owned()
+                } else {
+                    execution.stop_reason.clone()
+                },
+                if execution.prompt.is_empty() {
+                    "（没有记录问题）".to_owned()
+                } else {
+                    execution.prompt.clone()
+                }
+            ));
+            if !execution.answer.is_empty() {
+                body.push_str(&format!("\n回答：{}", execution.answer));
+            }
+            if let Some(usage) = execution.usage {
+                let mut parts = Vec::new();
+                if let Some(input) = usage.input {
+                    parts.push(format!("输入 {input}"));
+                }
+                if let Some(output) = usage.output {
+                    parts.push(format!("输出 {output}"));
+                }
+                if let Some(total) = usage.total {
+                    parts.push(format!("共 {total}"));
+                }
+                if !parts.is_empty() {
+                    body.push_str(&format!("\ntokens {}", parts.join(" · ")));
+                }
+            }
+            if !execution.timeline.is_empty() {
+                body.push_str("\n轨迹");
+                for entry in &execution.timeline {
+                    body.push_str(&format!("\n[{}] {}", entry.kind, entry.detail));
+                }
+            }
+        }
+        self.agent_history_text = Some(body);
+        if !self.agent_panel_open {
+            self.toggle_agent_panel();
+        }
+        self.status = Some(format!(
+            "显示了 {} 次执行记录",
+            history.executions.len()
+        ));
     }
 
     /// Remembers one execution of the agent.
@@ -5668,7 +5741,12 @@ impl NativeApplication {
             .map(|session| session.is_running())
             .unwrap_or(false);
         let arrived = match self.agent.as_mut() {
-            Some(session) => session.pump(),
+            Some(session) => {
+                // The clock of the turn moves on its own, so it is worked out
+                // every time the panel is looked at.
+                session.panel_mut().refresh_the_clock();
+                session.pump()
+            }
             None => false,
         };
         if arrived {
@@ -12879,6 +12957,7 @@ impl NativeApplication {
             "debug.console" => self.open_console(),
             "debug.pick" => self.open_launch_picker(),
             "agent.startTurn" => self.focus_agent_input(),
+            "agent.showHistory" => self.show_the_agent_history(),
             "view.agentPanel" => self.toggle_agent_panel(),
             other => {
                 // A command of an extension is run by the host: it is not the
@@ -17923,9 +18002,41 @@ fn push_agent_panel(
             if !panel.trace.is_empty() {
                 body.push_str("\n轨迹\n");
                 for entry in &panel.trace {
+                    // The time of the thing says when it happened in the turn:
+                    // a person reading the trail wants to know whether the
+                    // approval came before or after the change.
+                    let when = match entry.at {
+                        Some(at) => format!(" {}ms", at.as_millis()),
+                        None => String::new(),
+                    };
+                    body.push_str(&format!(
+                        "\n[{}]{when} {}",
+                        entry.kind.label(),
+                        entry.detail
+                    ));
+                }
+            }
+            // The audit is the part of the trail that changed something: what
+            // was approved, what was written into the buffer and what was
+            // checked. It is the list a person reads back afterwards.
+            let audit = panel.audit();
+            if !audit.is_empty() {
+                body.push_str("\n审计\n");
+                for entry in audit {
                     body.push_str(&format!("\n[{}] {}", entry.kind.label(), entry.detail));
                 }
             }
+            // How long the turn has been running, and how many tokens it used.
+            //
+            // An endpoint that does not report the tokens is said to not
+            // report them: the panel does not show a zero, because a zero
+            // says the turn used nothing, which is not what happened.
+            let mut facts = Vec::new();
+            if let Some(elapsed) = panel.elapsed {
+                facts.push(format!("用时 {:.1}s", elapsed.as_secs_f64()));
+            }
+            facts.push(format!("tokens {}", panel.usage_summary()));
+            body.push_str(&format!("\n{}", facts.join(" · ")));
             if body.is_empty() {
                 (String::new(), false)
             } else {

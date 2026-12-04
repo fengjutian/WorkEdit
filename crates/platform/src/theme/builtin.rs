@@ -5,7 +5,7 @@
 //! - the themes of **VS Code**, which are read from the files of VS Code
 //!   themselves, so that the colors of the editor are the colors VS Code
 //!   has, and a theme file of the world can be used as it is. The first of
-//!   them, **Dark 2026**, is the theme the editor is drawn with by default;
+//!   them, **Dark 2026**, has a local blue-gray workbench palette;
 //! - the theme the editor has always had, **CodeWeaver Dark**, which is a
 //!   very dark window with a blue accent.
 //!
@@ -16,6 +16,7 @@ use crate::theme::{parse::parse as read_theme, Kind, Registry, Theme};
 
 /// The theme the editor has always had.
 const CODEWEAVER_DARK: &str = include_str!("../themes/codeweaver-dark.json");
+const DARK_2026_WORKBENCH: &str = include_str!("../themes/dark-2026-workbench.json");
 
 /// The themes of VS Code, as they are in the sources of VS Code.
 const DARK_2026: &str = include_str!("../../../../vendor/vscode-themes/2026-dark.json");
@@ -63,11 +64,10 @@ fn vscode(id: &str, label: &str, text: &str) -> Theme {
 /// Every theme the editor knows, in the order they are offered.
 ///
 /// The theme of the editor is the first one: it is the one that is in force
-/// when nothing says otherwise. It is the dark theme of VS Code of 2026, the
-/// one the editor is drawn like by default.
+/// when nothing says otherwise.
 pub fn registry() -> Registry {
     Registry::new(vec![
-        vscode("Dark 2026", "Dark 2026", DARK_2026),
+        vscode("Dark 2026", "Dark 2026", DARK_2026_WORKBENCH),
         read_theme(
             "CodeWeaver Dark",
             "CodeWeaver Dark",
@@ -94,7 +94,7 @@ mod tests {
         let registry = registry();
         assert_eq!(
             registry.default_theme().id, "Dark 2026",
-            "the editor is drawn like VS Code by default"
+            "the default theme keeps its settings identifier"
         );
     }
 
@@ -136,18 +136,16 @@ mod tests {
     }
 
     #[test]
-    fn the_dark_theme_of_2026_has_the_colors_it_has_in_vs_code() {
+    fn the_dark_theme_of_2026_uses_the_blue_gray_workbench_palette() {
         let registry = registry();
         let theme = registry.by_id("Dark 2026").expect("the theme is there");
-        // The ground of the document is the one of VS Code since 2026:
-        // #121314, and the ground of the window around it is #191A1B.
         assert_eq!(
             theme.palette.window.editor_background,
-            Color::rgb(0x12 as f32 / 255.0, 0x13 as f32 / 255.0, 0x14 as f32 / 255.0)
+            Color::rgb(37.0 / 255.0, 39.0 / 255.0, 51.0 / 255.0)
         );
         assert_eq!(
             theme.palette.window.side_bar_background,
-            Color::rgb(0x19 as f32 / 255.0, 0x1A as f32 / 255.0, 0x1B as f32 / 255.0)
+            Color::rgb(32.0 / 255.0, 33.0 / 255.0, 43.0 / 255.0)
         );
         assert_eq!(theme.kind, Kind::Dark);
     }

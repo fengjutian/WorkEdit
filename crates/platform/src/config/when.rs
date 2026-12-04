@@ -204,7 +204,7 @@ impl Clause {
 
     /// How tight the condition is: the smaller the number, the looser.
     ///
-    /// Or is the loosest, and comes next, negation is the tightest. It decides
+    /// `Or` is the loosest, `And` comes next, `Not` is the tightest. It decides
     /// whether parentheses are needed.
     fn tightness(&self) -> u8 {
         match self {
@@ -524,11 +524,13 @@ mod tests {
 
     #[test]
     fn the_parentheses_change_the_meaning() {
-        // 不带括号时，与比或紧：editorTextFocus && (terminalFocus || editorHasSelection)。
+        // Without parentheses the and binds tighter than the or:
+        // editorTextFocus && (terminalFocus || editorHasSelection).
         let clause = parse_clause("editorTextFocus && terminalFocus || editorHasSelection")
             .expect("the clause is read");
         assert!(clause.allows(&keys()), "the selection is there");
-        // 带了括号就是另一件事：(editorTextFocus && terminalFocus) || editorHasSelection。
+        // With parentheses it is another thing:
+        // (editorTextFocus && terminalFocus) || editorHasSelection.
         let clause = parse_clause("(editorTextFocus && terminalFocus) || editorHasSelection")
             .expect("the clause is read");
         assert!(clause.allows(&keys()), "the selection is there");

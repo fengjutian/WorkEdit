@@ -534,11 +534,11 @@ impl BulkEdit {
     ///
     /// The order of the group is the order of the plans: the file changed first
     /// goes back first (reversed when the group is taken back).
-    pub fn into_undo_group<F>(&self, mut entry: F) -> UndoGroup
+    pub fn into_undo_group<F>(self, mut entry: F) -> UndoGroup
     where
         F: FnMut(&FileEditPlan) -> Option<DocumentUndo>,
     {
-        let entries = self.plans.iter().filter_map(|plan| entry(plan)).collect();
+        let entries = self.plans.iter().filter_map(entry).collect();
         UndoGroup::new(entries)
     }
 }
