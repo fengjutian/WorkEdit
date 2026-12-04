@@ -1,17 +1,17 @@
 # The window-level check of the workbench: the file tree, the tab strip and
 # the dirty mark.
 #
-# The mouse messages are posted to the editor's window, so the check never
-# takes the cursor away from whoever is using the machine. winit reads the
-# position out of the message, so the editor sees the click where it was
-# sent.
+# The click in the tree is a real click: the mouse is moved to the row of the
+# file and clicked, the way a person clicks it. The editor reads the mouse
+# from the system, and a message that is only posted does not reach it. The
+# pointer is put back where it was when the check is done.
 #
 # Two coordinate systems are in play, and mixing them up is how a check ends
 # up looking at the wrong part of the window:
 #
-# - The mouse messages carry the physical pixels of the screen, because the
-#   editor is per-monitor aware. They are turned into the logical pixels the
-#   editor works in.
+# - The mouse carries the physical pixels of the screen, because the editor
+#   is per-monitor aware. They are turned into the logical pixels the editor
+#   works in.
 # - The picture carries the logical pixels of the window, because that is
 #   how the window is drawn into it. The place of the client area inside the
 #   picture is the difference between where the client area is and where the
@@ -22,14 +22,16 @@
 # 1. The file tree is drawn, and the files of the folder are in it.
 # 2. Clicking a file in the tree opens it in a tab of its own, and that tab
 #    comes to the front. The tab that is in front is marked with a bar of
-#    colour under the top of the tab, so the place of that bar says which tab
+#    colour at the top of the tab, so the place of that bar says which tab
 #    is in front.
 # 3. Typing a character makes the tab dirty, and the dirty mark is drawn.
 #
-# The marks are looked for by their colour. The bar under the active tab is
-# drawn as a block of colour and goes through the conversion from linear to
-# sRGB; the dirty dot is text and does not. The two are therefore different
-# colours on the screen, and the check tells them apart.
+# The marks are looked for by their colour, and the bar of the tab in front
+# and the dot of a tab that has changes are of one colour: the renderer puts
+# the letters and the blocks of colour through the same curve. The two are
+# therefore told apart by the place they are looked for in, and not by their
+# colour: the bar is at the top of the strip of the tabs, the dot is under
+# it.
 
 $ErrorActionPreference = 'Stop'
 
@@ -60,6 +62,14 @@ $shotTab = Join-Path $logs 'workbench-tab.png'
 $shotDirty = Join-Path $logs 'workbench-dirty.png'
 $report = Join-Path $logs 'workbench-check.json'
 
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong: the
+# menu bar is thirty pixels tall in the editor and was nothing at all in the
+# check, and the checks that measured the window by hand measured the wrong
+# part of it.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+
 $sig = @'
 using System;
 using System.Runtime.InteropServices;
@@ -79,6 +89,7 @@ public class Win32 {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int command);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
 
@@ -119,20 +130,20 @@ Write-Output "the script is scale aware: $scriptIsAware"
 $TOPMOST = [IntPtr](-1)
 $SWP_SHOWWINDOW = 0x0040
 
-$WM_MOUSEMOVE = 0x0200
-$WM_LBUTTONDOWN = 0x0201
-$WM_LBUTTONUP = 0x0202
 $WM_KEYDOWN = 0x0100
 $WM_KEYUP = 0x0101
 $WM_CHAR = 0x0102
-$MK_LBUTTON = 0x0001
 
-# The place of the parts of the window, in the logical pixels the editor
-# works in: the strip of tabs at the top, the tree of files under it on the
-# left, and a row of the tree every 22 pixels.
-$TAB_STRIP_HEIGHT = 34
-$SIDEBAR_WIDTH = 220
-$TREE_ROW_HEIGHT = 22
+# The place of the parts of the window is read from the editor itself, once
+# it is on the screen: the editor writes its layout into a file, and the
+# check reads the numbers from there instead of writing them down a second
+# time.
+#
+# Two numbers are not in that file: the title of the section of the side bar
+# is twenty-eight pixels tall, and a row of the tree is twenty-two pixels
+# tall.
+$SIDEBAR_TITLE = 28.0
+$TREE_ROW_HEIGHT = 22.0
 # The row of the second file of the fixture: the first row is the first file.
 $TREE_ROW_OF_SECOND = 1
 
@@ -167,16 +178,16 @@ if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 Copy-Item -Path (Join-Path $fixture '*.txt') -Destination $work -Force
 
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $work 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 $script:Factor = 1.0
 # The mouse messages carry the physical pixels of the screen.
 function To-Physical([double]$value) {
     if ($scriptIsAware) { return $value }
     return $value * $script:Factor
-}
-
-function Send-Mouse([IntPtr]$handle, [uint32]$message, [int]$x, [int]$y, [int]$extra) {
-    $packed = [int64](($y -band 0xFFFF) -shl 16) -bor ($x -band 0xFFFF) -bor $extra
-    [Win32]::PostMessage($handle, $message, [IntPtr]0, [IntPtr]$packed) | Out-Null
 }
 
 # Presses a key.
@@ -237,9 +248,32 @@ function Save-Window([IntPtr]$handle, [string]$path) {
         # Where the client area starts inside the picture.
         Left = $origin.X - $window.Left
         Top = $origin.Y - $window.Top
+        # Where the client area is on the screen: the mouse is moved there.
+        ScreenLeft = $origin.X
+        ScreenTop = $origin.Y
         Width = [int](To-Physical $client.Right)
         Height = [int](To-Physical $client.Bottom)
     }
+}
+
+# Clicks in the window at a place of the client area, given in the pixels of
+# the window.
+#
+# The mouse is moved there and clicked for real: the editor reads the mouse
+# from the system, and a message that is only posted does not reach it. The
+# pointer is put out of the way afterwards, so that its own messages do not
+# fight with the click.
+function Click-At($shot, [double]$x, [double]$y) {
+    $screenX = $shot.ScreenLeft + [int](To-Physical $x)
+    $screenY = $shot.ScreenTop + [int](To-Physical $y)
+    [Win32]::SetCursorPos($screenX, $screenY) | Out-Null
+    Start-Sleep -Milliseconds 500
+    [Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 150
+    [Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
+    [Win32]::SetCursorPos(10, 10) | Out-Null
+    Start-Sleep -Milliseconds 300
 }
 
 # Counts the pixels of one colour in a rectangle of the picture.
@@ -369,8 +403,19 @@ try {
 
     $editor = Start-Editor @($first)
     $handle = $editor.Handle
+    # The places of the parts of the window, as the editor says them.
+    $layout = Get-WindowLayout $layoutFile
+    $places = Get-Places $layout
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
+
+        # The strip of the tabs starts where the side bar ends, and the side
+        # bar is as wide as the editor says it is.
+        $tabLeft = $places.ActivityBarWidth + $places.SidebarWidth
+        # The tree of the files is on the left, under the title of the
+        # section.
+        $treeLeft = $places.SidebarLeft
+        $treeTop = $places.TabBarTop + $SIDEBAR_TITLE
 
         # 1. The tree of files is drawn.
         $treeShot = Save-Window $handle $shotTree
@@ -378,18 +423,24 @@ try {
         $picture = $treeShot.Bitmap
         $left = $treeShot.Left
         $top = $treeShot.Top
-        # The tree is under the strip of tabs, on the left of the window.
-        $treeTop = $top + [int](To-Physical $TAB_STRIP_HEIGHT)
+        # The tree is in the side bar, under the title of the section.
+        $treeX = $left + [int](To-Physical $treeLeft)
+        $treeY = $top + [int](To-Physical $treeTop)
         $treeHeight = [int](To-Physical ($TREE_ROW_HEIGHT * 3))
-        $treeWidth = [int](To-Physical $SIDEBAR_WIDTH)
-        $bright = Count-Bright $picture $left $treeTop $treeWidth $treeHeight
+        $treeWidth = [int](To-Physical $places.SidebarWidth)
+        $bright = Count-Bright $picture $treeX $treeY $treeWidth $treeHeight
         Write-Host "bright pixels in the tree: $bright"
         Check 'the tree of files is drawn' ($bright -ge 20) "$bright bright pixels in the tree"
-        # The tab that is in front is marked with a bar of colour under the
-        # top of the strip.
-        $barTop = $top
+        # The tab that is in front is marked with a bar of colour at the top
+        # of the strip of the tabs. The bar is looked for in the strip and not
+        # in the whole width of the window: the activity that is on screen has
+        # a bar of the same colour on its left, and that bar is there whether
+        # a tab is in front or not.
+        $barX = $left + [int](To-Physical $tabLeft)
+        $barTop = $top + [int](To-Physical $places.TabBarTop)
+        $barWidth = [int](To-Physical ($places.ClientWidth - $tabLeft))
         $barHeight = [int](To-Physical 3)
-        $barBefore = Left-Of-Color $picture $left $barTop $treeWidth $barHeight $ACTIVE_RGB 14
+        $barBefore = Left-Of-Color $picture $barX $barTop $barWidth $barHeight $ACTIVE_RGB 14
         Write-Host "the bar of the tab in front starts at: $barBefore"
         Check 'the tab in front is marked' ($barBefore -ge 0) "the bar starts at $barBefore"
         $picture.Dispose()
@@ -397,13 +448,10 @@ try {
         # 2. Clicking a file in the tree opens it in a tab of its own.
         [Win32]::SetCursorPos(10, 10) | Out-Null
         Start-Sleep -Milliseconds 300
-        $clickX = [int](To-Physical 40)
-        $clickY = [int](To-Physical ($TAB_STRIP_HEIGHT + $TREE_ROW_HEIGHT * $TREE_ROW_OF_SECOND + 8))
-        Send-Mouse $handle $WM_MOUSEMOVE $clickX $clickY 0
-        Start-Sleep -Milliseconds 300
-        Send-Mouse $handle $WM_LBUTTONDOWN $clickX $clickY 0
-        Start-Sleep -Milliseconds 300
-        Send-Mouse $handle $WM_LBUTTONUP $clickX $clickY 0
+        # The second file of the fixture is the second row of the tree.
+        $clickX = $treeLeft + 40.0
+        $clickY = $treeTop + ($TREE_ROW_HEIGHT * $TREE_ROW_OF_SECOND) + 11.0
+        Click-At $treeShot $clickX $clickY
         Start-Sleep -Seconds 2
 
         $tabShot = Save-Window $handle $shotTab
@@ -411,7 +459,9 @@ try {
         $picture = $tabShot.Bitmap
         $left = $tabShot.Left
         $top = $tabShot.Top
-        $barAfter = Left-Of-Color $picture $left $barTop $treeWidth $barHeight $ACTIVE_RGB 14
+        $barX = $left + [int](To-Physical $tabLeft)
+        $barTop = $top + [int](To-Physical $places.TabBarTop)
+        $barAfter = Left-Of-Color $picture $barX $barTop $barWidth $barHeight $ACTIVE_RGB 14
         Write-Host "the bar of the tab in front starts at: $barAfter"
         $moved = ($barAfter -ge 0) -and ($barAfter -gt $barBefore + 20)
         Check 'clicking a file in the tree opens it in a tab of its own' $moved `
@@ -430,8 +480,19 @@ try {
         Write-Host "pixels that changed after the arrow key: $moved"
         Check 'the keyboard reaches the editor' ($moved -ge 1) "$moved pixels changed"
 
+        # The dot that says a tab has changes is at the right end of the tab,
+        # in the strip of the tabs. It is looked for under the bar of the tab
+        # that is in front, so that the bar itself is not counted, and in the
+        # strip of the tabs and not in the bar of activities: the activity
+        # that is on screen has a bar of the same colour on its left, and that
+        # bar is there whether the file has changes or not.
+        $dotX = $arrowShot.Left + [int](To-Physical $tabLeft)
+        $dotTop = $arrowShot.Top + [int](To-Physical ($places.TabBarTop + 4))
+        $dotWidth = [int](To-Physical ($places.ClientWidth - $tabLeft))
+        $dotHeight = [int](To-Physical ($places.TabBarHeight - 6))
+
         # The file is not changed yet, so there is no dirty mark yet.
-        $dotBefore = Count-Color $arrowPicture $left ($top + [int](To-Physical 5)) $treeWidth ([int](To-Physical 26)) $DIRTY_RGB 18
+        $dotBefore = Count-Color $arrowPicture $dotX $dotTop $dotWidth $dotHeight $DIRTY_RGB 18
         Write-Host "pixels of the dirty mark before the text changed: $dotBefore"
         Check 'a file that is not changed has no dirty mark' ($dotBefore -lt 3) `
             "$dotBefore pixels of the dirty mark"
@@ -449,10 +510,13 @@ try {
         $picture = $dirtyShot.Bitmap
         $left = $dirtyShot.Left
         $top = $dirtyShot.Top
-        # The dot is drawn in the strip, below the bar of the tab in front.
-        $dotTop = $top + [int](To-Physical 5)
-        $dotHeight = [int](To-Physical 26)
-        $dot = Count-Color $picture $left $dotTop $treeWidth $dotHeight $DIRTY_RGB 18
+        # The dot is drawn in the strip of the tabs, below the bar of the tab
+        # that is in front.
+        $dotX = $left + [int](To-Physical $tabLeft)
+        $dotTop = $top + [int](To-Physical ($places.TabBarTop + 4))
+        $dotWidth = [int](To-Physical ($places.ClientWidth - $tabLeft))
+        $dotHeight = [int](To-Physical ($places.TabBarHeight - 6))
+        $dot = Count-Color $picture $dotX $dotTop $dotWidth $dotHeight $DIRTY_RGB 18
         Write-Host "pixels of the dirty mark: $dot"
         Check 'a changed file is marked in the strip' ($dot -ge 3) "$dot pixels of the dirty mark"
         $picture.Dispose()

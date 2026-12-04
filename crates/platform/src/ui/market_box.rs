@@ -57,7 +57,14 @@ impl MarketItem {
 pub struct MarketBox {
     /// The extensions of the markets, in the order they are shown.
     items: Vec<MarketItem>,
-    /// Which one is picked, counted from the first one.
+    /// What is being looked for, when something is.
+    ///
+    /// A market may have a hundred extensions in it, and a person who knows
+    /// the name of the one they want should not have to read through all of
+    /// them.
+    filter: String,
+    /// Which one is picked, counted from the first one **that the filter lets
+    /// through**.
     selected: usize,
 }
 
@@ -66,13 +73,41 @@ impl MarketBox {
     pub fn new(items: Vec<MarketItem>) -> Self {
         MarketBox {
             items,
+            filter: String::new(),
             selected: 0,
         }
     }
 
-    /// The extensions the box shows.
-    pub fn items(&self) -> &[MarketItem] {
-        &self.items
+    /// The extensions the box shows: the ones the filter lets through.
+    pub fn visible(&self) -> Vec<&MarketItem> {
+        let needle = self.filter.to_lowercase();
+        self.items
+            .iter()
+            .filter(|item| {
+                needle.is_empty()
+                    || item.id.to_lowercase().contains(&needle)
+                    || item.name.to_lowercase().contains(&needle)
+                    || item.description.to_lowercase().contains(&needle)
+            })
+            .collect()
+    }
+
+    /// What is being looked for.
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+    /// Looks for something: the list narrows down to what matches.
+    pub fn look_for(&mut self, character: char) {
+        self.filter.push(character);
+        // The list is another one now: the one that was picked may not be in
+        // it any more.
+        self.selected = 0;
+    }
+
+    /// Takes the last character of what is being looked for away.
+    pub fn forget_the_last(&mut self) {
+        self.filter.pop();
+        self.selected = 0;
     }
 
     /// Which one is picked, counted from the first one.
@@ -82,14 +117,14 @@ impl MarketBox {
 
     /// The one that is picked.
     pub fn selected_item(&self) -> Option<&MarketItem> {
-        self.items.get(self.selected)
+        self.visible().get(self.selected).copied()
     }
 
     /// Picks the one after this one.
     ///
     /// The last one is the end of the list: there is nothing after it.
     pub fn select_next(&mut self) {
-        if self.selected + 1 < self.items.len() {
+        if self.selected + 1 < self.visible().len() {
             self.selected += 1;
         }
     }
@@ -201,7 +236,7 @@ mod tests {
     fn a_box_with_nothing_in_it_picks_nothing() {
         let box_ = MarketBox::new(Vec::new());
         assert!(box_.selected_item().is_none());
-        assert!(box_.items().is_empty());
+        assert!(box_.visible().is_empty());
     }
 
     #[test]
@@ -209,7 +244,7 @@ mod tests {
         let mut box_ = a_box();
         assert!(box_.mark_installing("codeweaver.one"));
         assert_eq!(
-            box_.items()[0].state,
+            box_.visible()[0].state,
             MarketState::Installing,
             "the extension is on its way"
         );
@@ -225,7 +260,7 @@ mod tests {
         box_.mark_installing("codeweaver.one");
         assert!(box_.mark_not_installing("codeweaver.one"));
         assert_eq!(
-            box_.items()[0].state,
+            box_.visible()[0].state,
             MarketState::NotInstalled,
             "the extension may be picked again"
         );
@@ -235,10 +270,72 @@ mod tests {
     fn an_extension_that_is_installed_is_not_installed_again() {
         let mut box_ = a_box();
         assert!(box_.mark_installed("codeweaver.one"));
-        assert_eq!(box_.items()[0].state, MarketState::Installed);
+        assert_eq!(box_.visible()[0].state, MarketState::Installed);
         assert!(
             !box_.mark_installing("codeweaver.one"),
             "an extension that is there is not installed again"
+        );
+    }
+
+    #[test]
+    fn looking_for_something_narrows_the_list_down() {
+        let mut box_ = MarketBox::new(vec![
+            MarketItem::new("codeweaver.rust-tools", "Rust Tools", "1.0.0", "m"),
+            MarketItem::new("codeweaver.go-tools", "Go Tools", "1.0.0", "m"),
+        ]);
+        assert_eq!(box_.visible().len(), 2);
+
+        // The name of the extension is looked at.
+        box_.look_for('u');
+        assert_eq!(box_.filter(), "u");
+        let shown = box_.visible();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].id, "codeweaver.rust-tools");
+    }
+
+    #[test]
+    fn the_words_of_the_description_are_looked_at_too() {
+        let mut box_ = MarketBox::new(vec![
+            MarketItem::new("codeweaver.rust-tools", "Rust Tools", "1.0.0", "m"),
+            MarketItem::new("codeweaver.go-tools", "Go Tools", "1.0.0", "m"),
+        ]);
+        box_.items[1].description = "给 Go 项目用的命令".to_owned();
+
+        box_.look_for('用');
+        let shown = box_.visible();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].id, "codeweaver.go-tools");
+    }
+
+    #[test]
+    fn what_is_being_looked_for_can_be_taken_away() {
+        let mut box_ = a_box();
+        box_.look_for('o');
+        box_.look_for('n');
+        assert_eq!(box_.filter(), "on");
+        box_.forget_the_last();
+        assert_eq!(box_.filter(), "o");
+    }
+
+    #[test]
+    fn the_picked_one_is_the_one_that_is_shown() {
+        let mut box_ = MarketBox::new(vec![
+            MarketItem::new("one", "One", "1.0.0", "m"),
+            MarketItem::new("two", "Two", "1.0.0", "m"),
+            MarketItem::new("three", "Three", "1.0.0", "m"),
+        ]);
+        box_.select_next();
+        assert_eq!(
+            box_.selected_item().map(|item| item.name.as_str()),
+            Some("Two")
+        );
+
+        // The list narrows down: the picked one is the first of the new list.
+        box_.look_for('t');
+        assert_eq!(box_.selected(), 0);
+        assert_eq!(
+            box_.selected_item().map(|item| item.name.as_str()),
+            Some("Two")
         );
     }
 }

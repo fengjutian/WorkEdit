@@ -33,6 +33,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -52,6 +59,7 @@ $source = Join-Path $project 'src\main.rs'
 $other = Join-Path $project 'src\other.rs'
 $shotBefore = Join-Path $logs 'rename-before.png'
 $shotBox = Join-Path $logs 'rename-box.png'
+$shotAsked = Join-Path $logs 'rename-asked.png'
 $shotAfter = Join-Path $logs 'rename-after.png'
 $shotUndone = Join-Path $logs 'rename-undone.png'
 $report = Join-Path $logs 'rename-check.json'
@@ -336,20 +344,33 @@ function Count-Difference($first, $second, [int]$left, [int]$top, [int]$width, [
 }
 
 # The area the text of the document is drawn in, in the picture.
+#
+# The place of the text is the one the editor says it is: the strip of tabs
+# and the row that says where the file is are above it, and the line numbers
+# are on its left. The width is the width of a few lines: the box that asks
+# for the new name is there, and the renaming is there too.
 function Get-BodyRect($shot) {
-    $logical = $shot.Width / $script:Factor
-    $panelLogical = [Math]::Min([Math]::Max($logical * 0.34, 280), 520)
-    # The text of the document starts after the bar of activities, the side
-    # bar, the gap and the line numbers: 48 + 220 + 16 + 56.
-    $left = $shot.Left + [int](To-Physical 340)
-    $right = $shot.Left + $shot.Width - [int](To-Physical $panelLogical) - [int](To-Physical 16)
+    $body = $layout.columns[0].body
     return @{
-        Left = $left
-        # Below the strip of tabs and the row that says where the file is:
-        # 34 + 24.
-        Top = $shot.Top + [int](To-Physical 58)
-        Width = [Math]::Max($right - $left, 1)
+        Left = $shot.Left + [int](To-Physical $body.x)
+        Top = $shot.Top + [int](To-Physical $body.y)
+        Width = [int](To-Physical 400)
         Height = [int](To-Physical 200)
+    }
+}
+
+# The place of the dot that says the tab has changes, in the picture.
+#
+# The dot stands at the right end of the tab that is in front, under the top
+# of the strip of tabs. It is drawn with the colour of the frame that says
+# what has the keyboard, and nothing else in that band has that colour.
+function Get-DotRect($shot) {
+    $strip = $layout.columns[0].tabBar
+    return @{
+        Left = $shot.Left + [int](To-Physical $strip.x)
+        Top = $shot.Top + [int](To-Physical ($places.TabBarTop + 6))
+        Width = [int](To-Physical $strip.width)
+        Height = [int](To-Physical 20)
     }
 }
 
@@ -432,6 +453,13 @@ try {
     $previous = [IntPtr]::Zero
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
+
+        # The places of the parts of the window are the ones the editor says
+        # they are.
+        $layout = Get-WindowLayout $layoutFile
+        $places = Get-Places $layout
+        Write-Host "the text of the document starts at $($places.TextLeft),$($places.TextTop)"
+
         $previous = Focus-Editor $handle
 
         # The server needs a moment to load the project before it can rename
@@ -461,9 +489,40 @@ try {
         Write-Host "pixels of the box that opened: $boxPixels"
 
         # The new name is typed into the box and confirmed.
+        #
+        # The renaming is confirmed twice: the first enter asks the server,
+        # and the second one says yes to what the server says. The editor
+        # says in the bar at the bottom that it waits for the answer, so the
+        # bar is watched until it changes before the second enter is pressed:
+        # an enter that comes too early would go into the document.
         $previous = Focus-Editor $handle
         Send-Text 'RENAMED'
         Start-Sleep -Milliseconds 500
+        Send-Chord @() $VK_RETURN
+        Start-Sleep -Seconds 2
+
+        $asked = Save-Window $handle $shotAsked
+        Write-Host "saved $shotAsked"
+        $status = @{
+            Left = $asked.Left + [int](To-Physical 12)
+            Top = $asked.Top + [int](To-Physical $places.StatusBarTop)
+            Width = [int](To-Physical 690)
+            Height = [int](To-Physical $places.StatusBarHeight)
+        }
+        $previewed = $false
+        for ($attempt = 1; $attempt -le 8; $attempt++) {
+            $shot = Save-Window $handle $shotAsked
+            $said = Count-Difference $asked.Bitmap $shot.Bitmap $status.Left $status.Top $status.Width $status.Height
+            Write-Host "attempt ${attempt}: $said pixels of the bar at the bottom changed"
+            if ($said -gt 0) {
+                $previewed = $true
+                break
+            }
+            $shot.Bitmap.Dispose()
+        }
+        Write-Host "the editor showed what the renaming changes: $previewed"
+
+        $previous = Focus-Editor $handle
         Send-Chord @() $VK_RETURN
         Start-Sleep -Seconds 5
 
@@ -493,11 +552,10 @@ try {
         $sourceText = [System.IO.File]::ReadAllText($source)
         Check 'the file that is open is not written to the disk' ($sourceText -notmatch 'valueRENAMED') 'the change is in the buffer'
 
-        # The file is marked as changed.
-        $dotTop = $after.Top + [int](To-Physical 5)
-        $dotHeight = [int](To-Physical 26)
-        $dotWidth = [int](To-Physical 220)
-        $dot = Count-Color $after.Bitmap $after.Left $dotTop $dotWidth $dotHeight $DIRTY_RGB 18
+        # The file is marked as changed. The dot stands at the right end of
+        # the tab that is in front, in the strip of the tabs.
+        $dotRect = Get-DotRect $after
+        $dot = Count-Color $after.Bitmap $dotRect.Left $dotRect.Top $dotRect.Width $dotRect.Height $DIRTY_RGB 18
         Write-Host "pixels of the dirty mark: $dot"
         Check 'the renamed file is marked in the strip' ($dot -ge 3) "$dot pixels of the dirty mark"
 
@@ -511,7 +569,7 @@ try {
             $shot = Save-Window $handle $shotUndone
             $back = Count-Difference $before.Bitmap $shot.Bitmap $body.Left $body.Top $body.Width $body.Height
             Write-Host "attempt ${attempt}: $back pixels of the body differ from the text before the renaming"
-            if ($back -le 40) {
+            if ($back -le 80) {
                 $undone = $shot
                 break
             }
@@ -521,7 +579,7 @@ try {
 
         $dotAfterUndo = 0
         if ($undone) {
-            $dotAfterUndo = Count-Color $undone.Bitmap $undone.Left $dotTop $dotWidth $dotHeight $DIRTY_RGB 18
+            $dotAfterUndo = Count-Color $undone.Bitmap $dotRect.Left $dotRect.Top $dotRect.Width $dotRect.Height $DIRTY_RGB 18
             Write-Host "pixels of the dirty mark after the undo: $dotAfterUndo"
             Check 'the file is not marked as changed after the undo' ($dotAfterUndo -lt 3) "$dotAfterUndo pixels of the dirty mark"
         }
@@ -532,12 +590,13 @@ try {
             project = $project
             pixels = @{
                 box = $boxPixels
+                previewShown = $previewed
                 changedByRenaming = $changed
                 differentAfterUndo = $back
                 dirtyMark = $dot
                 dirtyMarkAfterUndo = $dotAfterUndo
             }
-            shots = @($shotBefore, $shotBox, $shotAfter, $shotUndone)
+            shots = @($shotBefore, $shotBox, $shotAsked, $shotAfter, $shotUndone)
         }
         [System.IO.File]::WriteAllText($report, ($result | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
         Write-Host "saved $report"

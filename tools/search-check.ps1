@@ -35,6 +35,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -55,6 +62,7 @@ $shotPanel = Join-Path $logs 'search-panel.png'
 $shotFound = Join-Path $logs 'search-found.png'
 $shotCase = Join-Path $logs 'search-case.png'
 $shotOpened = Join-Path $logs 'search-opened.png'
+$shotClosed = Join-Path $logs 'search-closed.png'
 $shotEmpty = Join-Path $logs 'search-empty.png'
 $shotReplace = Join-Path $logs 'search-replace.png'
 $shotUndone = Join-Path $logs 'search-undone.png'
@@ -144,46 +152,28 @@ $VK_C = 0x43
 # colour. The theme is the one the check writes into the settings of the
 # editor, so the colours do not depend on the theme of the person who runs
 # the check.
-$GROUND_RGB = @(14, 16, 21)     # the ground of the panel, panel.background
-$TYPED_RGB = @(219, 227, 240)   # the word that is written in the box, list.foreground
-$PLACE_RGB = @(219, 227, 240)   # the places that were found, list.foreground
-$BODY_RGB = @(3, 3, 4)          # the ground of the document, editor.background
-$STATUS_RGB = @(199, 209, 230)  # the text of the status bar, statusBar.foreground
-$BOX_RGB = @(26, 31, 41)        # the ground of the box of the replacement, codeweaver.list.background
-$ACCENT_RGB = @(77, 148, 245)   # the button of the case that is on, focusBorder
-
-# The places of the panel and of the window, in the pixels of the window.
 #
-# The box the word is written in is at the top; the list of the places is
-# under it; the document is in the middle of the window; the status line is
-# under the heading.
-$BOX_X = 16
-$BOX_Y = 16
-$BOX_WIDTH = 640
-$BOX_HEIGHT = 40
-# The buttons that turn the rules of the search on and off, next to the box
-# the word is written in.
-$TOGGLE_X = 664
-$TOGGLE_Y = 16
-$TOGGLE_WIDTH = 34
-$TOGGLE_HEIGHT = 40
-$LIST_X = 16
-$LIST_Y = 90
-$LIST_WIDTH = 1120
-$LIST_HEIGHT = 560
-# The text of the document starts after the bar of activities, the side bar,
-# the gap and the line numbers: 48 + 220 + 16 + 56. It is below the strip of
-# tabs and the row that says where the file is: 34 + 24.
-$BODY_X = 340
-$BODY_Y = 58
-$BODY_WIDTH = 540
-$BODY_HEIGHT = 560
-# The status bar is at the bottom of the window, and its text starts 12 pixels
-# from the left.
-$STATUS_X = 12
-$STATUS_BAR_HEIGHT = 24
-$STATUS_WIDTH = 700
-$STATUS_HEIGHT = 22
+# The tolerance of a colour is small: the panel, the window, the map of the
+# file and the box of a text are all within six of each other, and a colour
+# that is looked for with a big tolerance is found in all of them.
+$SIDEBAR_RGB = @(5, 5, 6)        # the ground of the side bar, sideBar.background
+$BODY_RGB = @(3, 3, 4)           # the ground of the document, editor.background
+$MIDDLE_RGB = @(115, 125, 145)   # the text in the middle of the status bar, codeweaver.text.faint
+
+# The places of the parts of the window, in the pixels of the window.
+#
+# The search lives in the side bar, not over the window: the side bar is on
+# the left, under the bar of activities, and the title of the section is at
+# the top of it.
+$SIDEBAR_TITLE = 28
+# The height of one row of the side bar.
+$ROW_HEIGHT = 22
+# The width of the area of the document that is looked at.
+$BODY_WIDTH = 500
+$BODY_HEIGHT = 300
+# The middle of the status bar, where the editor says what it is doing.
+$STATUS_LEFT = 36
+$STATUS_WIDTH = 664
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -353,6 +343,50 @@ function Count-In($shot, [int]$left, [int]$top, [int]$width, [int]$height, [int[
     return Count-Color $shot.Bitmap ($shot.Left + $left) ($shot.Top + $top) $width $height $rgb $tolerance
 }
 
+# The number of pixels that are different in two pictures, in one area.
+function Count-Difference($first, $second, [int]$left, [int]$top, [int]$width, [int]$height) {
+    $count = 0
+    $maxX = [Math]::Min($first.Width, $second.Width)
+    $maxY = [Math]::Min($first.Height, $second.Height)
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $maxY) { continue }
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $maxX) { continue }
+            $a = $first.GetPixel($x, $y)
+            $b = $second.GetPixel($x, $y)
+            if ($a.R -ne $b.R -or $a.G -ne $b.G -or $a.B -ne $b.B) { $count++ }
+        }
+    }
+    return $count
+}
+
+# The number of rows of text in an area: how many lines are written in it.
+#
+# A row is a band of pixels that are not the ground of the area. The rows of
+# the side bar are twenty-two high and the text of a row is eighteen, so the
+# rows are told apart by the ground between them.
+function Count-InkRows($picture, [int]$left, [int]$top, [int]$width, [int]$height, [int[]]$ground, [int]$tolerance) {
+    $rows = 0
+    $inRow = $false
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+        $ink = $false
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+            $pixel = $picture.GetPixel($x, $y)
+            if ([Math]::Abs($pixel.R - $ground[0]) -gt $tolerance -or
+                [Math]::Abs($pixel.G - $ground[1]) -gt $tolerance -or
+                [Math]::Abs($pixel.B - $ground[2]) -gt $tolerance) {
+                $ink = $true
+                break
+            }
+        }
+        if ($ink -and -not $inRow) { $rows++; $inRow = $true }
+        if (-not $ink) { $inRow = $false }
+    }
+    return $rows
+}
+
 function Start-Editor([string[]]$arguments) {
     Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
@@ -433,10 +467,34 @@ try {
     $previous = [IntPtr]::Zero
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
+
+        # The places of the parts of the window are the ones the editor says
+        # they are.
+        $layout = Get-WindowLayout $layoutFile
+        $places = Get-Places $layout
+
+        # The search lives in the side bar: it is under the bar of
+        # activities, and the title of the section is at the top of it.
+        $sideLeft = To-Screen ($places.SidebarLeft + 2)
+        $sideTop = To-Screen ($places.MenuBarHeight + $SIDEBAR_TITLE)
+        $sideWidth = To-Screen ($places.SidebarWidth - 4)
+        $sideHeight = To-Screen ($places.ClientHeight - $places.MenuBarHeight - $SIDEBAR_TITLE - $places.StatusBarHeight)
+        # The text of the document.
+        $bodyLeft = To-Screen $places.TextLeft
+        $bodyTop = To-Screen $places.TextTop
+        $bodyWidth = To-Screen $BODY_WIDTH
+        $bodyHeight = To-Screen $BODY_HEIGHT
+        # The middle of the status bar, where the editor says what it is
+        # doing inside.
+        $statusLeft = To-Screen $STATUS_LEFT
+        $statusTop = To-Screen $places.StatusBarTop
+        $statusWidth = To-Screen $STATUS_WIDTH
+        $statusHeight = To-Screen $places.StatusBarHeight
+
         $previous = Focus-Editor $handle
         Start-Sleep -Seconds 2
 
-        # Ctrl+Shift+F opens the panel of the search.
+        # Ctrl+Shift+F opens the search in the side bar.
         $previous = Focus-Editor $handle
         Send-Chord @($VK_CONTROL, $VK_SHIFT) $VK_F
         Start-Sleep -Seconds 3
@@ -444,85 +502,95 @@ try {
         $panel = Save-Window $handle $shotPanel
         Write-Host "saved $shotPanel"
 
-        # The places of the panel, in the pixels of the screen.
-        $boxLeft = To-Screen $BOX_X
-        $boxTop = To-Screen $BOX_Y
-        $boxWidth = To-Screen $BOX_WIDTH
-        $boxHeight = To-Screen $BOX_HEIGHT
-        $listLeft = To-Screen $LIST_X
-        $listTop = To-Screen $LIST_Y
-        $listWidth = To-Screen $LIST_WIDTH
-        $listHeight = To-Screen $LIST_HEIGHT
-        $bodyLeft = To-Screen $BODY_X
-        $bodyTop = To-Screen $BODY_Y
-        $bodyWidth = To-Screen $BODY_WIDTH
-        $bodyHeight = To-Screen $BODY_HEIGHT
-        $statusLeft = To-Screen $STATUS_X
-        $statusTop = To-Screen ($panel.Height / $script:Scale - $STATUS_BAR_HEIGHT)
-        $statusWidth = To-Screen $STATUS_WIDTH
-        $statusHeight = To-Screen $STATUS_HEIGHT
+        $rows = Count-InkRows $panel.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        Write-Host "rows of text in the side bar: $rows"
+        Check 'the search opens in the side bar' ($rows -ge 1) "$rows rows of text in the side bar"
 
-        $ground = Count-In $panel 0 0 $panel.Width $panel.Height $GROUND_RGB 3
-        Write-Host "pixels of the ground of the panel: $ground"
-        Check 'the panel covers the window' ($ground -gt 100000) "$ground pixels of the ground"
-
-        # The word is typed into the box of the panel.
+        # The word is typed into the box of the search: the side bar shows
+        # it, and the document behind it is not touched.
         $previous = Focus-Editor $handle
         Send-Word 'needle'
         Start-Sleep -Seconds 2
 
         $typedShot = Save-Window $handle $shotPanel
         Write-Host "saved $shotPanel"
-        $typed = Count-In $typedShot $boxLeft $boxTop $boxWidth $boxHeight $TYPED_RGB 10
-        Write-Host "pixels of the word in the box: $typed"
-        Check 'the word goes into the box of the panel' ($typed -gt 15) "$typed pixels of the word"
+        $typed = Count-Difference $panel.Bitmap $typedShot.Bitmap `
+            ($panel.Left + $sideLeft) ($panel.Top + $sideTop) $sideWidth (To-Screen $ROW_HEIGHT)
+        $documentBefore = Count-In $panel $bodyLeft $bodyTop $bodyWidth $bodyHeight $BODY_RGB 3
+        $documentTyped = Count-In $typedShot $bodyLeft $bodyTop $bodyWidth $bodyHeight $BODY_RGB 3
+        Write-Host "pixels of the first row of the side bar that changed: $typed"
+        Write-Host "pixels of the document: $documentBefore before, $documentTyped after"
+        Check 'the word goes into the box of the search' `
+            ($typed -gt 20 -and $documentTyped -ge ($documentBefore - 50)) `
+            "$typed pixels of the first row of the side bar changed"
 
-        # The enter key starts the search.
+        # The enter key starts the search: the places are listed in the side
+        # bar, one row for every file and one for every place in it.
         $previous = Focus-Editor $handle
         Send-Key $VK_RETURN
         Start-Sleep -Seconds 4
 
         $found = Save-Window $handle $shotFound
         Write-Host "saved $shotFound"
-        $places = Count-In $found $listLeft $listTop $listWidth $listHeight $PLACE_RGB 14
-        Write-Host "pixels of the places that were found: $places"
-        Check 'the places of the word are listed' ($places -gt 40) "$places pixels of the places"
+        $foundRows = Count-InkRows $found.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $foundResults = $foundRows - 1
+        Write-Host "rows of results in the side bar: $foundResults"
+        Check 'the places of the word are listed' ($foundResults -ge 4) "$foundResults rows of results in the side bar"
 
-        # Alt+C turns the rule of the case on: the button that turns it on
-        # is drawn in the colour of the caret when it is on.
-        $caseOff = Count-In $found (To-Screen $TOGGLE_X) (To-Screen $TOGGLE_Y) (To-Screen $TOGGLE_WIDTH) (To-Screen $TOGGLE_HEIGHT) $ACCENT_RGB 14
-        Write-Host "pixels of the button of the case: $caseOff before"
+        # Alt+C turns the rule of the case on: the file that has the word in
+        # another case is not found any more, and the side bar says which
+        # rule is in force.
         $previous = Focus-Editor $handle
         Send-Chord @($VK_ALT) $VK_C
         Start-Sleep -Seconds 4
 
         $caseShot = Save-Window $handle $shotCase
         Write-Host "saved $shotCase"
-        $caseOn = Count-In $caseShot (To-Screen $TOGGLE_X) (To-Screen $TOGGLE_Y) (To-Screen $TOGGLE_WIDTH) (To-Screen $TOGGLE_HEIGHT) $ACCENT_RGB 14
-        Write-Host "pixels of the button of the case: $caseOff before, $caseOn after"
-        Check 'the rule of the case can be turned on' ($caseOn -gt 20 -and $caseOff -lt 5) `
-            "$caseOn pixels after, $caseOff before"
+        $caseRows = Count-InkRows $caseShot.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $caseResults = $caseRows - 1
+        Write-Host "rows of results after the rule of the case was turned on: $caseResults"
+        Check 'the rule of the case can be turned on' `
+            ($caseResults -lt $foundResults -and $caseResults -ge 2) `
+            "$caseResults rows of results, there were $foundResults"
 
-        # The enter key opens the place that is picked.
+        # The enter key opens the place that is picked. The search stays in
+        # the side bar: the document is in front again, and the editor says
+        # what it opened.
         $previous = Focus-Editor $handle
         Send-Key $VK_RETURN
         Start-Sleep -Seconds 3
 
         $opened = Save-Window $handle $shotOpened
         Write-Host "saved $shotOpened"
-        $openedGround = Count-In $opened 0 0 $opened.Width $opened.Height $GROUND_RGB 3
-        Write-Host "pixels of the ground after the panel is closed: $openedGround"
-        Check 'the panel goes away when the place is opened' ($openedGround -lt 10000) "$openedGround pixels of the ground"
+        $openedRows = Count-InkRows $opened.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $openedResults = $openedRows - 1
+        Write-Host "rows of results after the place was opened: $openedResults"
+        Check 'the side bar still shows the results after the place is opened' `
+            ($openedResults -ge 2) "$openedResults rows of results in the side bar"
 
         $document = Count-In $opened $bodyLeft $bodyTop $bodyWidth $bodyHeight $BODY_RGB 3
         Write-Host "pixels of the document: $document"
         Check 'the document is there again' ($document -gt 10000) "$document pixels of the document"
 
-        $said = Count-In $opened $statusLeft $statusTop $statusWidth $statusHeight $STATUS_RGB 10
-        Write-Host "pixels of the status line: $said"
-        Check 'the editor says what it opened' ($said -gt 15) "$said pixels of the status line"
+        $said = Count-In $opened $statusLeft $statusTop $statusWidth $statusHeight $MIDDLE_RGB 8
+        Write-Host "pixels of the middle of the status bar: $said"
+        Check 'the editor says what it opened' ($said -gt 15) "$said pixels of the middle of the status bar"
 
-        # The panel is opened again, and the word that is only in the build
+        # The escape key closes the search: the side bar shows the results
+        # without the row of the search itself.
+        $previous = Focus-Editor $handle
+        Send-Key $VK_ESCAPE
+        Start-Sleep -Seconds 2
+
+        $closed = Save-Window $handle $shotClosed
+        Write-Host "saved $shotClosed"
+        $closedRows = Count-InkRows $closed.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        Write-Host "rows of text in the side bar after the escape: $closedRows"
+        Check 'the escape key closes the search' `
+            ($closedRows -eq ($openedRows - 1)) `
+            "$closedRows rows of text in the side bar, there were $openedRows"
+
+        # The search opens again, and the word that is only in the build
         # products is looked for: the search must not find it.
         $previous = Focus-Editor $handle
         Send-Chord @($VK_CONTROL, $VK_SHIFT) $VK_F
@@ -535,32 +603,29 @@ try {
 
         $empty = Save-Window $handle $shotEmpty
         Write-Host "saved $shotEmpty"
-        $none = Count-In $empty $listLeft $listTop $listWidth $listHeight $PLACE_RGB 14
-        Write-Host "pixels of the places of the word that is only in the build products: $none"
-        Check 'the build products are not searched' ($none -lt 15) "$none pixels of the places"
+        $emptyRows = Count-InkRows $empty.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $emptyResults = $emptyRows - 1
+        Write-Host "rows of results for the word that is only in the build products: $emptyResults"
+        Check 'the build products are not searched' ($emptyResults -le 0) "$emptyResults rows of results in the side bar"
 
-        # The escape key closes the panel.
+        # The search is closed again: the replace opens a search of its own.
         $previous = Focus-Editor $handle
         Send-Key $VK_ESCAPE
         Start-Sleep -Seconds 2
 
-        $closed = Save-Window $handle $shotEmpty
-        Write-Host "saved $shotEmpty"
-        $closedGround = Count-In $closed 0 0 $closed.Width $closed.Height $GROUND_RGB 3
-        Write-Host "pixels of the ground after the escape: $closedGround"
-        Check 'the escape key closes the panel' ($closedGround -lt 10000) "$closedGround pixels of the ground"
-
-        # Ctrl+Shift+H opens the panel to replace as well as to find.
+        # Ctrl+Shift+H opens the search to replace as well as to find.
         $previous = Focus-Editor $handle
         Send-Chord @($VK_CONTROL, $VK_SHIFT) $VK_H
         Start-Sleep -Seconds 3
 
         $replaceShot = Save-Window $handle $shotReplace
         Write-Host "saved $shotReplace"
-        $replaceTop = To-Screen ($BOX_Y + $BOX_HEIGHT + 8)
-        $replaceBox = Count-In $replaceShot $boxLeft $replaceTop $boxWidth $boxHeight $BOX_RGB 6
-        Write-Host "pixels of the box of the replacement: $replaceBox"
-        Check 'the panel has a box for the replacement' ($replaceBox -gt 500) "$replaceBox pixels of the box"
+        $replaceSaid = Count-Difference $empty.Bitmap $replaceShot.Bitmap `
+            ($replaceShot.Left + $statusLeft) ($replaceShot.Top + $statusTop) $statusWidth $statusHeight
+        Write-Host "pixels of the middle of the status bar that changed: $replaceSaid"
+        Check 'the search can replace as well as find' `
+            ($replaceSaid -gt 0) `
+            "$replaceSaid pixels of the middle of the status bar changed"
 
         # The word is written again, the search runs, and then the
         # replacement is written in the box of the replacement.
@@ -569,11 +634,24 @@ try {
         Send-Word 'needle'
         Send-Key $VK_RETURN
         Start-Sleep -Seconds 4
+
+        # The focus is on the list of the results when the search is done,
+        # and one tab takes it to the box of the replacement. A second tab
+        # would take it back to the box of the search.
         $previous = Focus-Editor $handle
-        Send-Key $VK_TAB
         Send-Key $VK_TAB
         Send-Word 'pin'
         Send-Key $VK_RETURN
+        Start-Sleep -Seconds 2
+
+        # The replacement is confirmed once for every place that is changed,
+        # and once more to write it to the disk. There are three places: the
+        # file that is open, the file in the other folder, and the file that
+        # has the word in another case.
+        for ($i = 0; $i -lt 4; $i++) {
+            Send-Key $VK_RETURN
+            Start-Sleep -Milliseconds 500
+        }
         Start-Sleep -Seconds 5
 
         # The file that is not open in the editor goes to disk.
@@ -602,21 +680,22 @@ try {
             checks = $script:checks
             project = $project
             pixels = @{
-                ground = $ground
+                rowsOfTheSideBar = $rows
                 word = $typed
-                places = $places
-                caseButtonBefore = $caseOff
-                caseButtonAfter = $caseOn
-                groundAfterOpen = $openedGround
+                documentBefore = $documentBefore
+                documentAfterTheWord = $documentTyped
+                results = $foundResults
+                resultsWithTheRuleOfTheCase = $caseResults
+                resultsAfterThePlaceWasOpened = $openedResults
                 document = $document
                 status = $said
-                placesOfTheHiddenWord = $none
-                groundAfterEscape = $closedGround
-                replaceBox = $replaceBox
+                resultsOfTheHiddenWord = $emptyResults
+                rowsAfterTheEscape = $closedRows
+                replace = $replaceSaid
                 documentAfterUndo = $undone
             }
             replaced = $onDisk
-            shots = @($shotPanel, $shotFound, $shotCase, $shotOpened, $shotEmpty, $shotReplace, $shotUndone)
+            shots = @($shotPanel, $shotFound, $shotCase, $shotOpened, $shotClosed, $shotEmpty, $shotReplace, $shotUndone)
         }
         [System.IO.File]::WriteAllText($report, ($result | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
         Write-Host "saved $report"

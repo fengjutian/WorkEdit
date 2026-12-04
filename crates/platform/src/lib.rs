@@ -596,6 +596,11 @@ pub struct NativeApplication {
     market_box: Option<MarketBox>,
     /// The markets that are being read, when there are some.
     loading_market: Option<LoadingMarket>,
+    /// The layout that was written out last, when somebody asked for it.
+    ///
+    /// It is a cell, so that the layout can be written out without the whole
+    /// application being made mutable for it.
+    layout_written: std::cell::RefCell<Option<String>>,
     /// The box that asks for the path of the folder to add to the workspace.
     ///
     /// The path is a text, so the box is the one that asks for a name.
@@ -1253,6 +1258,7 @@ impl NativeApplication {
             extension_pick_box: None,
             market_box: None,
             loading_market: None,
+            layout_written: std::cell::RefCell::new(None),
             add_folder_box: None,
             remove_root_box: None,
             detector,
@@ -3285,7 +3291,7 @@ impl NativeApplication {
                 let count = items.len();
                 self.market_box = Some(MarketBox::new(items));
                 let mut status = format!(
-                    "市场里有 {count} 个扩展，挑一个装上，回车确认，Esc 取消"
+                    "市场里有 {count} 个扩展，挑一个装上，回车确认，Esc 取消（打几个字可以筛）"
                 );
                 if !said.is_empty() {
                     status = format!("{status}（有 {} 条没读出来）", said.len());
@@ -3532,6 +3538,14 @@ impl NativeApplication {
             }
             Key::Named(NamedKey::ArrowDown) => box_.select_next(),
             Key::Named(NamedKey::ArrowUp) => box_.select_previous(),
+            Key::Named(NamedKey::Backspace) => box_.forget_the_last(),
+            Key::Character(character) => {
+                // What is written narrows the list down: a market may have a
+                // hundred extensions in it.
+                if let Some(character) = character.as_ref().chars().next() {
+                    box_.look_for(character);
+                }
+            }
             Key::Named(NamedKey::Enter) => {
                 let Some(item) = box_.selected_item().cloned() else {
                     self.status = Some("市场里没有扩展".to_owned());
@@ -8130,7 +8144,7 @@ impl NativeApplication {
         } else {
             0.0
         };
-        WindowLayout::custom(
+        let layout = WindowLayout::custom(
             size,
             bottom,
             self.sidebar.is_open() && !self.zen_mode,
@@ -8141,7 +8155,38 @@ impl NativeApplication {
             &self.split_ratios,
             self.zen_mode,
             self.centered_layout,
-        )
+        );
+        self.write_the_layout_out(&layout);
+        layout
+    }
+
+    /// Writes the layout out, when somebody asked for it.
+    ///
+    /// The checks under `tools/` count pixels in the window, and they have to
+    /// know where the parts of the window are. The numbers are written down
+    /// once here, and the checks read them: a number that is written down
+    /// twice goes wrong, and the menu bar was thirty pixels tall in the
+    /// editor and nothing at all in the checks.
+    ///
+    /// The file is written when the layout changes and not on every frame.
+    fn write_the_layout_out(&self, layout: &WindowLayout) {
+        let Some(path) = std::env::var_os("CODEWEAVER_LAYOUT_FILE") else {
+            return;
+        };
+        let text = layout.as_json().to_string();
+        if self.layout_written.borrow().as_deref() == Some(text.as_str()) {
+            return;
+        }
+        let path = PathBuf::from(path);
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        if std::fs::write(&path, &text).is_ok() {
+            // The file is written with the state of the editor behind it: the
+            // state is a cell, so that the layout can be written without the
+            // application being made mutable for it.
+            *self.layout_written.borrow_mut() = Some(text);
+        }
     }
 
     /// The numbers that are drawn on the activities.
@@ -15288,7 +15333,7 @@ fn push_market_box(
         return;
     };
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
-    let items = box_.items();
+    let items = box_.visible();
     let rect = market_box_rect(body, items.len());
 
     scene.push_quad(rect, theme.window.list_background, viewport);
@@ -15317,6 +15362,45 @@ fn push_market_box(
             family: TextFamily::SansSerif,
         },
     );
+    // What is being looked for, right after the question: it is what narrows
+    // the list down, and it has to be seen while it is being written.
+    if !box_.filter().is_empty() {
+        scene.push_text(
+            box_.filter().to_owned(),
+            Rect::new(
+                rect.origin.x + 18.0 + label_width,
+                rect.origin.y + 11.0,
+                rect.size.width - 40.0 - label_width,
+                20.0,
+            ),
+            TextStyle {
+                clip: viewport,
+                color: theme.window.list_foreground,
+                font_size: 13.0,
+                line_height: 20.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+        // How many of them are left: a person who filtered for something and
+        // sees nothing should know that there is nothing, not that the
+        // market is empty.
+        scene.push_text(
+            format!("（{} / {}）", items.len(), box_.items().len()),
+            Rect::new(
+                rect.origin.x + 24.0 + label_width,
+                rect.origin.y + 11.0,
+                rect.size.width - 40.0 - label_width,
+                20.0,
+            ),
+            TextStyle {
+                clip: viewport,
+                color: theme.window.text_faint,
+                font_size: 11.0,
+                line_height: 20.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+    }
 
     for (index, item) in items.iter().enumerate() {
         let y = rect.origin.y + 38.0 + index as f32 * MARKET_ROW_HEIGHT;
@@ -16374,6 +16458,30 @@ mod tests {
             Some(market.display().to_string().as_str()),
             "the market of the extension is remembered"
         );
+    }
+
+    #[test]
+    fn writing_in_the_market_narrows_the_list_down() {
+        let mut app = an_editor_with_a_market("market-filter");
+        assert!(app.run_named_command("extension.market"));
+        wait_for_the_market(&mut app);
+
+        let box_ = app.market_box.as_ref().expect("the box lists the market");
+        assert_eq!(box_.items().len(), 1);
+        assert_eq!(box_.visible().len(), 1);
+
+        // Writing something that is not there leaves nothing to pick.
+        app.handle_extension_box_key(&character("z"), None);
+        let box_ = app.market_box.as_ref().expect("the box is still open");
+        assert_eq!(box_.filter(), "z");
+        assert_eq!(box_.visible().len(), 0);
+        assert!(box_.selected_item().is_none(), "there is nothing to pick");
+
+        // Taking it away brings the list back.
+        app.handle_extension_box_key(&named(NamedKey::Backspace), None);
+        let box_ = app.market_box.as_ref().expect("the box is still open");
+        assert_eq!(box_.filter(), "");
+        assert_eq!(box_.visible().len(), 1);
     }
 
     #[test]

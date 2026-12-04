@@ -492,6 +492,33 @@ pub const TITLE_HEIGHT: f32 = 28.0;
 mod tests {
     use super::*;
 
+    /// The layout is written out for the checks under `tools/`.
+    ///
+    /// The numbers are the ones the window really uses: the menu bar is
+    /// thirty pixels tall, the text of the document starts below the tabs and
+    /// the row that says where the file is.
+    #[test]
+    fn the_layout_is_written_out_as_the_numbers_the_window_uses() {
+        let layout = WindowLayout::of(Size::new(1200.0, 800.0), 0.0, true, &Shape::leaf());
+        let numbers = layout.as_json();
+
+        assert_eq!(numbers["clientWidth"], 1200.0);
+        assert_eq!(numbers["clientHeight"], 800.0);
+        assert_eq!(numbers["menuBarHeight"], MENU_BAR_HEIGHT);
+        assert_eq!(numbers["tabBarHeight"], TAB_BAR_HEIGHT);
+        assert_eq!(numbers["gutterWidth"], GUTTER_WIDTH);
+        assert_eq!(numbers["statusBarHeight"], STATUS_BAR_HEIGHT);
+        assert_eq!(numbers["tabBarTop"], MENU_BAR_HEIGHT);
+        // The text of the document starts below the tabs and the row that
+        // says where the file is, and to the right of the line numbers.
+        assert_eq!(numbers["textTop"], MENU_BAR_HEIGHT + TAB_BAR_HEIGHT + breadcrumbs::HEIGHT);
+        assert_eq!(numbers["textLeft"], ACTIVITY_BAR_WIDTH + SIDEBAR_WIDTH + GAP + GUTTER_WIDTH);
+        assert_eq!(numbers["statusBarTop"], 800.0 - STATUS_BAR_HEIGHT);
+        // The map of the document is on the right of the text.
+        let minimap = numbers["minimap"].as_object().expect("there is a map");
+        assert_eq!(minimap["width"], 90.0);
+    }
+
     #[test]
     fn custom_split_ratio_changes_the_two_column_widths() {
         let layout = WindowLayout::custom(

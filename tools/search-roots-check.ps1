@@ -26,6 +26,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -125,22 +132,25 @@ $VK_F = 0x46
 # colour. The theme is the one the check writes into the settings of the
 # editor, so the colours do not depend on the theme of the person who runs
 # the check.
-$GROUND_RGB = @(14, 16, 21)    # the ground of the panel, panel.background
-$TYPED_RGB = @(219, 227, 240)  # the word that is written in the box, list.foreground
-$PLACE_RGB = @(219, 227, 240)  # the place of a result, list.foreground
+#
+# The tolerance of a colour is small: the panel, the window, the map of the
+# file and the box of a text are all within six of each other, and a colour
+# that is looked for with a big tolerance is found in all of them.
+$SIDEBAR_RGB = @(5, 5, 6)         # the ground of the side bar, sideBar.background
+$MIDDLE_RGB = @(115, 125, 145)   # the text in the middle of the status bar, codeweaver.text.faint
 
-# The places of the panel of the search, in the pixels of the window.
-$BOX_X = 16
-$BOX_Y = 16
-$BOX_WIDTH = 640
-$BOX_HEIGHT = 40
-# The list of the places is under the line that says what the search found.
-$LIST_X = 16
-$LIST_Y = 90
-# The column that says where the place is.
-$PLACE_WIDTH = 300
-# One row of the list is 22 high.
+# The places of the parts of the window, in the pixels of the window.
+#
+# The search lives in the side bar, not over the window: the side bar is on
+# the left, under the bar of activities, and the title of the section is at
+# the top of it.
+$SIDEBAR_TITLE = 28
+# The height of one row of the side bar.
 $ROW_HEIGHT = 22
+# The middle of the status bar, where the editor says what it is doing
+# inside.
+$STATUS_LEFT = 36
+$STATUS_WIDTH = 664
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -289,6 +299,69 @@ function Count-In($shot, [int]$left, [int]$top, [int]$width, [int]$height, [int[
     return Count-Color $shot.Bitmap ($shot.Left + $left) ($shot.Top + $top) $width $height $rgb $tolerance
 }
 
+# The number of pixels that are different in two pictures, in one area.
+function Count-Difference($first, $second, [int]$left, [int]$top, [int]$width, [int]$height) {
+    $count = 0
+    $maxX = [Math]::Min($first.Width, $second.Width)
+    $maxY = [Math]::Min($first.Height, $second.Height)
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $maxY) { continue }
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $maxX) { continue }
+            $a = $first.GetPixel($x, $y)
+            $b = $second.GetPixel($x, $y)
+            if ($a.R -ne $b.R -or $a.G -ne $b.G -or $a.B -ne $b.B) { $count++ }
+        }
+    }
+    return $count
+}
+
+# The pixels of an area that are not the ground of the area: the ink of the
+# text.
+function Count-Ink($picture, [int]$left, [int]$top, [int]$width, [int]$height, [int[]]$ground, [int]$tolerance) {
+    $count = 0
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+            $pixel = $picture.GetPixel($x, $y)
+            if ([Math]::Abs($pixel.R - $ground[0]) -gt $tolerance -or
+                [Math]::Abs($pixel.G - $ground[1]) -gt $tolerance -or
+                [Math]::Abs($pixel.B - $ground[2]) -gt $tolerance) {
+                $count++
+            }
+        }
+    }
+    return $count
+}
+
+# The number of rows of text in an area: how many lines are written in it.
+#
+# A row is a band of pixels that are not the ground of the area. The rows of
+# the side bar are twenty-two high and the text of a row is eighteen, so the
+# rows are told apart by the ground between them.
+function Count-InkRows($picture, [int]$left, [int]$top, [int]$width, [int]$height, [int[]]$ground, [int]$tolerance) {
+    $rows = 0
+    $inRow = $false
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+        $ink = $false
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+            $pixel = $picture.GetPixel($x, $y)
+            if ([Math]::Abs($pixel.R - $ground[0]) -gt $tolerance -or
+                [Math]::Abs($pixel.G - $ground[1]) -gt $tolerance -or
+                [Math]::Abs($pixel.B - $ground[2]) -gt $tolerance) {
+                $ink = $true
+                break
+            }
+        }
+        if ($ink -and -not $inRow) { $rows++; $inRow = $true }
+        if (-not $ink) { $inRow = $false }
+    }
+    return $rows
+}
+
 function Start-Editor([string[]]$arguments) {
     Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
@@ -362,10 +435,29 @@ try {
     $handle = $editor.Handle
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
+
+        # The places of the parts of the window are the ones the editor says
+        # they are.
+        $layout = Get-WindowLayout $layoutFile
+        $places = Get-Places $layout
+
+        # The search lives in the side bar: it is under the bar of
+        # activities, and the title of the section is at the top of it.
+        $sideLeft = To-Screen ($places.SidebarLeft + 2)
+        $sideTop = To-Screen ($places.MenuBarHeight + $SIDEBAR_TITLE)
+        $sideWidth = To-Screen ($places.SidebarWidth - 4)
+        $sideHeight = To-Screen ($places.ClientHeight - $places.MenuBarHeight - $SIDEBAR_TITLE - $places.StatusBarHeight)
+        # The middle of the status bar, where the editor says what it is
+        # doing inside: the search says there how many folders it looks in.
+        $statusLeft = To-Screen $STATUS_LEFT
+        $statusTop = To-Screen $places.StatusBarTop
+        $statusWidth = To-Screen $STATUS_WIDTH
+        $statusHeight = To-Screen $places.StatusBarHeight
+
         Focus-Editor $handle
         Start-Sleep -Seconds 2
 
-        # Ctrl+Shift+F opens the panel of the search.
+        # Ctrl+Shift+F opens the search in the side bar.
         Focus-Editor $handle
         Send-Chord @($VK_CONTROL, $VK_SHIFT) $VK_F
         Start-Sleep -Seconds 3
@@ -373,28 +465,25 @@ try {
         $panel = Save-Window $handle $shotPanel
         Write-Host "saved $shotPanel"
 
-        $boxLeft = To-Screen $BOX_X
-        $boxTop = To-Screen $BOX_Y
-        $boxWidth = To-Screen $BOX_WIDTH
-        $boxHeight = To-Screen $BOX_HEIGHT
-        $listLeft = To-Screen $LIST_X
-        $listTop = To-Screen $LIST_Y
-        $placeWidth = To-Screen $PLACE_WIDTH
-        $rowHeight = To-Screen $ROW_HEIGHT
+        $rows = Count-InkRows $panel.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $said = Count-In $panel $statusLeft $statusTop $statusWidth $statusHeight $MIDDLE_RGB 8
+        Write-Host "rows of text in the side bar: $rows"
+        Write-Host "pixels of the middle of the status bar: $said"
+        Check 'the search opens in the side bar and says where it looks' `
+            ($rows -ge 1 -and $said -gt 15) `
+            "$rows rows of text in the side bar, $said pixels of the middle of the status bar"
 
-        $ground = Count-In $panel 0 0 $panel.Width $panel.Height $GROUND_RGB 3
-        Write-Host "pixels of the ground of the panel: $ground"
-        Check 'the panel of the search opens over the workspace' ($ground -gt 100000) "$ground pixels of the ground"
-
-        # The word is typed into the box of the panel.
+        # The word is typed into the box of the search.
         Focus-Editor $handle
         Send-Word 'needle'
         Start-Sleep -Seconds 2
 
         $typedShot = Save-Window $handle $shotPanel
-        $typed = Count-In $typedShot $boxLeft $boxTop $boxWidth $boxHeight $TYPED_RGB 10
-        Write-Host "pixels of the word in the box: $typed"
-        Check 'the word goes into the box of the panel' ($typed -gt 15) "$typed pixels of the word"
+        $typed = Count-Difference $panel.Bitmap $typedShot.Bitmap `
+            ($panel.Left + $sideLeft) ($panel.Top + $sideTop) $sideWidth (To-Screen $ROW_HEIGHT)
+        Write-Host "pixels of the first row of the side bar that changed: $typed"
+        Check 'the word goes into the box of the search' ($typed -gt 20) `
+            "$typed pixels of the first row of the side bar changed"
 
         # The enter key starts the search.
         Focus-Editor $handle
@@ -404,19 +493,25 @@ try {
         $found = Save-Window $handle $shotFound
         Write-Host "saved $shotFound"
 
-        # The place of the hit in the first folder is in the first row of the
-        # list, the place of the hit in the second folder in the second row.
-        $first = Count-In $found $listLeft $listTop $placeWidth $rowHeight $PLACE_RGB 14
-        $second = Count-In $found $listLeft ($listTop + $rowHeight) $placeWidth $rowHeight $PLACE_RGB 14
-        Write-Host "pixels of the places: $first in the first row, $second in the second row"
+        # The results are in the side bar, one row for every file and one
+        # for every place in it. The files are told apart by the row of the
+        # file that holds them.
+        $foundRows = Count-InkRows $found.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        Write-Host "rows of text in the side bar: $foundRows"
+
+        $firstTop = $found.Top + $sideTop + (To-Screen ($ROW_HEIGHT * 1))
+        $first = Count-Ink $found.Bitmap ($found.Left + $sideLeft) $firstTop $sideWidth (To-Screen $ROW_HEIGHT) $SIDEBAR_RGB 2
+        $secondTop = $found.Top + $sideTop + (To-Screen ($ROW_HEIGHT * 3))
+        $second = Count-Ink $found.Bitmap ($found.Left + $sideLeft) $secondTop $sideWidth (To-Screen $ROW_HEIGHT) $SIDEBAR_RGB 2
+        Write-Host "pixels of the places: $first in the first file, $second in the second file"
 
         Check 'the place in the first folder of the workspace is listed' `
             ($first -gt 5) `
-            "$first pixels of the place in the first row"
+            "$first pixels of the first file of the workspace"
 
         Check 'the place in the second folder of the workspace is listed too' `
             ($second -gt 5) `
-            "$second pixels of the place in the second row"
+            "$second pixels of the second file of the workspace"
 
         $passed = @($script:checks | Where-Object { $_.ok }).Count
         $failed = @($script:checks | Where-Object { -not $_.ok }).Count
