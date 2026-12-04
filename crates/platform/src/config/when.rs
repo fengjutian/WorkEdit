@@ -8,9 +8,10 @@
 //!
 //! Two things are kept apart:
 //!
-//! - **读**（[`parse_clause`]）只管把一句话读成一棵树。读不出来要说清是
-//!   哪一个字读不出来，好让人顺着那句话找到那个地方。
-//! - **求值**（[`Clause::allows`]）只管拿现在的键问一句「行不行」。没有
+//! - **Reading** ([`parse_clause`]) turns one line of text into one tree. A line
+//!   that cannot be read says which part of it cannot be read, so that the
+//!   person can find it in the line.
+//! - **Asking** ([`Clause::allows`]) asks the tree one question with the
 //!   定义的键当作假的：一条命令不该因为一个没人告诉它的键就用不了。
 //!
 //! 这个模块不碰窗口，也不碰 buffer：它只是字和字的关系，所以能被单测。
