@@ -16,8 +16,10 @@ use codeweaver_ui::{
     selection_rects,
 };
 
+use crate::code_lens::CodeLens;
 use crate::folding::{Folded, hidden_lines};
 use crate::minimap::Minimap;
+use crate::semantic_tokens::SemanticToken;
 use crate::theme::Palette;
 use crate::zoom::Zoom;
 
@@ -128,6 +130,14 @@ pub struct EditorView {
     pub folded: Vec<Folded>,
     /// What the layout was built from.
     built: Built,
+    /// The kinds the language server gave to the pieces of the text.
+    semantic_tokens: Vec<SemanticToken>,
+    /// The version of the text the semantic tokens are about.
+    semantic_version: Option<u64>,
+    /// The lenses of the language server.
+    code_lenses: Vec<CodeLens>,
+    /// The version of the text the code lenses are about.
+    code_lenses_version: Option<u64>,
 }
 
 /// The state the layout was built from.
@@ -168,6 +178,10 @@ impl EditorView {
             drag_index: None,
             zoom: Zoom::default(),
             folded: Vec::new(),
+            semantic_tokens: Vec::new(),
+            semantic_version: None,
+            code_lenses: Vec::new(),
+            code_lenses_version: None,
             built: Built {
                 hints_revision: 0,
                 version: u64::MAX,
@@ -201,6 +215,48 @@ impl EditorView {
         self.inline_hints = hints;
         self.hints_revision += 1;
         true
+    }
+
+    /// The kinds the language server gave to the pieces of the text.
+    ///
+    /// The tokens are about the text that was there when the server was
+    /// asked, so they are only used when they are about the text that is there
+    /// now.
+    pub fn set_semantic_tokens(&mut self, version: u64, tokens: Vec<SemanticToken>) -> bool {
+        if self.semantic_version == Some(version) && self.semantic_tokens == tokens {
+            return false;
+        }
+        self.semantic_version = Some(version);
+        self.semantic_tokens = tokens;
+        true
+    }
+
+    /// The lenses of the language server.
+    pub fn set_code_lenses(&mut self, version: u64, lenses: Vec<CodeLens>) -> bool {
+        if self.code_lenses_version == Some(version) && self.code_lenses == lenses {
+            return false;
+        }
+        self.code_lenses_version = Some(version);
+        self.code_lenses = lenses;
+        true
+    }
+
+    /// The lenses that belong to the text that is there now.
+    fn code_lenses_of(&self, buffer: &Buffer) -> &[CodeLens] {
+        if self.code_lenses_version == Some(buffer.version()) {
+            &self.code_lenses
+        } else {
+            &[]
+        }
+    }
+
+    /// The kinds that belong to the text that is there now.
+    fn semantic_tokens_of(&self, buffer: &Buffer) -> &[SemanticToken] {
+        if self.semantic_version == Some(buffer.version()) {
+            &self.semantic_tokens
+        } else {
+            &[]
+        }
     }
 
     /// Rebuilds the layout when the text, the scroll position or the size of
@@ -496,6 +552,9 @@ impl EditorView {
         let clip = body;
         let find = overlay.find;
         let line_height = self.zoom.line_height();
+        // The kinds the server gave to the pieces of the text. They are about
+        // the text that is there now, or they are about a text that is gone.
+        let semantic = self.semantic_tokens_of(editor.buffer());
 
         for (index, range) in find.matches.iter().enumerate() {
             let color = if Some(index) == find.current {
@@ -665,6 +724,7 @@ impl EditorView {
                 scene,
                 line,
                 overlay.highlights,
+                semantic,
                 body,
                 y,
                 line_clip,
@@ -673,6 +733,43 @@ impl EditorView {
                 measurer,
                 theme,
             );
+        }
+
+        // The lenses of the server are drawn at the end of the line they
+        // belong to. VS Code puts them on a line of their own above the code;
+        // the editor draws them at the right of the line instead, so the text
+        // of the document does not have to move to make room for them.
+        let lenses = self.code_lenses_of(editor.buffer());
+        if !lenses.is_empty() {
+            let font_size = (self.zoom.font_size() - 1.0).max(9.0);
+            for lens in lenses {
+                let Some(y) = self.y_of_line(editor.buffer(), lens.line) else { continue };
+                let width = measurer.measure(&lens.text, font_size).width;
+                let x = body.max_x() - width - 8.0;
+                // A lens that does not fit in the room the code leaves is not
+                // drawn: a lens over the code is worse than no lens at all.
+                let used = self
+                    .layout
+                    .lines
+                    .iter()
+                    .find(|row| editor.buffer().line_of_offset(row.range.start) == lens.line)
+                    .and_then(|row| row.boundaries.last().copied())
+                    .unwrap_or(0.0);
+                if used > x - body.origin.x {
+                    continue;
+                }
+                scene.push_text(
+                    lens.text.clone(),
+                    Rect::new(x, body.origin.y + y, width + 1.0, line_height),
+                    TextStyle {
+                        clip,
+                        color: theme.window.code_lens_foreground,
+                        font_size,
+                        line_height,
+                        family: TextFamily::SansSerif,
+                    },
+                );
+            }
         }
 
         for selection in editor.selections() {
@@ -719,6 +816,7 @@ impl EditorView {
         scene: &mut FrameScene,
         line: &VisualLine,
         highlights: &[Highlight],
+        semantic: &[SemanticToken],
         body: Rect,
         y: f32,
         clip: Rect,
@@ -751,6 +849,7 @@ impl EditorView {
                 scene,
                 line,
                 &piece,
+                semantic,
                 x,
                 y,
                 body,
@@ -855,11 +954,16 @@ fn pieces_of(line: &VisualLine, highlights: &[Highlight], split: Option<usize>) 
 }
 
 /// Draws one piece of a line.
+///
+/// The language server may know more about the text than the grammar does:
+/// when a piece is under a semantic token, the color of the token is the one
+/// that is drawn, and the piece is cut where the tokens begin and end.
 #[allow(clippy::too_many_arguments)]
 fn push_piece(
     scene: &mut FrameScene,
     line: &VisualLine,
     piece: &Piece,
+    semantic: &[SemanticToken],
     x: f32,
     y: f32,
     body: Rect,
@@ -869,11 +973,48 @@ fn push_piece(
     theme: &Palette,
 ) {
     let text = &line.text[piece.start - line.range.start..piece.end - line.range.start];
-    let color = piece
-        .kind
-        .map(|kind| theme.text.of_kind(kind))
-        .unwrap_or(theme.window.editor_foreground);
-    push_text(scene, text, x, y, body, clip, color, font_size, line_height);
+    let color_of = |kind: Option<HighlightKind>| {
+        kind.map(|kind| theme.text.of_kind(kind)).unwrap_or(theme.window.editor_foreground)
+    };
+    let covering: Vec<&SemanticToken> = semantic
+        .iter()
+        .filter(|token| token.range.start < piece.end && token.range.end > piece.start)
+        .collect();
+    if covering.is_empty() {
+        push_text(scene, text, x, y, body, clip, color_of(piece.kind), font_size, line_height);
+        return;
+    }
+    let mut edges = vec![piece.start, piece.end];
+    for token in &covering {
+        edges.push(token.range.start.clamp(piece.start, piece.end));
+        edges.push(token.range.end.clamp(piece.start, piece.end));
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    let base = line.text_offset_at(piece.start);
+    for edge in edges.windows(2) {
+        let (start, end) = (edge[0], edge[1]);
+        if end <= start {
+            continue;
+        }
+        let part = &line.text[start - line.range.start..end - line.range.start];
+        let kind = covering
+            .iter()
+            .find(|token| token.range.start <= start && token.range.end >= end)
+            .map(|token| token.kind)
+            .or(piece.kind);
+        push_text(
+            scene,
+            part,
+            x + line.text_offset_at(start) - base,
+            y,
+            body,
+            clip,
+            color_of(kind),
+            font_size,
+            line_height,
+        );
+    }
 }
 
 /// Draws a run of text.

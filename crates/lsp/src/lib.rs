@@ -957,6 +957,60 @@ impl Client {
         self.commands.try_iter().collect()
     }
 
+    /// Returns the answers of the semantic token requests that arrived since
+    /// the last call.
+    ///
+    /// An answer that could not be read is an error and not an empty list:
+    /// a file without tokens and an answer that is not the one that was
+    /// asked for are two different things.
+    pub fn drain_semantic_tokens(&self) -> Vec<Result<SemanticTokens, LspError>> {
+        self.semantic_tokens.try_iter().collect()
+    }
+
+    /// Returns the answers of the signature help requests that arrived since
+    /// the last call.
+    pub fn drain_signature_helps(&self) -> Vec<Result<SignatureHelp, LspError>> {
+        self.signature_helps.try_iter().collect()
+    }
+
+    /// Returns the answers of the code lens requests that arrived since the
+    /// last call.
+    pub fn drain_code_lenses(&self) -> Vec<Result<Vec<CodeLens>, LspError>> {
+        self.code_lenses.try_iter().collect()
+    }
+
+    /// What the server said it can do when it was greeted.
+    pub fn abilities(&self) -> Abilities {
+        self.abilities
+            .lock()
+            .expect("the abilities lock is not poisoned")
+            .clone()
+    }
+
+    /// Whether the server paints the tokens of a document.
+    pub fn supports_semantic_tokens(&self) -> bool {
+        self.abilities
+            .lock()
+            .expect("the abilities lock is not poisoned")
+            .supports_semantic_tokens()
+    }
+
+    /// Whether the server can say what a call looks like.
+    pub fn supports_signature_help(&self) -> bool {
+        self.abilities
+            .lock()
+            .expect("the abilities lock is not poisoned")
+            .supports_signature_help()
+    }
+
+    /// Whether the server offers lenses above the code.
+    pub fn supports_code_lens(&self) -> bool {
+        self.abilities
+            .lock()
+            .expect("the abilities lock is not poisoned")
+            .supports_code_lens()
+    }
+
     /// The next id of a request.
     fn next_id(&self) -> i64 {
         let mut next = self
@@ -1058,6 +1112,13 @@ fn handshake(
         let mut abilities = abilities
             .lock()
             .expect("the abilities lock is not poisoned");
+        // The three things the server says it can do about the code itself:
+        // the tokens it paints, the help it gives about a call, and the
+        // lenses it offers above it. They are read before the others,
+        // because the others are taken out of the answer.
+        abilities.semantic_tokens = result.capabilities.semantic_tokens_legend();
+        abilities.signature_help = result.capabilities.supports_signature_help();
+        abilities.code_lens = result.capabilities.supports_code_lens();
         abilities.sync_kind = result.capabilities.text_document_sync;
         abilities.inlay_hints = matches!(
             result.capabilities.inlay_hint_provider,
@@ -1163,6 +1224,15 @@ fn read_loop(
             Pending::Command(sender) => {
                 let _ = sender.send(Err(LspError::Closed));
             }
+            Pending::SemanticTokens(sender) => {
+                let _ = sender.send(Err(LspError::Closed));
+            }
+            Pending::SignatureHelp(sender) => {
+                let _ = sender.send(Err(LspError::Closed));
+            }
+            Pending::CodeLenses(sender) => {
+                let _ = sender.send(Err(LspError::Closed));
+            }
             Pending::Completion(_) => {}
         }
     }
@@ -1257,6 +1327,21 @@ fn dispatch(
                 }
                 Pending::Command(sender) => {
                     let _ = sender.send(outcome);
+                }
+                Pending::SemanticTokens(sender) => {
+                    let _ = sender.send(outcome.and_then(|value| {
+                        crate::protocol::read_semantic_tokens(value).map_err(LspError::Protocol)
+                    }));
+                }
+                Pending::SignatureHelp(sender) => {
+                    let _ = sender.send(outcome.and_then(|value| {
+                        crate::protocol::read_signature_help(value).map_err(LspError::Protocol)
+                    }));
+                }
+                Pending::CodeLenses(sender) => {
+                    let _ = sender.send(outcome.and_then(|value| {
+                        crate::protocol::read_code_lenses(value).map_err(LspError::Protocol)
+                    }));
                 }
                 Pending::Answer(sender) => {
                     let _ = sender.send(outcome);
@@ -1397,4 +1482,58 @@ fn code_actions(value: Value) -> Result<Vec<CodeAction>, LspError> {
         actions.push(action);
     }
     Ok(actions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::InitializeResult;
+
+    /// The abilities of a server that says what it can do.
+    fn abilities_of(capabilities: &str) -> Abilities {
+        let answer = format!(r#"{{"capabilities":{capabilities}}}"#);
+        let result: InitializeResult = serde_json::from_str(&answer).expect("the answer is read");
+        Abilities {
+            semantic_tokens: result.capabilities.semantic_tokens_legend(),
+            signature_help: result.capabilities.supports_signature_help(),
+            code_lens: result.capabilities.supports_code_lens(),
+            ..Abilities::default()
+        }
+    }
+
+    #[test]
+    fn a_server_that_paints_tokens_is_asked_for_them() {
+        let abilities = abilities_of(
+            r#"{"semanticTokensProvider":{"legend":{"tokenTypes":["keyword"],"tokenModifiers":[]}}}"#,
+        );
+        assert!(abilities.supports_semantic_tokens());
+        let legend = abilities
+            .semantic_tokens_legend()
+            .expect("the server says what it paints");
+        assert_eq!(legend.token_types, vec!["keyword"]);
+    }
+
+    #[test]
+    fn a_server_that_paints_tokens_without_a_legend_is_not_asked_for_them() {
+        // The numbers of the tokens cannot be read without the legend.
+        let abilities = abilities_of(r#"{"semanticTokensProvider":true}"#);
+        assert!(!abilities.supports_semantic_tokens());
+    }
+
+    #[test]
+    fn a_server_that_says_nothing_is_asked_for_nothing() {
+        let abilities = abilities_of("{}");
+        assert!(!abilities.supports_semantic_tokens());
+        assert!(!abilities.supports_signature_help());
+        assert!(!abilities.supports_code_lens());
+    }
+
+    #[test]
+    fn the_server_says_whether_it_gives_help_and_lenses() {
+        let abilities = abilities_of(
+            r#"{"signatureHelpProvider":true,"codeLensProvider":{"resolveProvider":false}}"#,
+        );
+        assert!(abilities.supports_signature_help());
+        assert!(abilities.supports_code_lens());
+    }
 }

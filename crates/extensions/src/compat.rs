@@ -75,7 +75,7 @@ impl Version {
     }
 }
 
-impl std::fmt::Display for Version {
+impl Display for Version {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)
     }
@@ -209,7 +209,7 @@ impl Comparator {
     /// What is wrong, when the version is not inside this comparison.
     pub fn says_why_not(&self, version: &Version) -> String {
         format!(
-            "扩展要 {} {}，编辑器是 {version}",
+            "扩展要 {}{}，编辑器是 {version}",
             self.op.symbol(),
             self.version
         )

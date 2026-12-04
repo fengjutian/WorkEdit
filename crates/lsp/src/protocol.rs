@@ -1265,4 +1265,234 @@ mod tests {
         assert!(read_prepare_rename(serde_json::Value::Null).is_none());
         assert!(read_prepare_rename(serde_json::json!({})).is_none());
     }
+
+    #[test]
+    fn a_server_that_paints_tokens_says_which_ones() {
+        let result: InitializeResult = serde_json::from_str(
+            r#"{"capabilities":{"semanticTokensProvider":{"legend":{
+                "tokenTypes":["keyword","function"],
+                "tokenModifiers":["declaration"]
+            },"full":true}}}"#,
+        )
+        .unwrap();
+        let legend = result
+            .capabilities
+            .semantic_tokens_legend()
+            .expect("the server says what it paints");
+        assert_eq!(legend.token_types, vec!["keyword", "function"]);
+        assert_eq!(legend.token_modifiers, vec!["declaration"]);
+    }
+
+    #[test]
+    fn a_server_that_paints_tokens_without_a_legend_says_nothing_useful() {
+        let result: InitializeResult =
+            serde_json::from_str(r#"{"capabilities":{"semanticTokensProvider":true}}"#).unwrap();
+        assert!(result.capabilities.semantic_tokens_legend().is_none());
+    }
+
+    #[test]
+    fn a_server_that_says_nothing_about_tokens_paints_none() {
+        let result: InitializeResult = serde_json::from_str(r#"{"capabilities":{}}"#).unwrap();
+        assert!(result.capabilities.semantic_tokens_legend().is_none());
+    }
+
+    #[test]
+    fn a_legend_without_kinds_is_read_as_an_empty_list() {
+        let result: InitializeResult =
+            serde_json::from_str(r#"{"capabilities":{"semanticTokensProvider":{"legend":{}}}}"#)
+                .unwrap();
+        let legend = result
+            .capabilities
+            .semantic_tokens_legend()
+            .expect("there is a legend");
+        assert!(legend.token_types.is_empty());
+        assert!(legend.token_modifiers.is_empty());
+    }
+
+    #[test]
+    fn the_server_says_whether_it_gives_help_about_a_call() {
+        let plain: InitializeResult =
+            serde_json::from_str(r#"{"capabilities":{"signatureHelpProvider":true}}"#).unwrap();
+        assert!(plain.capabilities.supports_signature_help());
+
+        let options: InitializeResult = serde_json::from_str(
+            r#"{"capabilities":{"signatureHelpProvider":{"triggerCharacters":["("]}}}"#,
+        )
+        .unwrap();
+        assert!(options.capabilities.supports_signature_help());
+
+        let quiet: InitializeResult = serde_json::from_str(r#"{"capabilities":{}}"#).unwrap();
+        assert!(!quiet.capabilities.supports_signature_help());
+    }
+
+    #[test]
+    fn the_server_says_whether_it_offers_lenses() {
+        let plain: InitializeResult =
+            serde_json::from_str(r#"{"capabilities":{"codeLensProvider":true}}"#).unwrap();
+        assert!(plain.capabilities.supports_code_lens());
+
+        let options: InitializeResult =
+            serde_json::from_str(r#"{"capabilities":{"codeLensProvider":{"resolveProvider":false}}}"#)
+                .unwrap();
+        assert!(options.capabilities.supports_code_lens());
+
+        let quiet: InitializeResult = serde_json::from_str(r#"{"capabilities":{}}"#).unwrap();
+        assert!(!quiet.capabilities.supports_code_lens());
+    }
+
+    #[test]
+    fn the_numbers_of_the_tokens_are_read() {
+        let tokens = read_semantic_tokens(serde_json::json!({
+            "data": [0, 0, 2, 0, 0, 0, 3, 4, 1, 1]
+        }))
+        .expect("the tokens are read");
+        assert_eq!(tokens.data, vec![0, 0, 2, 0, 0, 0, 3, 4, 1, 1]);
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_list_of_numbers_is_an_error() {
+        // A file without tokens and an answer that could not be read are
+        // two different things.
+        assert!(read_semantic_tokens(serde_json::json!({ "data": "many" })).is_err());
+        assert!(read_semantic_tokens(serde_json::json!({ "data": [0, "one"] })).is_err());
+        assert!(read_semantic_tokens(serde_json::json!({})).is_err());
+        assert!(read_semantic_tokens(serde_json::Value::Null).is_err());
+    }
+
+    #[test]
+    fn the_documentation_of_a_signature_is_read_in_its_three_shapes() {
+        let plain = read_signature_help(serde_json::json!({
+            "signatures": [{ "label": "fn main()", "documentation": "The entry point." }]
+        }))
+        .expect("the help is read");
+        assert_eq!(
+            plain.signatures[0].documentation.as_deref(),
+            Some("The entry point.")
+        );
+
+        let markup = read_signature_help(serde_json::json!({
+            "signatures": [{
+                "label": "fn main()",
+                "documentation": { "kind": "markdown", "value": "The entry point." }
+            }]
+        }))
+        .expect("the help is read");
+        assert_eq!(
+            markup.signatures[0].documentation.as_deref(),
+            Some("The entry point.")
+        );
+
+        let both = read_signature_help(serde_json::json!({
+            "signatures": [{
+                "label": "fn main()",
+                "documentation": ["The entry point.", { "kind": "markdown", "value": "It starts here." }]
+            }]
+        }))
+        .expect("the help is read");
+        assert_eq!(
+            both.signatures[0].documentation.as_deref(),
+            Some("The entry point.\nIt starts here.")
+        );
+
+        // Documentation that cannot be read is not an error.
+        let none = read_signature_help(serde_json::json!({
+            "signatures": [{ "label": "fn main()", "documentation": 42 }]
+        }))
+        .expect("the help is read");
+        assert!(none.signatures[0].documentation.is_none());
+    }
+
+    #[test]
+    fn the_label_of_an_argument_is_read_in_its_two_shapes() {
+        let help = read_signature_help(serde_json::json!({
+            "signatures": [{
+                "label": "fn main(a: i32, b: &str)",
+                "parameters": [{ "label": "a: i32" }, { "label": [16, 23] }]
+            }]
+        }))
+        .expect("the help is read");
+        let parameters = &help.signatures[0].parameters;
+        assert_eq!(parameters.len(), 2);
+        assert_eq!(parameters[0].label, "a: i32");
+        // The second one is the piece of the label that it points at.
+        assert_eq!(parameters[1].label, "b: &str");
+    }
+
+    #[test]
+    fn an_argument_whose_place_cannot_be_found_keeps_its_numbers() {
+        let help = read_signature_help(serde_json::json!({
+            "signatures": [{
+                "label": "fn main()",
+                "parameters": [{ "label": [40, 50] }]
+            }]
+        }))
+        .expect("the help is read");
+        assert_eq!(help.signatures[0].parameters[0].label, "(40..50)");
+    }
+
+    #[test]
+    fn a_server_that_says_there_is_no_call_answers_with_nothing() {
+        let help = read_signature_help(serde_json::Value::Null).expect("there is no call");
+        assert!(help.signatures.is_empty());
+        assert!(help.active_signature.is_none());
+    }
+
+    #[test]
+    fn an_answer_that_is_not_signature_help_is_an_error() {
+        assert!(read_signature_help(serde_json::json!([])).is_err());
+        assert!(read_signature_help(serde_json::json!({ "signatures": "none" })).is_err());
+        assert!(
+            read_signature_help(serde_json::json!({ "signatures": [{ "documentation": "no label" }] }))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_command_of_a_lens_is_read() {
+        let lenses = read_code_lenses(serde_json::json!([{
+            "range": {
+                "start": { "line": 0, "character": 0 },
+                "end": { "line": 0, "character": 12 }
+            },
+            "command": {
+                "title": "Run the tests",
+                "command": "cargo.test",
+                "arguments": ["--all"]
+            }
+        }]))
+        .expect("the lenses are read");
+        assert_eq!(lenses.len(), 1);
+        assert_eq!(lenses[0].range.end, Position::new(0, 12));
+        let command = lenses[0].command.as_ref().expect("the lens has a command");
+        assert_eq!(command.title, "Run the tests");
+        assert_eq!(command.command, "cargo.test");
+        assert_eq!(command.arguments.as_ref().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn a_lens_without_a_command_is_a_lens() {
+        let lenses = read_code_lenses(serde_json::json!([{
+            "range": {
+                "start": { "line": 0, "character": 0 },
+                "end": { "line": 0, "character": 3 }
+            },
+            "command": null
+        }]))
+        .expect("the lenses are read");
+        assert_eq!(lenses.len(), 1);
+        assert!(lenses[0].command.is_none());
+    }
+
+    #[test]
+    fn a_server_with_no_lenses_answers_with_nothing() {
+        let lenses = read_code_lenses(serde_json::Value::Null).expect("there are no lenses");
+        assert!(lenses.is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_list_of_lenses_is_an_error() {
+        assert!(read_code_lenses(serde_json::json!({ "lens": true })).is_err());
+        // A lens without a range is a lens that cannot be shown.
+        assert!(read_code_lenses(serde_json::json!([{ "command": { "title": "x" } }])).is_err());
+    }
 }

@@ -155,17 +155,9 @@ impl AgentSession {
 /// A short description of the session state, for the panel header.
 pub fn session_summary(session: Option<&AgentSession>) -> String {
     match session {
-        Some(session) => {
-            let panel = session.panel();
-            let state = if panel.running {
-                format!("正在回答 · {:.1} 秒", session.elapsed().as_secs_f64())
-            } else if let Some(reason) = panel.last_stop_reason {
-                format!("已停止 · {reason:?}")
-            } else {
-                "已连接".to_owned()
-            };
-            state
-        }
-        None => "未配置".to_owned(),
+        Some(session) if session.is_running() => "正在回答",
+        Some(_) => "已连接",
+        None => "未连接",
     }
+    .to_owned()
 }

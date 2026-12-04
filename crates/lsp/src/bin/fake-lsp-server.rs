@@ -7,7 +7,15 @@
 //! - `textDocument/didOpen` and `textDocument/didChange` publish a
 //!   diagnostic that says how much text the server has;
 //! - `textDocument/completion` answers with two items;
-//! - `textDocument/formatting` answers with two edits of the document.
+//! - `textDocument/formatting` answers with two edits of the document;
+//! - `textDocument/semanticTokens/full` answers with two tokens;
+//! - `textDocument/signatureHelp` answers with one signature of two
+//!   arguments;
+//! - `textDocument/codeLens` answers with one lens that has a title.
+//!
+//! A root whose name ends with `quiet` gets a server that says it can do
+//! none of the three things it says it can do otherwise: the client has to
+//! refuse to ask it.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -55,16 +63,30 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
 
     match (id, method) {
         (Some(id), "initialize") => {
+            let mut capabilities = json!({
+                "textDocumentSync": 2,
+                "completionProvider": { "triggerCharacters": ["."] },
+                "inlayHintProvider": {}
+            });
+            // A root whose name ends with "quiet" gets a server that can do
+            // none of the three things, so that the client has to refuse to
+            // ask it.
+            if !is_quiet(message) {
+                capabilities["semanticTokensProvider"] = json!({
+                    "legend": {
+                        "tokenTypes": ["keyword", "function", "variable"],
+                        "tokenModifiers": ["declaration", "definition"]
+                    },
+                    "full": true
+                });
+                capabilities["signatureHelpProvider"] =
+                    json!({ "triggerCharacters": ["(", ","] });
+                capabilities["codeLensProvider"] = json!({ "resolveProvider": false });
+            }
             let answer = json!({
                 "jsonrpc": "2.0",
                 "id": id,
-                "result": {
-                    "capabilities": {
-                        "textDocumentSync": 2,
-                        "completionProvider": { "triggerCharacters": ["."] },
-                        "inlayHintProvider": {}
-                    }
-                }
+                "result": { "capabilities": capabilities }
             });
             write(output, &answer);
         }
@@ -184,6 +206,60 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
             });
             write(output, &answer);
         }
+        (Some(id), "textDocument/semanticTokens/full") => {
+            // Two tokens: the word "fn" and the name of the function. The
+            // numbers are the ones of the protocol: five for each token.
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": { "data": [0, 0, 2, 0, 0, 0, 3, 4, 1, 1] }
+            });
+            write(output, &answer);
+        }
+        (Some(id), "textDocument/signatureHelp") => {
+            // One signature with two arguments. The second one is given as
+            // the two places of the label that it is written in.
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "signatures": [
+                        {
+                            "label": "fn main(a: i32, b: &str)",
+                            "documentation": { "kind": "markdown", "value": "The entry point." },
+                            "parameters": [
+                                { "label": "a: i32", "documentation": "The first argument." },
+                                { "label": [16, 23] }
+                            ]
+                        }
+                    ],
+                    "activeSignature": 0,
+                    "activeParameter": 0
+                }
+            });
+            write(output, &answer);
+        }
+        (Some(id), "textDocument/codeLens") => {
+            // One lens with a title and the command that runs it.
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [
+                    {
+                        "range": {
+                            "start": { "line": 0, "character": 0 },
+                            "end": { "line": 0, "character": 12 }
+                        },
+                        "command": {
+                            "title": "Run the tests",
+                            "command": "cargo.test",
+                            "arguments": ["--all"]
+                        }
+                    }
+                ]
+            });
+            write(output, &answer);
+        }
         (Some(id), _) => {
             // Every other request gets an empty answer, so that the server
             // carries on with what it was doing.
@@ -230,6 +306,18 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
         }
         _ => {}
     }
+}
+
+/// Whether the server was told to be quiet.
+///
+/// A root whose name ends with "quiet" makes a server that says it can do
+/// none of the three things, so that the client has to refuse to ask it.
+fn is_quiet(message: &Value) -> bool {
+    message
+        .get("params")
+        .and_then(|params| params.get("rootUri"))
+        .and_then(|uri| uri.as_str())
+        .is_some_and(|uri| uri.ends_with("quiet"))
 }
 
 /// The URI of the document a message is about.

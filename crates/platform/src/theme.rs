@@ -256,6 +256,9 @@ pub struct Window {
     pub text_faint: Color,
     /// The text that is a hint of where a thing is.
     pub text_ghost: Color,
+    /// The text of a code lens: the thing the server says about a line of
+    /// the code, next to that line.
+    pub code_lens_foreground: Color,
 
     // The map of the file that is beside the text.
     pub minimap_background: Color,
@@ -1117,6 +1120,12 @@ impl Window {
                 "codeweaver.text.ghost",
                 "disabledForeground",
                 rgb(97, 105, 122),
+            ),
+            code_lens_foreground: slot(
+                colors,
+                "editorCodeLens.foreground",
+                "codeweaver.text.dim",
+                rgb(140, 150, 168),
             ),
 
             minimap_background: slot(

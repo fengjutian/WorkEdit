@@ -5,6 +5,7 @@
 #[path = "config/auto_save.rs"] mod auto_save;
 #[path = "editor/breadcrumbs.rs"] mod breadcrumbs;
 #[path = "editor/code_action.rs"] mod code_action;
+#[path = "services/code_lens.rs"] mod code_lens;
 #[path = "ui/command.rs"] mod command;
 #[path = "ui/command_palette.rs"] mod command_palette;
 #[path = "ui/bottom_panel.rs"] mod bottom_panel;
@@ -34,6 +35,8 @@
 #[path = "services/launch.rs"] mod launch;
 #[path = "workbench/layout.rs"] mod layout;
 #[path = "services/lsp.rs"] mod lsp;
+#[path = "services/semantic_tokens.rs"] mod semantic_tokens;
+#[path = "services/signature_help.rs"] mod signature_help;
 #[path = "editor/minimap.rs"] mod minimap;
 #[path = "ui/document_preview.rs"] mod document_preview;
 #[path = "ui/menu_bar.rs"] mod menu_bar;
@@ -330,6 +333,12 @@ pub struct NativeApplication {
     /// The language server of the open document, if there is one.
     server: Option<LspClient>,
     inlay_hints: lsp::InlayHints,
+    /// The kinds the server gave to the pieces of the open document.
+    semantic_tokens: semantic_tokens::SemanticTokens,
+    /// The lenses the server gave for the open document.
+    code_lenses: code_lenses::CodeLenses,
+    /// The tip of the call the caret is in.
+    signature_help: signature_help::SignatureHelp,
     /// Diagnostics kept by document URI for the Problems view.
     diagnostics: std::collections::HashMap<String, Vec<codeweaver_lsp::protocol::Diagnostic>>,
     /// The kind of location answer currently expected from the server.
@@ -1115,6 +1124,9 @@ impl NativeApplication {
             find: None,
             server,
             inlay_hints: Default::default(),
+            semantic_tokens: semantic_tokens::SemanticTokens::new(),
+            code_lenses: code_lenses::CodeLenses::new(),
+            signature_help: signature_help::SignatureHelp::new(),
             diagnostics: std::collections::HashMap::new(),
             navigation_request: None,
             hover_pending: false,
@@ -5178,9 +5190,19 @@ impl NativeApplication {
         let hints_changed = self.inlay_hints.poll(
             self.server.as_ref(), pane.document_uri.as_deref(), pane.editor.buffer(), &mut pane.view,
         );
+        let semantic_changed = self.semantic_tokens.poll(
+            self.server.as_ref(), pane.document_uri.as_deref(), pane.editor.buffer(), &mut pane.view,
+        );
+        let lenses_changed = self.code_lenses.poll(
+            self.server.as_ref(), pane.document_uri.as_deref(), pane.editor.buffer(), &mut pane.view,
+        );
+        let caret = pane.editor.caret().0;
+        let signature_changed = self.signature_help.poll(
+            self.server.as_ref(), pane.document_uri.as_deref(), pane.editor.buffer(), caret,
+        );
         let events = match self.server.as_ref() {
             Some(server) => server.drain_events(),
-            None => return hints_changed,
+            None => return hints_changed || semantic_changed || lenses_changed || signature_changed,
         };
         let lists = match self.server.as_ref() {
             Some(server) => server.drain_completions(),
@@ -5190,7 +5212,7 @@ impl NativeApplication {
             Some(server) => server.drain_responses(),
             None => Vec::new(),
         };
-        let mut changed = hints_changed;
+        let mut changed = hints_changed || semantic_changed || lenses_changed || signature_changed;
         for event in events {
             match event {
                 LspEvent::Diagnostics { uri, diagnostics } => {
@@ -15092,11 +15114,7 @@ fn push_agent_panel(
             family: TextFamily::SansSerif,
         },
     );
-    let status = match agent {
-        Some(session) if session.is_running() => "正在回答",
-        Some(_) => "已连接",
-        None => "未连接",
-    };
+    let status = agent::session_summary(agent);
     let status_width = 64.0;
     let status_box = Rect::new(panel.max_x() - status_width - 14.0, 15.0, status_width, 22.0);
     scene.push_quad(status_box, theme.window.input_background, panel);
