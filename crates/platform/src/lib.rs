@@ -19,6 +19,7 @@
 #[path = "ui/diff_review.rs"] mod diff_review;
 #[path = "editor/editor_view.rs"] pub mod editor_view;
 #[path = "ui/extension_box.rs"] mod extension_box;
+#[path = "ui/market_box.rs"] mod market_box;
 #[path = "ui/explorer_menu.rs"] mod explorer_menu;
 #[path = "services/extension_host.rs"] pub mod extension_host;
 #[path = "ui/file_icons.rs"] pub mod file_icons;
@@ -112,6 +113,7 @@ use editor_view::{
     BodyOverlay, EditorView, FindOverlay, MarkSeverity, RendererMeasurer,
 };
 use extension_box::ExtensionBox;
+use market_box::{MarketBox, MarketItem, MarketState};
 use explorer_menu::{Action as ExplorerMenuAction, ExplorerMenu};
 use activity_bar::{Activity, Badges, Section, SideBar};
 use find::{FindBar, FindField};
@@ -303,6 +305,18 @@ struct InstallingExtension {
     /// The extension that was installed and the market it came from, or the
     /// reason it could not be installed.
     result: Receiver<std::result::Result<(String, String), String>>,
+}
+
+/// The markets that are being read.
+///
+/// The reading happens on a thread of its own: a market may be behind a
+/// network, and the window does not wait for an index.
+struct LoadingMarket {
+    /// The extensions of the markets and the market each one comes from, or
+    /// the reason the markets could not be read.
+    result: Receiver<
+        std::result::Result<(Vec<(String, extensions::RegistryEntry)>, Vec<String>), String>,
+    >,
 }
 
 pub struct NativeApplication {
@@ -571,6 +585,13 @@ pub struct NativeApplication {
     /// It is a list of the extensions that are installed, and the picked one
     /// is the one that goes.
     extension_pick_box: Option<ExtensionBox>,
+    /// The box that lists the extensions of the markets.
+    ///
+    /// It is open while the person is looking at what a market has, and the
+    /// picked one is the one that is installed.
+    market_box: Option<MarketBox>,
+    /// The markets that are being read, when there are some.
+    loading_market: Option<LoadingMarket>,
     /// The box that asks for the path of the folder to add to the workspace.
     ///
     /// The path is a text, so the box is the one that asks for a name.
@@ -1226,6 +1247,8 @@ impl NativeApplication {
             extension_menu_buttons: Vec::new(),
             extension_box: None,
             extension_pick_box: None,
+            market_box: None,
+            loading_market: None,
             add_folder_box: None,
             remove_root_box: None,
             detector,
@@ -2932,7 +2955,12 @@ impl NativeApplication {
         // An extension that is switched off takes its commands with it: the
         // command table is what the panel shows.
         self.refresh_extension_commands();
-        self.status = Some(format!("{now} {name}"));
+        // The host is started again: the protocol has no "deactivate", so the
+        // only way to stop an extension is to start the host without it. A
+        // host that keeps running the extension that was switched off is a
+        // host that says one thing and does another.
+        self.restart_the_extension_host();
+        self.status = Some(format!("{now} {name}{}", self.extension_host_note()));
     }
 
     /// The folder a person puts an extension in, for an empty list to name.
@@ -3079,6 +3107,9 @@ impl NativeApplication {
                 match result {
                     Ok((market, place)) => {
                         self.reload_the_extensions();
+                        if let Some(box_) = self.market_box.as_mut() {
+                            box_.mark_installed(&installing.id);
+                        }
                         self.status = Some(format!(
                             "扩展 {} 从市场 {market} 装好了：{place}{}",
                             installing.id,
@@ -3086,6 +3117,9 @@ impl NativeApplication {
                         ));
                     }
                     Err(reason) => {
+                        if let Some(box_) = self.market_box.as_mut() {
+                            box_.mark_not_installing(&installing.id);
+                        }
                         self.status = Some(reason);
                     }
                 }
@@ -3096,7 +3130,164 @@ impl NativeApplication {
             // anything.
             Err(TryRecvError::Disconnected) => {
                 self.installing_extension = None;
+                if let Some(box_) = self.market_box.as_mut() {
+                    box_.mark_not_installing(&installing.id);
+                }
                 self.status = Some("装扩展的线程没了，没有装成".to_owned());
+                true
+            }
+        }
+    }
+
+    /// Installs one extension out of one market.
+    ///
+    /// The market is the one the extension was picked in, and not the first
+    /// one that happens to have it: a person who picks an extension in a
+    /// market means that market.
+    ///
+    /// The work happens on a thread of its own: a market may be behind a
+    /// network, and a window that waits for a download is a window that does
+    /// not answer.
+    fn install_the_extension_of_a_market(&mut self, market: &str, id: &str) -> bool {
+        let Some(folder) = self.the_extension_folder() else {
+            self.status = Some("找不到你的扩展目录，装不了扩展".to_owned());
+            return false;
+        };
+        let Some(store_path) = self.extension_store_path.clone().or_else(extensions::user_path)
+        else {
+            self.status = Some("找不到扩展的开关文件，装不了扩展".to_owned());
+            return false;
+        };
+        let known = self.extensions.clone();
+        let market = market.to_owned();
+        let id = id.to_owned();
+        let shown = id.clone();
+        let (sender, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let said = match extensions::install_from_registry(
+                &market, &id, &folder, &known, &store_path,
+            ) {
+                Ok(installed) => {
+                    let _ = sender.send(Ok((market.clone(), installed.folder.display().to_string())));
+                    return;
+                }
+                Err(reason) => reason,
+            };
+            let _ = sender.send(Err(said));
+        });
+        self.installing_extension = Some(InstallingExtension { id: shown.clone(), result });
+        self.status = Some(format!("正在从市场 {market} 装扩展 {shown}…"));
+        true
+    }
+
+    /// Reads the markets and shows what they have.
+    ///
+    /// The markets are named in the settings of the person, under
+    /// `extensions.marketplaces`: each one of them is a file on the disk or
+    /// an address on the network. Every one of them is read, and the
+    /// extensions of all of them are in one list.
+    ///
+    /// The reading happens on a thread of its own: a market may be behind a
+    /// network, and a window that waits for an index is a window that does
+    /// not answer.
+    fn open_the_market_box(&mut self) -> bool {
+        let markets = self.user_settings.texts(EXTENSION_MARKETPLACES);
+        if markets.is_empty() {
+            self.status = Some(format!(
+                "没有配市场：在设置的 {EXTENSION_MARKETPLACES} 里写一个市场地址"
+            ));
+            return false;
+        }
+        // The panels that take every key give up their place: a box nobody
+        // can see is a box nobody can use.
+        self.git = None;
+        self.search = None;
+        self.extension_box = None;
+        self.extension_pick_box = None;
+        let (sender, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut entries: Vec<(String, extensions::RegistryEntry)> = Vec::new();
+            let mut said: Vec<String> = Vec::new();
+            for market in &markets {
+                match extensions::load_registry(market) {
+                    Ok(index) => {
+                        for entry in index.entries {
+                            entries.push((market.clone(), entry));
+                        }
+                        said.extend(index.errors);
+                    }
+                    Err(reason) => said.push(reason),
+                }
+            }
+            // A market that cannot be read at all is said out loud: a list
+            // that is empty because nothing could be read is not a market
+            // that has nothing in it.
+            if entries.is_empty() && !said.is_empty() {
+                let _ = sender.send(Err(said.join("；")));
+                return;
+            }
+            let _ = sender.send(Ok((entries, said)));
+        });
+        self.loading_market = Some(LoadingMarket { result });
+        self.status = Some("正在读市场…".to_owned());
+        true
+    }
+
+    /// Picks up the answer of the thread that is reading the markets.
+    ///
+    /// Returns whether the window has to be drawn again.
+    fn pump_extension_market(&mut self) -> bool {
+        let Some(loading) = self.loading_market.as_ref() else {
+            return false;
+        };
+        match loading.result.try_recv() {
+            Ok(Ok((entries, said))) => {
+                self.loading_market = None;
+                let installed: Vec<String> = self
+                    .extensions
+                    .iter()
+                    .map(|one| one.manifest.id())
+                    .collect();
+                let items: Vec<MarketItem> = entries
+                    .iter()
+                    .map(|(market, entry)| MarketItem {
+                        id: entry.id.clone(),
+                        name: entry
+                            .display_name
+                            .clone()
+                            .unwrap_or_else(|| entry.name.clone()),
+                        version: entry.version.clone(),
+                        description: entry.description.clone().unwrap_or_default(),
+                        market: market.clone(),
+                        state: if installed.contains(&entry.id) {
+                            MarketState::Installed
+                        } else {
+                            MarketState::NotInstalled
+                        },
+                    })
+                    .collect();
+                let count = items.len();
+                self.market_box = Some(MarketBox::new(items));
+                let mut status = format!(
+                    "市场里有 {count} 个扩展，挑一个装上，回车确认，Esc 取消"
+                );
+                if !said.is_empty() {
+                    status = format!("{status}（有 {} 条没读出来）", said.len());
+                }
+                self.status = Some(status);
+                true
+            }
+            Ok(Err(reason)) => {
+                self.loading_market = None;
+                self.status = Some(format!("市场读不出来：{reason}"));
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            // The thread is gone without an answer: it cannot have read
+            // anything.
+            Err(TryRecvError::Disconnected) => {
+                self.loading_market = None;
+                self.status = Some("读市场的线程没了，没有读到".to_owned());
                 true
             }
         }
@@ -3216,6 +3407,9 @@ impl NativeApplication {
         if self.extension_pick_box.is_some() {
             return self.handle_uninstall_extension_box_key(key);
         }
+        if self.market_box.is_some() {
+            return self.handle_market_box_key(key);
+        }
         false
     }
 
@@ -3300,6 +3494,52 @@ impl NativeApplication {
         }
         if keep {
             self.extension_pick_box = Some(box_);
+        }
+        true
+    }
+
+    /// Gives a key to the box that lists the extensions of the markets.
+    ///
+    /// The picked extension is the one that is installed: the install runs on
+    /// a thread of its own, and the box says that the extension is on its way
+    /// until the answer comes.
+    fn handle_market_box_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
+        let Some(mut box_) = self.market_box.take() else {
+            return false;
+        };
+        // Whether the box stays open.
+        let mut keep = true;
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                self.status = Some("算了，没有装扩展".to_owned());
+                keep = false;
+            }
+            Key::Named(NamedKey::ArrowDown) => box_.select_next(),
+            Key::Named(NamedKey::ArrowUp) => box_.select_previous(),
+            Key::Named(NamedKey::Enter) => {
+                let Some(item) = box_.selected_item().cloned() else {
+                    self.status = Some("市场里没有扩展".to_owned());
+                    return true;
+                };
+                match item.state {
+                    MarketState::Installed => {
+                        self.status = Some(format!("扩展 {} 已经装过了", item.name));
+                    }
+                    MarketState::Installing => {
+                        self.status = Some(format!("扩展 {} 正在装", item.name));
+                    }
+                    MarketState::NotInstalled => {
+                        box_.mark_installing(&item.id);
+                        if !self.install_the_extension_of_a_market(&item.market, &item.id) {
+                            box_.mark_not_installing(&item.id);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if keep {
+            self.market_box = Some(box_);
         }
         true
     }
@@ -9233,6 +9473,7 @@ impl NativeApplication {
             || self.remove_root_box.is_some()
             || self.extension_box.is_some()
             || self.extension_pick_box.is_some()
+            || self.market_box.is_some()
     }
 
     /// Handles the keys of the panel of the changes.
@@ -11101,6 +11342,9 @@ impl NativeApplication {
             "git.push" => self.ask_to_push_from_the_command(),
             "extension.install" => self.open_the_install_extension_box(),
             "extension.uninstall" => self.open_the_uninstall_extension_box(),
+            "extension.market" => {
+                self.open_the_market_box();
+            }
             "extension.reload" => {
                 self.reload_the_extensions();
                 let count = self.extensions.len();
@@ -12221,6 +12465,13 @@ impl ApplicationHandler for NativeApplication {
         // The same goes for an extension that is being installed: the market
         // may be behind a network.
         if self.pump_extension_install()
+            && let Some(window) = self.window.as_ref()
+        {
+            window.request_redraw();
+        }
+        // And for the markets that are being read: an index may be behind a
+        // network too.
+        if self.pump_extension_market()
             && let Some(window) = self.window.as_ref()
         {
             window.request_redraw();
@@ -21534,6 +21785,36 @@ mod tests {
         assert!(app.extensions[0].enabled);
         let loaded = extensions::read_store(&store);
         assert!(!loaded.store.is_disabled("one"));
+    }
+
+    #[test]
+    fn an_extension_that_is_switched_off_is_not_told_to_the_host_any_more() {
+        let source = an_extension_to_install("toggle-host");
+        let (mut app, _) = an_editor_with_its_own_extension_folder("extensions-toggle-host");
+        assert!(app.install_the_extension(&source.display().to_string()));
+        assert_eq!(
+            extension_host::specs_of(&app.extensions).len(),
+            1,
+            "the host is told about the extension"
+        );
+
+        app.toggle_extension("my-tool");
+        assert!(
+            extension_host::specs_of(&app.extensions).is_empty(),
+            "the host is not told about an extension that is off"
+        );
+
+        // The host is started again, so that the extension that was switched
+        // off is not running any more.
+        app.set_extension_host(extension_host::HostProgram {
+            program: "this-program-is-not-there-at-all".to_owned(),
+            args: Vec::new(),
+        });
+        app.toggle_extension("my-tool");
+        assert!(
+            app.extension_host_problem.is_some(),
+            "the host was started again"
+        );
     }
 
     #[test]

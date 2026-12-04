@@ -12,20 +12,20 @@ const repo = "https://github.com/fengjutian/WorkEdit";
   <meta charset="UTF-8" />
   <link rel="icon" type="image/png" href={logoUrl} />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="了解 CodeWeaver 原生代码编辑器，并从源码启动。" />
-  <title>CodeWeaver Editor · 原生代码编辑器</title>
+  <meta name="description" content="Möbius Editor（麦比乌斯编辑器），基于 Rust 的原生代码编辑器，集成代码编辑、项目调试与 Agent 协作。" />
+  <title>Möbius Editor（麦比乌斯编辑器）· 原生代码编辑器</title>
 </head>
 <body>
   <header><nav class="shell" aria-label="主导航">
-    <a class="brand" href="#"><img src={logoUrl} width="28" height="28" alt="" /> CodeWeaver</a>
+    <a class="brand" href="#"><img src={logoUrl} width="28" height="28" alt="" /> Möbius Editor</a>
     <div class="nav-links"><a href="#features">特性</a><a href="#start">快速上手</a><a href={repo} aria-label="GitHub 仓库"><Github size={19} /></a></div>
   </nav></header>
   <main class="shell">
     <section class="hero" aria-labelledby="headline">
       <div>
         <p class="eyebrow">RUST / WGPU / WINIT</p>
-        <h1 id="headline">CodeWeaver<span>原生代码编辑器</span></h1>
-        <p class="intro">在同一个工作台编辑代码、调试项目，并通过 ACP 与 Agent 协作。</p>
+        <h1 id="headline">Möbius Editor<span>麦比乌斯编辑器</span></h1>
+        <p class="intro">基于 Rust 的原生代码编辑器。在同一个工作台编写代码、调试项目，并与 Agent 协作。</p>
         <div class="actions">
           <Button asChild><a href="#start"><Terminal size={18} /> 快速上手</a></Button>
           <Button asChild variant="outline"><a href={repo}><Github size={18} /> 查看源码</a></Button>
@@ -33,14 +33,14 @@ const repo = "https://github.com/fengjutian/WorkEdit";
       </div>
       <figure class="editor">
         <figcaption><Braces size={18} /> main.rs <span>代码示例</span></figcaption>
-        <pre><code><span class="dim">1</span>  <span class="violet">fn</span> <span class="mint">main</span>() {'{'}<br /><span class="dim">2</span>      println!(<span class="gold">"Hello, CodeWeaver!"</span>);<br /><span class="dim">3</span>  {'}'}</code></pre>
+        <pre><code><span class="dim">1</span>  <span class="violet">fn</span> <span class="mint">main</span>() {'{'}<br /><span class="dim">2</span>      println!(<span class="gold">"Hello, Möbius!"</span>);<br /><span class="dim">3</span>  {'}'}</code></pre>
         <div class="editor-footer"><span>Rust</span><span>UTF-8</span></div>
       </figure>
     </section>
     <section class="section" id="features" aria-labelledby="features-title">
       <h2 id="features-title">编辑器特性</h2>
       <div class="features">
-        <article><Layers3 /><h3>原生编辑</h3><p>使用 wgpu 渲染、winit 处理窗口事件，支持 Windows 输入法与 Unicode 光标移动。</p></article>
+        <article><Layers3 /><h3>原生编辑</h3><p>支持多光标、撤销重做、自动保存与崩溃恢复，兼容 Windows 输入法和 Unicode 文本。</p></article>
         <article><Workflow /><h3>开发工作台</h3><p>支持分栏、全局搜索、Tree-sitter 高亮、LSP 补全，以及 Git 和 DAP 调试。</p></article>
         <article><Cable /><h3>Agent 协作</h3><p>通过 ACP 连接 Agent 运行时，在编辑器面板查看流式回复并审批工具调用。</p></article>
       </div>
@@ -50,6 +50,6 @@ const repo = "https://github.com/fengjutian/WorkEdit";
       <QuickStart client:load />
     </section>
   </main>
-  <footer class="shell"><span>CodeWeaver Editor</span><a href={repo}>GitHub</a></footer>
+  <footer class="shell"><span>Möbius Editor · 麦比乌斯编辑器</span><a href={repo}>GitHub</a></footer>
 </body>
 </html>
