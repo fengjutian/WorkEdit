@@ -404,6 +404,9 @@ function Get-Number-Distance($picture, [int]$left, [int]$top, [int]$width, [int]
         $prev = $y
     }
     $tops += $start
+    # What was found is written down: a check that fails without saying what
+    # it saw is a check that has to be run again to be understood.
+    Write-Host "the rows with the colour of the numbers: $($rows.Count), the tops of them: $($tops -join ',')"
     if ($tops.Count -lt 2) { return 0 }
     $distances = @{}
     for ($index = 1; $index -lt $tops.Count; $index++) {
@@ -536,7 +539,11 @@ try {
         # not by the text: the text of the document has marks in front of it
         # that are not letters, and a mark that stands the whole height of
         # the body joins the rows of the text into one.
-        $numbersPlain = Region $shot ($plainPlaces.GutterLeft + $plainPlaces.GutterWidth - 24) $plainPlaces.GutterTop 24 ($plainPlaces.LineHeight * 8)
+        # The whole strip of the line numbers is measured, and not a piece of
+        # it at the right: the numbers are bigger when the text is bigger,
+        # and a piece that holds them at one size does not hold them at
+        # another.
+        $numbersPlain = Region $shot $plainPlaces.GutterLeft $plainPlaces.GutterTop $plainPlaces.GutterWidth ($plainPlaces.LineHeight * 8)
         $distancePlain = Get-Number-Distance $shot.Bitmap $numbersPlain.Left $numbersPlain.Top $numbersPlain.Width $numbersPlain.Height $NUMBER_RGB 24
         $statusPlain = Region $shot ($width - 300) ($height - 20) 288 16
         $inkStatusPlain = Count-Ink $shot.Bitmap $statusPlain.Left $statusPlain.Top $statusPlain.Width $statusPlain.Height
@@ -638,8 +645,11 @@ try {
         # The line numbers, and not the text: the text of the document has
         # marks in front of it that are not letters, and a mark that stands
         # the whole height of the body joins the rows of the text into one.
-        $numbersSized = Region $three ($places.GutterLeft + $places.GutterWidth - 24) $places.GutterTop 24 ($places.LineHeight * 8)
+        # The whole strip of the line numbers, and not a piece of it: the
+        # numbers are bigger when the text is bigger.
+        $numbersSized = Region $three $places.GutterLeft $places.GutterTop $places.GutterWidth ($places.LineHeight * 8)
         $distanceSized = Get-Number-Distance $three.Bitmap $numbersSized.Left $numbersSized.Top $numbersSized.Width $numbersSized.Height $NUMBER_RGB 24
+        Write-Host "the numbers of the lines are looked for at x $($numbersSized.Left), y $($numbersSized.Top), $($numbersSized.Width) wide"
         $statusSized = Region $three ($width - 300) ($height - 20) 288 16
         $inkStatusSized = Count-Ink $three.Bitmap $statusSized.Left $statusSized.Top $statusSized.Width $statusSized.Height
         Write-Host "the rows of the text are $distanceSized pixels apart at the size of the workspace"
