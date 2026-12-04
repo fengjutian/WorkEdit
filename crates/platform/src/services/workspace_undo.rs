@@ -513,7 +513,8 @@ mod tests {
         let mut recorder = Recorder::default();
         let undone = stack
             .undo_with(&mut recorder)
-            .expect("every file is written back");
+            .expect("every file is written back")
+            .expect("there is a change to take back");
 
         assert_eq!(
             recorder.steps.len(),
@@ -578,7 +579,8 @@ mod tests {
 
         let applied = stack
             .redo_with(&mut recorder)
-            .expect("every file is written back again");
+            .expect("every file is written back again")
+            .expect("there is a change to make again");
 
         assert_eq!(applied.state(), GroupState::Applied);
         let order: Vec<_> = recorder

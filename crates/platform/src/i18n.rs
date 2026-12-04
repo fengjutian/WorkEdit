@@ -103,6 +103,37 @@ pub fn parse_locale(text: &str) -> Option<Locale> {
     }
 }
 
+/// The key of the title of a command.
+///
+/// The id of a command does not change when the language does, so the key of
+/// the title of a command is the id with `command.` in front of it.
+pub fn command_key(id: &str) -> String {
+    format!("command.{id}")
+}
+
+/// The key of the category of the commands.
+///
+/// The registry knows a category by the name it has in the language of the
+/// editor, and the texts know it by a name that does not change when the
+/// language does: the key of 「编辑」 is `command.category.edit` in every
+/// language.
+pub fn category_key(category: &str) -> String {
+    let slug = match category {
+        "AI" => "ai",
+        "编辑" => "edit",
+        "导航" => "navigation",
+        "调试" => "debug",
+        "扩展" => "extension",
+        "视图" => "view",
+        "搜索" => "search",
+        "文件" => "file",
+        "源代码管理" => "source_control",
+        "终端" => "terminal",
+        other => return format!("command.category.{other}"),
+    };
+    format!("command.category.{slug}")
+}
+
 /// The sentences of the editor, in one language.
 ///
 /// The translator holds the language of the interface and the two tables of
