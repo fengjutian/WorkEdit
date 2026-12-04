@@ -20,6 +20,7 @@
 #[path = "editor/editor_view.rs"] pub mod editor_view;
 #[path = "ui/extension_box.rs"] mod extension_box;
 #[path = "ui/market_box.rs"] mod market_box;
+#[path = "ui/problem_filter.rs"] mod problem_filter;
 #[path = "ui/explorer_menu.rs"] mod explorer_menu;
 #[path = "services/extension_host.rs"] pub mod extension_host;
 #[path = "ui/file_icons.rs"] pub mod file_icons;
@@ -555,6 +556,11 @@ pub struct NativeApplication {
     bottom_tab: Option<BottomTab>,
     bottom_hidden: bool,
     problem_scroll: usize,
+    /// The filter of the problems panel.
+    ///
+    /// It is a filter of its own: a person who wants the problems about one
+    /// file should not have to read through all of them.
+    problem_filter: problem_filter::ProblemFilter,
     console_has_focus: bool,
     /// The find bar, when it is open.
     find: Option<FindBar>,
@@ -890,7 +896,7 @@ pub struct NativeApplication {
     large_file_policy: large_file::LargeFilePolicy,
     /// The sentences of the interface, in the language of the person.
     ///
-    /// The language comes from the setting `uiLanguage`, and it is Chinese
+    /// The language comes from the setting `uiLanguage`, and it is English
     /// until the person says otherwise. The translator is made once, at
     /// startup: the interface is in one language for the whole session.
     translator: i18n::Translator,
@@ -1300,15 +1306,12 @@ impl NativeApplication {
             }
             serde_json::Value::Object(values)
         });
-        // The language of the interface. It is Chinese until the person says
-        // otherwise: a setting that is missing, that cannot be read or that
-        // names a language the editor does not know leaves the editor in the
-        // language it has always been in.
+        // An explicit language preference takes precedence over the English default.
         let translator = i18n::Translator::new(
             user_settings
                 .text(settings::UI_LANGUAGE)
                 .and_then(i18n::parse_locale)
-                .unwrap_or(i18n::Locale::ZhCn),
+                .unwrap_or(i18n::Locale::EnUs),
         );
 
         // The repository the file belongs to is found before the file is
@@ -1372,7 +1375,7 @@ impl NativeApplication {
             }
             None => {
                 // An editor started without a file opens on the welcome page.
-                let tab = tabs.open_page("欢迎", TabKind::Welcome);
+                let tab = tabs.open_page(translator.t("welcome.title"), TabKind::Welcome);
                 panes.push(EditorPane::scratch(tab, None));
             }
         }
@@ -1489,6 +1492,7 @@ impl NativeApplication {
             bottom_tab: None,
             bottom_hidden: false,
             problem_scroll: 0,
+            problem_filter: problem_filter::ProblemFilter::new(),
             console_has_focus: false,
             find: None,
             server,
@@ -3232,6 +3236,7 @@ impl NativeApplication {
     /// does not put buttons on them yet.
     fn the_actions_of_the_title_bar(&self) -> Vec<sidebar::TitleAction> {
         match &self.sidebar.section {
+            Section::Builtin(Activity::Files) if self.tree.is_none() => Vec::new(),
             Section::Builtin(Activity::Files) => vec![
                 sidebar::TitleAction { title: "新文件".to_owned(), command: "explorer.newFile".to_owned() },
                 sidebar::TitleAction { title: "新文件夹".to_owned(), command: "explorer.newFolder".to_owned() },
@@ -6667,7 +6672,23 @@ impl NativeApplication {
                     }
                 }
                 None if tab == BottomTab::Problems => {
-                    let rows = self.bottom_problem_rows(bottom_panel::content(panel));
+                    let body = bottom_panel::content(panel);
+                    // The filter row is above the problems: a click on it gives
+                    // the keyboard to the filter, and a click on a problem
+                    // takes it away again.
+                    let filter_row = Rect::new(
+                        body.origin.x,
+                        body.origin.y,
+                        body.size.width,
+                        problem_filter::ROW_HEIGHT,
+                    );
+                    if filter_row.contains(cursor) {
+                        self.problem_filter.set_focused(true);
+                        self.status = Some("筛选问题：打字就能筛，Esc 把键盘还回来".to_owned());
+                        return;
+                    }
+                    self.problem_filter.set_focused(false);
+                    let rows = self.bottom_problem_rows(body);
                     if let Some(row) = sidebar::hit(&rows, cursor)
                         && let SideBarAction::OpenFileAt { path, line } = &row.action
                     {
@@ -9326,6 +9347,7 @@ impl NativeApplication {
     fn sidebar_title(&self) -> String {
         match (self.open_workspace.as_ref(), &self.sidebar.section) {
             (Some(workspace), Section::Builtin(Activity::Files)) => workspace.name.clone(),
+            (_, Section::Builtin(Activity::Files)) => self.translator.t("panel.activity.files").to_owned(),
             _ => self.sidebar.section.label().to_owned(),
         }
     }
@@ -9352,18 +9374,25 @@ impl NativeApplication {
                     rows
                 }
                 None => {
-                    let mut open = sidebar::Row::text("打开文件夹…", "");
+                    let mut open = sidebar::Row::text(self.translator.t("panel.explorer.open_folder"), "");
                     open.action = SideBarAction::RunCommand("workspace.openFolder".to_owned());
-                    let mut rows = vec![open];
+                    let mut rows = vec![
+                        sidebar::Row::text(self.translator.t("panel.explorer.no_folder"), ""),
+                        sidebar::Row::text(self.translator.t("panel.explorer.open_prompt"), ""),
+                        open,
+                    ];
                     if !self.recent_projects.is_empty() {
-                        rows.push(sidebar::Row::text("最近项目", ""));
+                        rows.push(sidebar::Row::text(self.translator.t("panel.explorer.recent"), ""));
                     }
                     for path in &self.recent_projects {
                         let mut row = sidebar::Row::text(path.display().to_string(), "");
                         row.action = SideBarAction::OpenFolder(path.clone());
                         rows.push(row);
                     }
-                    sidebar::list_rows(panel, rows)
+                    let inset = 12.0;
+                    let content = Rect::new(panel.origin.x + inset, panel.origin.y + 8.0,
+                        (panel.size.width - 2.0 * inset).max(0.0), (panel.size.height - 8.0).max(0.0));
+                    sidebar::list_rows(content, rows)
                 }
             },
             Section::Builtin(Activity::Search) => {
@@ -9653,7 +9682,19 @@ impl NativeApplication {
         if self.diagnostics.is_empty() {
             return vec![sidebar::Row::text("没有问题", "语言服务器尚未报告诊断")];
         }
-        let mut groups: Vec<_> = self.diagnostics.iter().collect();
+        // The filter narrows the diagnostics down before they are grouped: a
+        // file whose problems are all filtered out is not a file in the list.
+        let kept = self.problem_filter.filter(
+            self.diagnostics.iter(),
+            |diagnostic: &codeweaver_lsp::protocol::Diagnostic| diagnostic.message.as_str(),
+        );
+        if kept.is_empty() {
+            return vec![sidebar::Row::text(
+                "没有匹配的问题",
+                "筛选条件把它们都挡掉了",
+            )];
+        }
+        let mut groups: Vec<_> = kept.iter().collect();
         groups.sort_by(|(left, _), (right, _)| left.cmp(right));
         let mut rows = Vec::new();
         for (uri, diagnostics) in groups {
@@ -9923,6 +9964,39 @@ impl NativeApplication {
                 && !text.chars().any(char::is_control) => self.agent_input.type_text(text),
             _ => {}
         }
+        true
+    }
+
+    /// The keys of the filter of the problems panel.
+    ///
+    /// The filter takes the keyboard only while it is being written in: a
+    /// filter that took the keys of the editor would make the editor
+    /// unusable.
+    fn handle_problem_filter_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
+        if !self.problem_filter.focused() {
+            return false;
+        }
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                self.problem_filter.set_focused(false);
+                self.status = Some("键盘已返回编辑器".to_owned());
+            }
+            Key::Named(NamedKey::Enter) => {
+                self.problem_filter.set_focused(false);
+                self.status = Some("筛选已定，键盘已返回编辑器".to_owned());
+            }
+            Key::Named(NamedKey::Backspace) => self.problem_filter.forget_the_last(),
+            _ if !self.modifiers.control_key()
+                && let Some(text) = text
+                && !text.chars().any(char::is_control) => {
+                    for character in text.chars() {
+                        self.problem_filter.look_for(character);
+                    }
+                }
+            _ => {}
+        }
+        // The list of problems is another one now.
+        self.problem_scroll = 0;
         true
     }
 
@@ -14595,6 +14669,12 @@ impl ApplicationHandler for NativeApplication {
                     window.request_redraw();
                     return;
                 }
+                // While the filter of the problems panel has the keyboard, the
+                // keys go to it.
+                if self.handle_problem_filter_key(&event.logical_key.as_ref(), event.text.as_deref()) {
+                    window.request_redraw();
+                    return;
+                }
                 // While the find bar is open, the keys go to the bar.
                 if self.handle_find_bar_key(&event.logical_key.as_ref(), event.text.as_deref()) {
                     window.request_redraw();
@@ -14920,6 +15000,7 @@ impl ApplicationHandler for NativeApplication {
                         replace_review: self.replace_review.as_ref(),
                         bottom_tab,
                         problems: &problems,
+                        problem_filter: &self.problem_filter,
                         focus_bounds,
                         agent: self.agent.as_ref(),
                         agent_error: self.agent_error.as_deref(),
@@ -14930,6 +15011,7 @@ impl ApplicationHandler for NativeApplication {
                         status,
                         sidebar: self.sidebar.clone(),
                         sidebar_title,
+                        translator: &self.translator,
                         sidebar_rows: &sidebar_rows,
                         sidebar_actions: &sidebar_actions,
                         badges,
@@ -15196,6 +15278,11 @@ struct Chrome<'a> {
     replace_review: Option<&'a ReplaceReview>,
     bottom_tab: Option<BottomTab>,
     problems: &'a [SideBarRow],
+    /// The filter of the problems panel.
+    ///
+    /// It is drawn as a row above the problems, the way the find box of the
+    /// side bar is drawn above the files.
+    problem_filter: &'a problem_filter::ProblemFilter,
     focus_bounds: Option<Rect>,
     agent: Option<&'a AgentSession>,
     agent_error: Option<&'a str>,
@@ -15214,6 +15301,7 @@ struct Chrome<'a> {
     /// It is the name of the section, unless a workspace is open: then it is
     /// the name of the workspace.
     sidebar_title: String,
+    translator: &'a i18n::Translator,
     /// The rows of that section.
     sidebar_rows: &'a [SideBarRow],
     /// The buttons of the title bar of that section.
@@ -15798,6 +15886,7 @@ fn build_scene(
                     chrome.recent_projects,
                     &mut page_measurer,
                     theme,
+                    chrome.translator,
                 ),
                 TabKind::Settings => {
                     if let Some(page) = chrome.settings_page {
@@ -16113,10 +16202,25 @@ fn build_scene(
         scene.push_quad(body, theme.window.panel_background, viewport);
         match tab {
             BottomTab::Problems => {
+                // The filter sits above the problems and takes a row of its
+                // own: the problems below it are the ones it lets through.
+                let filter_row = Rect::new(
+                    body.origin.x,
+                    body.origin.y,
+                    body.size.width,
+                    problem_filter::ROW_HEIGHT,
+                );
+                let list = Rect::new(
+                    body.origin.x,
+                    body.origin.y + problem_filter::ROW_HEIGHT,
+                    body.size.width,
+                    (body.size.height - problem_filter::ROW_HEIGHT).max(0.0),
+                );
+                problem_filter::draw(&mut scene, filter_row, chrome.problem_filter, theme);
                 sidebar::draw_rows(
                     &mut scene,
-                    body,
-                    body,
+                    list,
+                    list,
                     chrome.problems,
                     &mut ui_measurer,
                     theme,
@@ -25116,7 +25220,7 @@ mod tests {
         second.set_session_path(session);
         assert_eq!(second.recent_projects, vec![selected.clone()]);
         let rows = second.sidebar_rows(Rect::new(0.0, 0.0, 220.0, 300.0));
-        assert_eq!(rows[2].action, SideBarAction::OpenFolder(selected));
+        assert_eq!(rows[4].action, SideBarAction::OpenFolder(selected));
     }
 
     #[test]
@@ -25180,7 +25284,10 @@ mod tests {
         let mut app = NativeApplication::new(None).expect("the application starts");
         let panel = Rect::new(0.0, 0.0, 220.0, 300.0);
         let rows = app.sidebar_rows(panel);
-        app.press_the_side_bar(rows[0].rect.origin, panel, &[]);
+        let button = rows.iter().find(|row| matches!(
+            &row.action, SideBarAction::RunCommand(id) if id == "workspace.openFolder"
+        )).expect("the empty explorer offers a folder button");
+        app.press_the_side_bar(button.rect.origin, panel, &[]);
         assert!(app.add_folder_box.is_some());
 
         let root = scratch_dir("explorer-open-folder");

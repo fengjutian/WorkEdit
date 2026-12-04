@@ -389,7 +389,28 @@ pub fn draw_rows(
     theme: &Palette,
 ) {
     for row in rows {
-        let indent = codeweaver_ui::tree::indent_x(panel.origin.x + PADDING, row.depth, INDENT);
+        if matches!(&row.action, Action::RunCommand(id) if id == "workspace.openFolder") {
+            scene.push_quad(row.rect, theme.window.button_background, panel);
+            let width = measurer.measure(&row.title, 12.0).width.ceil().min(row.rect.size.width);
+            scene.push_text(
+                &row.title,
+                Rect::new(
+                    row.rect.origin.x + (row.rect.size.width - width) / 2.0,
+                    row.rect.origin.y + 3.0,
+                    width,
+                    16.0,
+                ),
+                TextStyle {
+                    clip: row.rect,
+                    color: theme.window.button_foreground,
+                    font_size: 12.0,
+                    line_height: 16.0,
+                    family: TextFamily::SansSerif,
+                },
+            );
+            continue;
+        }
+        let indent = codeweaver_ui::tree::indent_x(row.rect.origin.x + PADDING, row.depth, INDENT);
         // Thin hierarchy guides make a deep tree readable without spending
         // more horizontal room on exaggerated indentation.
         for level in 0..row.depth {
@@ -451,7 +472,7 @@ pub fn draw_rows(
             Rect::new(
                 name_x,
                 row.rect.origin.y + 3.0,
-                (panel.max_x() - name_x - PADDING).max(1.0),
+                (row.rect.max_x() - name_x - PADDING).max(1.0),
                 18.0,
             ),
             TextStyle {

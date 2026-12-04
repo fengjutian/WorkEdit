@@ -92,7 +92,7 @@ impl Locale {
 ///
 /// A text that is not a language of the editor is **not** read: `None` is
 /// said, and the caller decides what to do about it. The settings say
-/// `zh-CN` when the field is missing, unknown or of the wrong kind.
+/// `en-US` when the field is missing, unknown or of the wrong kind.
 pub fn parse_locale(text: &str) -> Option<Locale> {
     let normalized = text.trim().replace('_', "-").to_lowercase();
     let language = normalized.split('-').next().unwrap_or_default();

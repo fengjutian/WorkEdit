@@ -63,6 +63,7 @@ pub fn draw(
     recent: &[PathBuf],
     measurer: &mut dyn TextMeasurer,
     theme: &crate::theme::Palette,
+    translator: &crate::i18n::Translator,
 ) {
     scene.push_quad(body, theme.window.editor_background, viewport);
     let layout = layout(body);
@@ -80,7 +81,7 @@ pub fn draw(
         scene,
         viewport,
         Rect::new(layout.new_file.origin.x, top + 48.0, 700.0, 28.0),
-        "开始",
+        translator.t("welcome.start"),
         18.0,
         theme.window.editor_foreground,
         measurer,
@@ -89,7 +90,7 @@ pub fn draw(
         scene,
         viewport,
         layout.new_file,
-        "＋  新建文件",
+        &format!("＋  {}", translator.t("welcome.new_file")),
         measurer,
         theme,
     );
@@ -97,7 +98,7 @@ pub fn draw(
         scene,
         viewport,
         layout.open_folder,
-        "▱  打开文件夹…",
+        &format!("▱  {}", translator.t("panel.explorer.open_folder")),
         measurer,
         theme,
     );
@@ -110,7 +111,7 @@ pub fn draw(
             500.0,
             28.0,
         ),
-        "最近",
+        translator.t("panel.explorer.recent"),
         18.0,
         theme.window.editor_foreground,
         measurer,
@@ -120,7 +121,7 @@ pub fn draw(
             scene,
             viewport,
             layout.recent,
-            "暂无最近打开的文件夹",
+            translator.t("welcome.recent_empty"),
             13.0,
             theme.window.side_bar_detail_foreground,
             measurer,
@@ -156,7 +157,7 @@ pub fn draw(
             layout.recent.size.width,
             24.0,
         ),
-        "Ctrl+P 快速打开文件  ·  Ctrl+Shift+P 命令面板",
+        translator.t("welcome.shortcuts"),
         12.0,
         theme.window.side_bar_detail_foreground,
         measurer,

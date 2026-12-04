@@ -498,7 +498,7 @@ pub fn catalog(values: &Values) -> Vec<Setting> {
                 ],
                 value: values.ui_language.clone(),
             },
-            default: Value::Text("zh-CN".to_owned()),
+            default: Value::Text("en-US".to_owned()),
         },
     ]
 }
