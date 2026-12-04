@@ -200,21 +200,38 @@ impl SymbolPanel {
     /// know symbols the server does not, and a list that is suddenly empty
     /// is worse than one that is a little old.
     ///
+    /// An answer that has none of the name that is in the box does not
+    /// replace them either. The server may not know the symbol that is
+    /// being looked for — it may not know the project at all — and the
+    /// person who wrote the name would see the list go empty and the symbol
+    /// they are looking for with it.
+    ///
     /// Returns whether the list changed, so that the window knows that it has
     /// to draw again.
     pub fn set_symbols(&mut self, entries: Vec<SymbolEntry>) -> bool {
         let count = entries.len();
+        let name = self.box_.text().trim().to_owned();
+        if !name.is_empty() && !has_the_name(&entries, &name) {
+            // The answer does not have the name that is in the box: the
+            // symbols that are there do have it, and they stay. The status
+            // is not touched either: it says what the list holds.
+            return false;
+        }
         if count == 0 && !self.index.entries.is_empty() {
             self.status = "服务器没有找到符号".to_owned();
             return false;
         }
         self.index.entries = entries;
         self.look_again();
-        self.status = if count == 0 {
-            "没有找到符号".to_owned()
-        } else {
-            format!("找到 {count} 个符号")
-        };
+        if name.is_empty() {
+            // With a name in the box the status of `look_again` is the one
+            // that counts: it says how many of the symbols pass the filter.
+            self.status = if count == 0 {
+                "没有找到符号".to_owned()
+            } else {
+                format!("找到 {count} 个符号")
+            };
+        }
         true
     }
 
@@ -415,9 +432,27 @@ impl SymbolPanel {
     }
 }
 
+/// Whether one of the symbols has the name in it.
+///
+/// The rule is the rule of the index: a name that is at the start of the
+/// name of a symbol matches it, and a name that is somewhere inside it
+/// matches it too.
+fn has_the_name(entries: &[SymbolEntry], name: &str) -> bool {
+    let index = SymbolIndex {
+        entries: entries.to_vec(),
+        ..SymbolIndex::default()
+    };
+    !index.matching(name).is_empty()
+}
+
 /// The place of the box.
+///
+/// The box floats over the body of the document, so it is eight pixels from
+/// the left of it and eight pixels below its top. It is not wider than the
+/// body: the map of the document stands on the right of the body, and a box
+/// that reaches over it covers the map.
 fn box_rect(body: Rect, rows: usize) -> Rect {
-    let width = BOX_WIDTH.min(body.size.width.max(1.0));
+    let width = BOX_WIDTH.min((body.size.width - 8.0).max(1.0));
     let height = INPUT_HEIGHT + rows.min(VISIBLE_ROWS) as f32 * ROW_HEIGHT + 8.0;
     Rect::new(body.origin.x + 8.0, body.origin.y + 8.0, width, height)
 }
@@ -432,7 +467,11 @@ pub fn draw_panel(
     measurer: &mut dyn TextMeasurer,
     theme: &Palette,
 ) {
-    let viewport = Rect::new(0.0, 0.0, body.size.width, body.size.height);
+    // The panel floats over the body of the document, and the body is what
+    // it is cut against: the places of the panel are the places of the
+    // window, and a cut that starts at the left of the window cuts the
+    // panel short.
+    let viewport = body;
     let shown = panel.shown();
     let rows = shown.len();
     let rect = box_rect(body, rows);
@@ -641,6 +680,53 @@ mod tests {
         panel.handle_key(&character("g"), None, false);
         let names: Vec<&str> = panel.shown().iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, vec!["goodbye"]);
+    }
+
+    /// A symbol of the answer of the server.
+    fn symbol_of_the_server(name: &str) -> SymbolEntry {
+        SymbolEntry {
+            path: PathBuf::from("b.rs"),
+            name: name.to_owned(),
+            kind: codeweaver_syntax::SymbolKind::Function,
+            line: 1,
+            column: 1,
+            depth: 0,
+        }
+    }
+
+    #[test]
+    fn the_answer_of_the_server_does_not_take_the_symbol_that_is_looked_for_away() {
+        let mut panel = panel_of("symbol-panel-server");
+        wait(&mut panel);
+        panel.handle_key(&character("g"), None, false);
+
+        // The server answers with a symbol that is not the one that is being
+        // looked for: the symbol that is there stays.
+        assert!(
+            !panel.set_symbols(vec![symbol_of_the_server("alpha")]),
+            "the list did not change"
+        );
+        let names: Vec<&str> = panel.shown().iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["goodbye"], "the symbol that matches is still there");
+        assert!(
+            panel.status().contains("找到 1 个"),
+            "the status says what the list holds, got {}",
+            panel.status()
+        );
+    }
+
+    #[test]
+    fn the_answer_of_the_server_takes_the_place_of_the_symbols_that_match() {
+        let mut panel = panel_of("symbol-panel-server-match");
+        wait(&mut panel);
+        panel.handle_key(&character("g"), None, false);
+
+        assert!(
+            panel.set_symbols(vec![symbol_of_the_server("goodbye_again")]),
+            "the list changed"
+        );
+        let names: Vec<&str> = panel.shown().iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["goodbye_again"]);
     }
 
     #[test]

@@ -640,6 +640,19 @@ try {
         Focus-Editor $handle
         Start-Sleep -Seconds 2
 
+        # The places of the window are read again: the strip with the line
+        # numbers is only there when the document on screen has something
+        # in it, and the document that was on screen before the click was
+        # empty. The places that were read before the click are the ones of
+        # that empty document, and they say that the strip is not there.
+        for ($attempt = 0; $attempt -lt 40; $attempt++) {
+            $places = Get-Places (Get-WindowLayout $layoutFile)
+            if ($places.GutterWidth -gt 0) { break }
+            Write-Host "the strip with the line numbers is not there yet"
+            Start-Sleep -Milliseconds 250
+        }
+        Write-Host "the strip with the line numbers is $($places.GutterWidth) wide"
+
         $three = Save-Window $handle $shotSized
         Write-Host "saved $shotSized"
         # The line numbers, and not the text: the text of the document has

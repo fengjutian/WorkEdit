@@ -7866,6 +7866,10 @@ impl NativeApplication {
             .collect();
         let Some(panel) = self.symbol_panel.as_mut() else { return false; };
         panel.set_symbols(entries);
+        // The status of the panel is the status of the window: the bar at
+        // the bottom says what the list of the symbols holds, and the answer
+        // of the server is part of that list.
+        self.status = Some(panel.status().to_owned());
         // The name that is in the box may have grown while the answer was on
         // its way. The answer is about the old name, so the new one is asked
         // about now.
@@ -19940,6 +19944,42 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn the_panel_of_the_symbols_shows_only_the_symbols_that_match_the_name() {
+        let mut app = app_with_symbols("symbol-app-filter");
+        wait_for_the_symbols(&mut app);
+        {
+            let panel = app.symbol_panel.as_ref().expect("the panel is open");
+            assert_eq!(panel.shown().len(), 2, "the two symbols of the file are there");
+        }
+        for letter in ["s", "e", "c", "o", "n", "d"] {
+            assert!(app.handle_symbol_panel_key(&character(letter), Some(letter)));
+        }
+        let panel = app.symbol_panel.as_ref().expect("the panel is open");
+        assert_eq!(
+            panel.shown().len(),
+            1,
+            "only the symbol whose name has the text in it is left"
+        );
+        assert_eq!(panel.shown()[0].name, "second", "the symbol that is left is the one that matches");
+    }
+
+    #[test]
+    fn a_name_that_is_written_before_the_index_comes_keeps_the_symbols() {
+        let mut app = app_with_symbols("symbol-app-filter-late");
+        for letter in ["s", "e", "c", "o", "n", "d"] {
+            assert!(app.handle_symbol_panel_key(&character(letter), Some(letter)));
+        }
+        wait_for_the_symbols(&mut app);
+        let panel = app.symbol_panel.as_ref().expect("the panel is open");
+        assert_eq!(
+            panel.shown().len(),
+            1,
+            "the index that comes later does not take the symbols away"
+        );
+        assert_eq!(panel.shown()[0].name, "second", "the symbol that is left is the one that matches");
     }
 
     #[test]

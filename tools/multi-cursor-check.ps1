@@ -226,6 +226,29 @@ function Send-Chord([int[]]$modifiers, [int]$virtualKey) {
     Start-Sleep -Milliseconds 400
 }
 
+# Two keys with the three keys of the box of text held down.
+#
+# The keys that make a box of text are held down while the box grows: a box
+# that is over when the keys are let go is a box that starts again from the
+# caret every time, and a box that starts again is a box of one line.
+function Send-Box-Keys([int]$firstKey, [int]$secondKey) {
+    foreach ($modifier in @($VK_CONTROL, $VK_SHIFT, $VK_MENU)) {
+        [Win32]::keybd_event([byte]$modifier, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 80
+    }
+    foreach ($key in @($firstKey, $secondKey)) {
+        [Win32]::keybd_event([byte]$key, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 80
+        [Win32]::keybd_event([byte]$key, 0, 2, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 400
+    }
+    foreach ($modifier in @($VK_MENU, $VK_SHIFT, $VK_CONTROL)) {
+        [Win32]::keybd_event([byte]$modifier, 0, 2, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 80
+    }
+    Start-Sleep -Milliseconds 400
+}
+
 function Save-Window([IntPtr]$handle, [string]$path) {
     $client = New-Object Win32+RECT
     for ($attempt = 0; $attempt -lt 5; $attempt++) {
@@ -445,10 +468,11 @@ try {
         Start-Sleep -Seconds 1
 
         # The column selection: a box over the same column of two lines.
+        # The three keys are held down while both of them are pressed: the
+        # box is over when the keys are let go, and a box that starts again
+        # from the caret is a box of one line.
         Focus-Editor $handle
-        Send-Chord @($VK_CONTROL, $VK_SHIFT, $VK_MENU) $VK_DOWN
-        Start-Sleep -Milliseconds 700
-        Send-Chord @($VK_CONTROL, $VK_SHIFT, $VK_MENU) $VK_RIGHT
+        Send-Box-Keys $VK_DOWN $VK_RIGHT
         Start-Sleep -Seconds 1
 
         $box = Save-Window $handle $shotBox

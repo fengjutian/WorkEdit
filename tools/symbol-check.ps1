@@ -366,49 +366,57 @@ function Get-PanelBottom($picture, [int]$left, [int]$top, [int]$limit, [int[]]$p
 #
 # The list is looked for in the picture instead of being counted from a
 # number that is written down here: the panel is drawn where it fits, and a
-# number that is written down twice goes wrong. The list is the part of the
-# panel that has the ground of the panel, and a row of it has ink in it.
+# number that is written down twice goes wrong. The first row of the list is
+# where the rows start: the line the name is typed into is above it. Every
+# row of the list is one pitch high, so every row is a piece of the picture
+# that is looked at on its own.
 #
-# The ink is told from the ground of the panel and not from the ground of the
-# row: the row that is picked has a colour of its own.
-function Count-FilledRows($picture, [int]$left, [int]$top, [int]$width, [int]$limit, [int[]]$panelGround) {
-    # Where the ground of the panel begins and where it ends: the run of it
-    # that starts the list. The box the name is typed into has a ground of
-    # its own, and the line of it is the accent of the editor.
-    $first = -1
-    $last = -1
-    for ($y = $top; $y -lt $top + $limit; $y++) {
+# The panel is measured in the picture as well: its bottom is the last row
+# of its ground, and its right is where that ground ends. The ink is told
+# from the ground of the panel and not from the ground of the row: the row
+# that is picked has a colour of its own.
+function Count-FilledRows($picture, [int]$left, [int]$firstRow, [int]$limit, [int[]]$panelGround, [int]$pitch) {
+    # Where the ground of the panel is: the bottom of the panel is the last
+    # row of it.
+    $bottom = $firstRow - 1
+    for ($y = $firstRow; $y -lt $firstRow + $limit; $y++) {
         if ($y -lt 0 -or $y -ge $picture.Height) { continue }
         $pixel = $picture.GetPixel($left, $y)
         $isGround = [Math]::Abs($pixel.R - $panelGround[0]) -le 2 -and
             [Math]::Abs($pixel.G - $panelGround[1]) -le 2 -and
             [Math]::Abs($pixel.B - $panelGround[2]) -le 2
-        if (-not $isGround) {
-            if ($first -ge 0) { break }
-            continue
-        }
-        if ($first -lt 0) { $first = $y }
-        $last = $y
+        if ($isGround) { $bottom = $y }
     }
-    if ($first -lt 0) { return 0 }
-    # The rows that have ink in them: a row of text is a band of rows that
-    # have ink, and two rows of text are two bands.
+    if ($bottom -lt $firstRow) { return 0 }
+    # The right of the panel: the ground of the panel ends where the panel
+    # ends, and past it is the document.
+    $right = $left
+    for ($x = $left; $x -lt $picture.Width; $x++) {
+        $pixel = $picture.GetPixel($x, $bottom)
+        $isGround = [Math]::Abs($pixel.R - $panelGround[0]) -le 2 -and
+            [Math]::Abs($pixel.G - $panelGround[1]) -le 2 -and
+            [Math]::Abs($pixel.B - $panelGround[2]) -le 2
+        if (-not $isGround) { break }
+        $right = $x
+    }
+    # The rows that have ink in them: a row of the list that has something
+    # written in it has ink, and the rows below the last one have none.
     $rows = 0
-    $inBand = $false
-    for ($y = $first; $y -le $last; $y++) {
+    for ($top = $firstRow; $top -le $bottom; $top += $pitch) {
         $ink = 0
-        for ($x = $left; $x -lt $left + $width; $x++) {
-            if ($x -lt 0 -or $x -ge $picture.Width) { continue }
-            $pixel = $picture.GetPixel($x, $y)
-            if ([Math]::Abs($pixel.R - $panelGround[0]) -gt 6 -or
-                [Math]::Abs($pixel.G - $panelGround[1]) -gt 6 -or
-                [Math]::Abs($pixel.B - $panelGround[2]) -gt 6) {
-                $ink++
+        for ($y = $top; $y -lt $top + $pitch -and $y -le $bottom; $y++) {
+            for ($x = $left; $x -le $right; $x++) {
+                if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+                $pixel = $picture.GetPixel($x, $y)
+                if ([Math]::Abs($pixel.R - $panelGround[0]) -gt 6 -or
+                    [Math]::Abs($pixel.G - $panelGround[1]) -gt 6 -or
+                    [Math]::Abs($pixel.B - $panelGround[2]) -gt 6) {
+                    $ink++
+                }
             }
         }
-        $hasInk = $ink -gt 5
-        if ($hasInk -and -not $inBand) { $rows++ }
-        $inBand = $hasInk
+        if ($ink -le 5) { break }
+        $rows++
     }
     return $rows
 }
@@ -538,9 +546,9 @@ try {
         # How many rows of the list have something written in them: the
         # project has two functions in it.
         $listLeft = [int]($panel.Left + (To-Screen $boxX))
-        $listTop = [int]($panel.Top + (To-Screen $boxY))
-        $rowsBefore = Count-FilledRows $panel.Bitmap $listLeft $listTop (To-Screen $BOX_WIDTH) `
-            (To-Screen ($ROW * 8)) $PANEL_RGB
+        $listTop = [int]($panel.Top + (To-Screen $rowOneY))
+        $rowsBefore = Count-FilledRows $panel.Bitmap $listLeft $listTop `
+            (To-Screen ($ROW * 8)) $PANEL_RGB $ROW
         Write-Host "rows of the list that have something in them: $rowsBefore"
 
         # A name is written: only the symbols that have it in their name are
@@ -552,9 +560,9 @@ try {
         Write-Host "saved $shotFiltered"
 
         $filteredLeft = [int]($filtered.Left + (To-Screen $boxX))
-        $filteredTop = [int]($filtered.Top + (To-Screen $boxY))
-        $rowsAfter = Count-FilledRows $filtered.Bitmap $filteredLeft $filteredTop (To-Screen $BOX_WIDTH) `
-            (To-Screen ($ROW * 8)) $PANEL_RGB
+        $filteredTop = [int]($filtered.Top + (To-Screen $rowOneY))
+        $rowsAfter = Count-FilledRows $filtered.Bitmap $filteredLeft $filteredTop `
+            (To-Screen ($ROW * 8)) $PANEL_RGB $ROW
         Write-Host "rows of the list after the name was written: $rowsAfter"
 
         Check 'writing a name leaves only the symbols that match it' `

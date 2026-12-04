@@ -1471,6 +1471,50 @@ mod tests {
     }
 
     #[test]
+    fn the_bracket_is_drawn_over_the_line_the_caret_is_on() {
+        // The line of the caret is a little lighter than the rest, and the
+        // colour of it has no transparency in it. When that line is painted
+        // over the block of the bracket that goes with the one next to the
+        // caret, the block is not there any more: the person who looks for
+        // the bracket that goes with the one next to the caret sees nothing.
+        let text = "fn main() {\n    foo(1);\n}\n";
+        let (view, mut editor) = view_of(text);
+        let closing = text.find(')').unwrap();
+        let opening = text.find('(').unwrap();
+        // The caret goes right after the bracket of the call.
+        editor.set_carets(&[TextOffset(closing + 1)]);
+
+        let mut scene = FrameScene::default();
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        let mut overlay = no_overlay(&[]);
+        overlay.bracket = Some(opening..opening + 1);
+        view.draw(
+            &mut scene,
+            &editor,
+            "",
+            Rect::new(0.0, 0.0, 1000.0, 200.0),
+            overlay,
+            &mut measurer,
+            &theme(),
+        );
+
+        let lit = scene
+            .quads
+            .iter()
+            .position(|quad| quad.color == theme().window.editor_line_highlight_background);
+        let bracket = scene
+            .quads
+            .iter()
+            .position(|quad| quad.color == theme().window.editor_bracket_match_background);
+        assert!(lit.is_some(), "the line of the caret is lit");
+        assert!(bracket.is_some(), "the bracket is drawn");
+        assert!(
+            bracket.unwrap() > lit.unwrap(),
+            "the bracket is drawn over the line of the caret"
+        );
+    }
+
+    #[test]
     fn the_highlights_are_drawn_in_their_own_color() {
         let text = "fn main() {}\n";
         let (view, editor) = view_of(text);
