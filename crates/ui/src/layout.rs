@@ -190,7 +190,8 @@ impl TextLayout {
             }
             metrics.width += added_width;
 
-            for (segment, bounds) in wrap(&text, &metrics, width) {
+            let remaining = max_lines - layout.lines.len();
+            for (segment, bounds) in wrap(&text, &metrics, width, remaining) {
                 let start = line_range.start.0 + segment.start;
                 let end = line_range.start.0 + segment.end;
                 let origin = if segment.is_empty() { 0.0 } else { metrics.offset_at(segment.start) };
@@ -206,9 +207,6 @@ impl TextLayout {
                     boundaries: bounds,
                     y: layout.lines.len() as f32 * line_height,
                 });
-                if layout.lines.len() >= max_lines {
-                    break;
-                }
             }
             logical_line += 1;
         }
@@ -327,7 +325,7 @@ impl TextLayout {
 ///
 /// Returns the byte ranges of the pieces, together with the x offsets of
 /// their byte boundaries relative to the piece's own start.
-fn wrap(text: &str, metrics: &LineMetrics, width: f32) -> Vec<(Range<usize>, Vec<f32>)> {
+fn wrap(text: &str, metrics: &LineMetrics, width: f32, max_rows: usize) -> Vec<(Range<usize>, Vec<f32>)> {
     if text.is_empty() {
         return vec![(0..0, vec![0.0])];
     }
@@ -349,6 +347,9 @@ fn wrap(text: &str, metrics: &LineMetrics, width: f32) -> Vec<(Range<usize>, Vec
                 segment_start..index,
                 relative(&metrics.boundaries, segment_start, index),
             ));
+            if pieces.len() == max_rows {
+                return pieces;
+            }
             segment_start = index;
         }
     }

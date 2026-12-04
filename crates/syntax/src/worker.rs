@@ -24,7 +24,7 @@ use std::{
     thread,
 };
 
-use codeweaver_text::BufferVersion;
+use codeweaver_text::{Buffer, BufferVersion};
 
 use crate::{Foldable, Highlight, HighlightPolicy, Language, Syntax};
 
@@ -37,7 +37,7 @@ enum Job {
     /// Asks for the highlights of a range of the text.
     Highlight {
         version: BufferVersion,
-        text: String,
+        text: Box<dyn FnOnce() -> String + Send>,
         range: Range<usize>,
         lines: usize,
         /// Where the caret is, so that the bracket next to it can be found.
@@ -140,6 +140,29 @@ impl SyntaxWorker {
         lines: usize,
         caret: usize,
     ) {
+        self.queue_highlight(version, Box::new(move || text), range, lines, caret);
+    }
+
+    /// Shares the rope until the worker needs contiguous text.
+    pub fn request_buffer(&mut self, buffer: &Buffer, range: Range<usize>, caret: usize) {
+        let reader = buffer.text_reader();
+        self.queue_highlight(
+            buffer.version(),
+            Box::new(move || reader.text()),
+            range,
+            buffer.line_count(),
+            caret,
+        );
+    }
+
+    fn queue_highlight(
+        &mut self,
+        version: BufferVersion,
+        text: Box<dyn FnOnce() -> String + Send>,
+        range: Range<usize>,
+        lines: usize,
+        caret: usize,
+    ) {
         self.generation += 1;
         let _ = self.requests.send(Job::Highlight {
             version,
@@ -217,6 +240,7 @@ fn run(requests: Receiver<Job>, results: std::sync::mpsc::Sender<Outcome>, langu
                         // that is gone.
                         continue;
                     }
+                    let text = text();
                     syntax.parse_text(&text, version, lines);
                     let degraded = syntax.is_degraded();
                     let highlights = if degraded {

@@ -1,6 +1,8 @@
-# CodeWeaver Editor
+# Möbius Editor（麦比乌斯编辑器）
 
-CodeWeaver 的自研原生编辑器。渲染基于 `wgpu`，窗口事件基于 `winit`；项目会借鉴
+<img src="assets/logo.png" width="96" height="96" alt="Möbius Editor（麦比乌斯编辑器）标志" />
+
+Möbius Editor 是一款自研原生代码编辑器，支持通过 ACP 接入 CodeWeaver 的 Agent 运行时。渲染基于 `wgpu`，窗口事件基于 `winit`；项目会借鉴
 GPUI 的单向状态更新、帧调度和组件化思想，但不依赖 GPUI，也不复制其实现。
 
 ## 当前状态

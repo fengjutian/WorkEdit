@@ -25,6 +25,7 @@
 
 use std::{
     cmp::Ordering,
+    collections::HashMap,
     io,
     path::{Path, PathBuf},
 };
@@ -597,31 +598,25 @@ fn refresh_node(
     ignored: &[String],
     first_error: &mut Option<io::Error>,
 ) {
-    let mut previous = std::mem::take(&mut node.children);
     match read_children(worktree, &node.path, node.depth + 1, ignored) {
         Ok(mut children) => {
+            let mut expanded: HashMap<_, _> = std::mem::take(&mut node.children)
+                .into_iter()
+                .filter(|child| child.kind == NodeKind::Directory && child.expanded)
+                .map(|child| (child.name, child.children))
+                .collect();
             for child in &mut children {
                 if child.kind != NodeKind::Directory {
                     continue;
                 }
-                let Some(index) = previous.iter().position(|previous| {
-                    previous.kind == NodeKind::Directory && previous.name == child.name
-                }) else {
-                    continue;
-                };
-                let old = previous.swap_remove(index);
-                child.expanded = old.expanded;
-                // The cached children move into the new node so that the
-                // directories below it keep their state when this node is
-                // re-read in the step that follows.
-                if child.expanded {
-                    child.children = old.children;
+                if let Some(previous_children) = expanded.remove(&child.name) {
+                    child.expanded = true;
+                    child.children = previous_children;
                 }
             }
             node.children = children;
         }
         Err(error) => {
-            node.children = previous;
             if first_error.is_none() {
                 *first_error = Some(error);
             }

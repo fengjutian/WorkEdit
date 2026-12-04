@@ -81,6 +81,8 @@ pub struct Renderer {
     /// The buffer of the rectangles that are drawn over the text.
     overlay_quad_buffer: wgpu::Buffer,
     overlay_quad_capacity: usize,
+    quad_instances: Vec<QuadInstance>,
+    overlay_quad_instances: Vec<QuadInstance>,
     /// Whether the surface does the sRGB encoding itself.
     ///
     /// An sRGB surface takes linear colours and writes the colour of the
@@ -584,6 +586,8 @@ impl Renderer {
             quad_capacity,
             overlay_quad_buffer,
             overlay_quad_capacity: quad_capacity,
+            quad_instances: Vec::new(),
+            overlay_quad_instances: Vec::new(),
             linear_colors: format.is_srgb(),
             text,
         })
@@ -621,7 +625,9 @@ impl Renderer {
             return Ok(());
         }
         let scale = scale_factor as f32;
-        let mut instances: Vec<QuadInstance> = Vec::with_capacity(scene.quads.len() + 1);
+        let instances = &mut self.quad_instances;
+        instances.clear();
+        instances.reserve(scene.quads.len() + 1);
         // The ground of the window is a rectangle of its own, and it is drawn
         // before everything else.
         if let Some(ground) = ground_quad(scene.clear, scale, self.size, self.linear_colors) {
@@ -633,22 +639,25 @@ impl Renderer {
                 .iter()
                 .filter_map(|quad| quad_instance(quad, scale, self.size, self.linear_colors)),
         );
-        let overlay_instances: Vec<_> = scene
-            .overlay_quads
-            .iter()
-            .filter_map(|quad| quad_instance(quad, scale, self.size, self.linear_colors))
-            .collect();
+        let overlay_instances = &mut self.overlay_quad_instances;
+        overlay_instances.clear();
+        overlay_instances.reserve(scene.overlay_quads.len());
+        overlay_instances.extend(scene.overlay_quads.iter().filter_map(|quad| {
+            quad_instance(quad, scale, self.size, self.linear_colors)
+        }));
+        let quad_count = instances.len() as u32;
+        let overlay_quad_count = overlay_instances.len() as u32;
         upload_quads(
             &self.device,
             &self.queue,
-            &instances,
+            instances,
             &mut self.quad_buffer,
             &mut self.quad_capacity,
         );
         upload_quads(
             &self.device,
             &self.queue,
-            &overlay_instances,
+            overlay_instances,
             &mut self.overlay_quad_buffer,
             &mut self.overlay_quad_capacity,
         );
@@ -678,10 +687,10 @@ impl Renderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            if !instances.is_empty() {
+            if quad_count != 0 {
                 pass.set_pipeline(&self.rect_pipeline);
                 pass.set_vertex_buffer(0, self.quad_buffer.slice(..));
-                pass.draw(0..6, 0..instances.len() as u32);
+                pass.draw(0..6, 0..quad_count);
             }
             self.text
                 .renderer
@@ -689,10 +698,10 @@ impl Renderer {
             // The rectangles that float over the window are drawn after its
             // text: a menu that opens over the file tree covers the tree, and
             // not the other way round.
-            if !overlay_instances.is_empty() {
+            if overlay_quad_count != 0 {
                 pass.set_pipeline(&self.rect_pipeline);
                 pass.set_vertex_buffer(0, self.overlay_quad_buffer.slice(..));
-                pass.draw(0..6, 0..overlay_instances.len() as u32);
+                pass.draw(0..6, 0..overlay_quad_count);
             }
             // The text of those rectangles is drawn last of all.
             self.text

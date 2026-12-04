@@ -1,12 +1,12 @@
 # Zed 架构与技术参考
 
-CodeWeaver 继续使用自研 UI，以 `winit` 处理窗口和输入，以 `wgpu` 与 `glyphon` 渲染。GPUI 提供状态更新、帧调度和组件组织的设计参考。编辑器功能通过现有 `platform`、`ui`、`editor-core`、`text`、`syntax` 和 `workspace` 分层落地。参见[编辑器架构约束](ARCHITECTURE.md)。
+Möbius Editor 使用自研 UI，以 `winit` 处理窗口和输入，以 `wgpu` 与 `glyphon` 渲染。GPUI 提供状态更新、帧调度和组件组织的设计参考。编辑器功能通过现有 `platform`、`ui`、`editor-core`、`text`、`syntax` 和 `workspace` 分层落地。参见[编辑器架构约束](ARCHITECTURE.md)。
 
 Zed 源码路径以本地 `zed/` checkout `2a1fed50ce` 为基准。下表可作为开发时的源码索引。
 
 ## 编辑器架构
 
-| 方向 | 可借鉴的机制 | CodeWeaver 现状与后续 |
+| 方向 | 可借鉴的机制 | Möbius Editor 现状与后续 |
 |---|---|---|
 | GPUI 状态与帧调度 | 主线程拥有界面状态，后台任务回传结果。按焦点和上下文分发动作，在状态变化后请求重绘。[窗口](../zed/crates/gpui/src/window.rs) · [键位](../zed/crates/gpui/src/keymap.rs) | 继续沿用现有窗口和渲染栈。后续可测量输入、布局、绘制和任务回传各阶段的耗时。[窗口层](../crates/platform/src/lib.rs) |
 | 显示坐标 | 将缓冲区坐标经过内联内容、折叠和软换行映射到视觉行，使光标、选区和鼠标命中使用同一结果。[Display Map](../zed/crates/editor/src/display_map.rs) · [折叠](../zed/crates/editor/src/display_map/fold_map.rs) · [换行](../zed/crates/editor/src/display_map/wrap_map.rs) · [内联内容](../zed/crates/editor/src/display_map/inlay_map.rs) | 现有布局统一了软换行和折叠后的定位，支持换行边界方向、垂直移动首选列和 LSP 内联提示。后续可验证密集提示、多光标与输入法组合输入。[布局](../crates/ui/src/layout.rs) · [编辑器视图](../crates/platform/src/editor_view.rs) |

@@ -166,6 +166,15 @@ impl Buffer {
         self.rope.to_string()
     }
 
+    /// Shares the current text for background readers without copying anchors.
+    pub fn text_reader(&self) -> Self {
+        Self {
+            rope: self.rope.clone(),
+            version: self.version,
+            ..Self::default()
+        }
+    }
+
     /// Whether the buffer holds exactly `text`.
     ///
     /// The comparison runs over the pieces the rope is made of, so asking a

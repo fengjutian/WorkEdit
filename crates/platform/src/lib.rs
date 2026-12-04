@@ -2531,9 +2531,8 @@ impl NativeApplication {
         }
 
         if pane.asked.as_ref() != Some(&(version, visible.clone(), wanted)) {
-            let text = pane.editor.text();
             pane.syntax
-                .request(version, text, visible.clone(), lines, caret);
+                .request_buffer(pane.editor.buffer(), visible.clone(), caret);
             pane.asked = Some((version, visible, wanted));
         }
         let Some(outcome) = pane.syntax.poll() else {
@@ -8392,8 +8391,17 @@ impl NativeApplication {
     }
 
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let icon = winit::window::Icon::from_rgba(
+            include_bytes!("../../../assets/logo.rgba").to_vec(),
+            64,
+            64,
+        )
+        .ok();
+        #[cfg(windows)]
+        let taskbar_icon = icon.clone();
         let attributes = WindowAttributes::default()
             .with_title(WINDOW_TITLE)
+            .with_window_icon(icon)
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_fullscreen(self.fullscreen.then(|| Fullscreen::Borderless(None)))
             .with_min_inner_size(LogicalSize::new(640.0, 480.0))
@@ -8405,6 +8413,11 @@ impl NativeApplication {
             // part of the wait: the window is on the screen for as long as
             // the GPU is busy.
             .with_visible(false);
+        #[cfg(windows)]
+        let attributes = {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attributes.with_taskbar_icon(taskbar_icon)
+        };
         let window = Arc::new(
             event_loop
                 .create_window(attributes)

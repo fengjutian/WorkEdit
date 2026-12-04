@@ -1,4 +1,4 @@
-# CodeWeaver 原生编辑器国际化设计
+# Möbius Editor 国际化设计
 
 状态：计划
 
