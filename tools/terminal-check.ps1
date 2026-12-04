@@ -347,13 +347,12 @@ function Get-PanelTop($picture, [int]$left, [int]$bottom, [int]$limit, [int[]]$g
 # The content of the panel of the terminal: the place where the shell says
 # what it has to say.
 function Get-TerminalContent($shot) {
-    $statusTop = $shot.Top + (To-Screen ($places.ClientHeight - $places.StatusBarHeight))
-    $top = Get-PanelTop $shot.Bitmap ($shot.Left + 2) $statusTop (To-Screen 300) $PANEL_RGB
+    $panel = Get-Places (Get-LayoutOf $layoutFile ($shot.Height / $script:Scale))
     return @{
-        Left = $shot.Left
-        Top = $top
-        Width = $shot.Width
-        Height = $statusTop - $top
+        Left = $shot.Left + (To-Screen $panel.BottomLeft)
+        Top = $shot.Top + (To-Screen $panel.BottomTop)
+        Width = To-Screen $panel.BottomWidth
+        Height = To-Screen $panel.BottomHeight
     }
 }
 

@@ -540,10 +540,11 @@ try {
         # The first row of the two columns of the panel.
         $frameRowY = $panelTop + $ROW_TOP
         # The mark of the frame that is picked, and the text of the frames.
-        $markerX = $STACK_LEFT
-        $frameX = $STACK_LEFT + $FRAME_TEXT_LEFT
+        $markerX = $places.BottomLeft + $STACK_LEFT
+        $frameX = $markerX + $FRAME_TEXT_LEFT
         # The column of the variables stands on the same rows as the stack.
-        $variableX = $VARIABLE_LEFT
+        $variableX = $places.BottomLeft + $VARIABLE_LEFT
+        $outputX = $places.BottomLeft + $OUTPUT_LEFT
         $variableY = $frameRowY
         # What the adapter said is under the two columns.
         $outputY = $panelTop + $ROW_TOP + $OUTPUT_ROWS * $ROW_HEIGHT
@@ -615,7 +616,7 @@ try {
             Start-Sleep -Seconds 3
             $shot = Save-Window $handle $shotStopped
             $variables = Count-In $shot (To-Screen $variableX) (To-Screen $variableY) (To-Screen 500) (To-Screen 20) $VARIABLE_RGB 14
-            $said = Count-In $shot (To-Screen $OUTPUT_LEFT) (To-Screen $outputY) (To-Screen 500) (To-Screen 100) $OUTPUT_RGB 14
+            $said = Count-In $shot (To-Screen $outputX) (To-Screen $outputY) (To-Screen 500) (To-Screen 100) $OUTPUT_RGB 14
             Write-Host "attempt ${attempt}: $variables pixels of variables, $said pixels of what the adapter said"
             if ($variables -gt 20) {
                 $stoppedShot = $shot
@@ -644,7 +645,7 @@ try {
         # A click on the second frame of the stack picks that frame: the
         # mark moves to the frame that was clicked on.
         $previous = Focus-Editor $handle
-        Click-At $handle 40 ($frameRowY + $ROW_HEIGHT)
+        Click-At $handle ($places.BottomLeft + 40) ($frameRowY + $ROW_HEIGHT)
         Start-Sleep -Seconds 2
 
         $pickedShot = Save-Window $handle $shotPicked
@@ -660,7 +661,7 @@ try {
         $before = Count-In $pickedShot (To-Screen $bodyX) (To-Screen $bodyY) (To-Screen $BODY_WIDTH) (To-Screen $places.LineHeight) $STRING_RGB 16
         Write-Host "pixels of the string of the file that is on the screen: $before"
         $previous = Focus-Editor $handle
-        Double-Click-At $handle 40 ($frameRowY + $ROW_HEIGHT)
+        Double-Click-At $handle ($places.BottomLeft + 40) ($frameRowY + $ROW_HEIGHT)
         Start-Sleep -Seconds 3
 
         $jumpedShot = Save-Window $handle $shotJumped
@@ -703,7 +704,7 @@ try {
 
         $evaluatedShot = Save-Window $handle $shotEvaluated
         Write-Host "saved $shotEvaluated"
-        $evaluated = Count-In $evaluatedShot (To-Screen $OUTPUT_LEFT) (To-Screen $outputY) (To-Screen 500) (To-Screen 100) $OUTPUT_RGB 14
+        $evaluated = Count-In $evaluatedShot (To-Screen $outputX) (To-Screen $outputY) (To-Screen 500) (To-Screen 100) $OUTPUT_RGB 14
         Write-Host "pixels of what the panel says: $said before, $evaluated after"
         Check 'the worth of the expression is in the panel' ($evaluated -gt $said) `
             "$evaluated pixels after, $said before"

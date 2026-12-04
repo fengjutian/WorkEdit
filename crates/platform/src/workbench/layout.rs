@@ -688,8 +688,15 @@ mod tests {
 
     #[test]
     fn the_panel_at_the_bottom_takes_the_room_of_the_text() {
-        let without = WindowLayout::of(size(), 0.0, true, &one());
-        let with = WindowLayout::of(size(), 200.0, true, &one());
+        let without = WindowLayout::with_agent(size(), 0.0, true, &one(), true);
+        let with = WindowLayout::with_agent(size(), 200.0, true, &one(), true);
+        let panel = with.bottom_panel;
+        assert_eq!(panel.origin.x, with.sidebar.max_x());
+        assert!(panel.max_x() <= with.agent_panel.origin.x);
+        assert_eq!(panel.origin.y, with.column(0).unwrap().column.max_y());
+        assert_eq!(panel.max_y(), with.status_bar.origin.y);
+        assert_eq!(with.sidebar, without.sidebar);
+        assert_eq!(with.agent_panel, without.agent_panel);
         assert_eq!(
             with.column(0).expect("there is a column").body.size.height,
             without

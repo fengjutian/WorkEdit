@@ -65,9 +65,14 @@ pub enum Action {
 
 fn buttons(panel: Rect) -> impl Iterator<Item = (Action, Rect)> {
     let close = panel.size.width.min(32.0);
-    let width = ((panel.size.width - close) / TABS.len() as f32).min(112.0);
+    let widths = [54.0, 54.0, 58.0, 94.0];
+    let scale = ((panel.size.width - close) / widths.iter().sum::<f32>()).min(1.0);
+    let mut x = panel.origin.x;
     TABS.into_iter().enumerate().map(move |(index, tab)| {
-        (Action::Select(tab), Rect::new(panel.origin.x + index as f32 * width, panel.origin.y, width, HEADER))
+        let width = widths[index] * scale;
+        let rect = Rect::new(x, panel.origin.y, width, HEADER);
+        x += width;
+        (Action::Select(tab), rect)
     }).chain(std::iter::once((
         Action::Hide,
         Rect::new(panel.max_x() - close, panel.origin.y, close, HEADER),
@@ -87,6 +92,11 @@ pub fn draw(scene: &mut FrameScene, panel: Rect, active: Tab, problems: usize, t
     let header = Rect::new(panel.origin.x, panel.origin.y, panel.size.width, HEADER);
     // The ground of the strip of tabs.
     scene.push_quad(header, theme.window.widget_background, header);
+    scene.push_quad(
+        Rect::new(header.origin.x, header.origin.y, header.size.width, 1.0),
+        theme.window.panel_border,
+        header,
+    );
     for (action, rect) in buttons(panel) {
         let selected = action == Action::Select(active);
         if selected {

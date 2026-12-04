@@ -282,10 +282,10 @@ function Count-Color($picture, [int]$left, [int]$top, [int]$width, [int]$height,
 function Get-PanelRect($shot, $places) {
     $height = $places.BottomHeight
     return @{
-        Left = $shot.Left
+        Left = $shot.Left + [int](To-Screen $places.BottomLeft)
         # The panel is above the bar at the bottom of the window.
-        Top = $shot.Top + [int](To-Screen ($places.StatusBarTop - $height))
-        Width = $shot.Width
+        Top = $shot.Top + [int](To-Screen $places.BottomTop)
+        Width = [int](To-Screen $places.BottomWidth)
         Height = [int](To-Screen $height)
     }
 }
