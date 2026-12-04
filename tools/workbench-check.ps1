@@ -190,6 +190,12 @@ function To-Physical([double]$value) {
     return $value * $script:Factor
 }
 
+# The screen is bigger than the window when the screen is scaled: the editor
+# draws in logical pixels and the screen has physical ones.
+function To-Screen([double]$logical) {
+    return [int]($logical * $script:Factor)
+}
+
 # Presses a key.
 #
 # Only the key goes down and comes up. The character is not posted with it:
@@ -264,8 +270,8 @@ function Save-Window([IntPtr]$handle, [string]$path) {
 # pointer is put out of the way afterwards, so that its own messages do not
 # fight with the click.
 function Click-At($shot, [double]$x, [double]$y) {
-    $screenX = $shot.ScreenLeft + [int](To-Physical $x)
-    $screenY = $shot.ScreenTop + [int](To-Physical $y)
+    $screenX = $shot.ScreenLeft + (To-Screen $x)
+    $screenY = $shot.ScreenTop + (To-Screen $y)
     [Win32]::SetCursorPos($screenX, $screenY) | Out-Null
     Start-Sleep -Milliseconds 500
     [Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
