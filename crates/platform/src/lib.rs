@@ -6393,7 +6393,8 @@ impl NativeApplication {
         }
     }
 
-    fn request_hover(&mut self) {        if self.navigation_request.is_some() || self.hover_pending {
+    fn request_hover(&mut self) {
+        if self.navigation_request.is_some() || self.hover_pending {
             self.status = Some("上一个语言请求还没有返回".to_owned());
             return;
         }
@@ -6414,6 +6415,37 @@ impl NativeApplication {
             Ok(()) => { self.hover_pending = true; self.hover = None; }
             Err(error) => self.status = Some(format!("语言服务器请求失败：{error}")),
         }
+    }
+
+    /// Asks the server what the call at the caret looks like.
+    fn request_signature_help(&mut self) {
+        let pane = &self.panes[front_tab(&self.groups)];
+        let caret = pane.editor.caret().0;
+        let uri = pane.document_uri.clone();
+        self.signature_help.ask(
+            self.server.as_ref(),
+            uri.as_deref(),
+            pane.editor.buffer(),
+            caret,
+        );
+    }
+
+    /// Asks the server what the call the caret is in looks like, after a
+    /// character was typed.
+    ///
+    /// The tip appears when the person opens a call or moves on to the next
+    /// parameter of it: those are the two moments at which the call changes.
+    /// A character that changes nothing about the call is not asked about.
+    fn signature_help_on_type(&mut self, typed: &str) {
+        if !typed.ends_with('(') && !typed.ends_with(',') {
+            return;
+        }
+        if self.signature_help.pending() {
+            // A request is on its way. Asking again would only give a second
+            // answer for a call that has already changed.
+            return;
+        }
+        self.request_signature_help();
     }
 
     fn receive_hover_answer(&mut self, answer: serde_json::Value) {
