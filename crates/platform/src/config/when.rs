@@ -52,29 +52,29 @@ impl ContextValue {
 /// The editor as it is now: the table of context keys.
 ///
 /// A key is a name (`editorTextFocus`) and a value is a bool or a piece of text.
-/// 表里没有的键是假的。
+/// A key that is not in the table is false.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContextKeys {
     values: HashMap<String, ContextValue>,
 }
 
 impl ContextKeys {
-    /// 一张空的表。
+    /// An empty table.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 设一个键。
+    /// Sets a key.
     pub fn set(&mut self, key: &str, value: ContextValue) {
         self.values.insert(key.to_owned(), value);
     }
 
-    /// 设一个键：是或不是。
+    /// Sets a key to a bool.
     pub fn set_bool(&mut self, key: &str, value: bool) {
         self.set(key, ContextValue::Bool(value));
     }
 
-    /// 设一个键：一段字。
+    /// Sets a key to a piece of text.
     pub fn set_text(&mut self, key: &str, text: &str) {
         self.set(key, ContextValue::Text(text.to_owned()));
     }
