@@ -353,8 +353,10 @@ fn panel_edge_at(layout: &WindowLayout, point: Point) -> Option<PanelEdge> {
     if layout.agent_panel.size.width > 0.0 && (point.x - layout.agent_panel.origin.x).abs() <= 3.0 {
         return Some(PanelEdge::Agent);
     }
-    if layout.bottom_height > 0.0
-        && (point.y - layout.status_bar.origin.y + layout.bottom_height).abs() <= 4.0
+    if layout.bottom_height > bottom_panel::HEADER
+        && point.x >= layout.bottom_panel.origin.x
+        && point.x <= layout.bottom_panel.max_x()
+        && (point.y - layout.bottom_panel.origin.y).abs() <= 4.0
     {
         return Some(PanelEdge::Bottom);
     }
@@ -6630,9 +6632,9 @@ impl NativeApplication {
         }
         if let Some(tab) = self.visible_bottom_tab()
             && layout.bottom_height > bottom_panel::HEADER
-            && task_panel_rect(size, layout.bottom_height).contains(cursor)
+            && layout.bottom_panel.contains(cursor)
         {
-            let panel = task_panel_rect(size, layout.bottom_height);
+            let panel = layout.bottom_panel;
             match bottom_panel::hit(panel, cursor) {
                 Some(bottom_panel::Action::Hide) => self.hide_bottom_panel(),
                 Some(bottom_panel::Action::Select(selected)) => {
@@ -6989,8 +6991,8 @@ impl NativeApplication {
             return false;
         }
         let frames = debug.frames.len();
-        let height = self.window_layout(size).bottom_height - bottom_panel::HEADER;
-        let Some(index) = debug::frame_at_height(cursor, size, frames, height) else {
+        let body = bottom_panel::content(self.window_layout(size).bottom_panel);
+        let Some(index) = debug::frame_in_panel(cursor, body, frames) else {
             return false;
         };
         // Two clicks in a row on the same frame are a double click.
@@ -8337,7 +8339,7 @@ impl NativeApplication {
             && let Some(window) = self.window.as_ref()
         {
             let size = self.window_size(window.scale_factor());
-            let area = bottom_panel::content(task_panel_rect(size, self.window_layout(size).bottom_height));
+            let area = bottom_panel::content(self.window_layout(size).bottom_panel);
             let cell_width = self.renderer.as_mut()
                 .map_or(8.0, |renderer| renderer.measure_text("M", 13.0, TextFamily::Monospace).width);
             let pty_size = portable_pty::PtySize {
@@ -14266,7 +14268,7 @@ impl ApplicationHandler for NativeApplication {
                     && let Some(point) = self.cursor
                 {
                     let size = self.window_size(window.scale_factor());
-                    let panel = task_panel_rect(size, self.window_layout(size).bottom_height);
+                    let panel = self.window_layout(size).bottom_panel;
                     if bottom_panel::content(panel).contains(point) {
                         let lines = match delta {
                             MouseScrollDelta::LineDelta(_, y) => (y * 3.0).round() as isize,
@@ -14310,7 +14312,7 @@ impl ApplicationHandler for NativeApplication {
                 }
                 if self.visible_bottom_tab() == Some(BottomTab::Problems) && let Some(point) = self.cursor {
                     let size = self.window_size(window.scale_factor());
-                    let area = bottom_panel::content(task_panel_rect(size, self.window_layout(size).bottom_height));
+                    let area = bottom_panel::content(self.window_layout(size).bottom_panel);
                     if area.size.height > 0.0 && area.contains(point) {
                         let lines = match delta {
                             MouseScrollDelta::LineDelta(_, lines) => (lines * 3.0).round() as isize,
@@ -14798,13 +14800,13 @@ impl ApplicationHandler for NativeApplication {
                 } else if self.activity_focus {
                     Some(layout.activity_bar)
                 } else if self.terminal_has_focus || self.console_receives_input() {
-                    Some(task_panel_rect(size, layout.bottom_height))
+                    Some(layout.bottom_panel)
                 } else {
                     layout.column(self.groups.active()).map(|column| column.tab_bar)
                 };
                 let sidebar_rows = self.sidebar_rows(layout.sidebar_content());
                 let problems = if bottom_tab == Some(BottomTab::Problems) {
-                    self.bottom_problem_rows(bottom_panel::content(task_panel_rect(size, layout.bottom_height)))
+                    self.bottom_problem_rows(bottom_panel::content(layout.bottom_panel))
                 } else {
                     Vec::new()
                 };
@@ -16043,7 +16045,7 @@ fn build_scene(
     // open: it is what the person types into, and the panels of the task and
     // of the debugger take the same room.
     if layout.bottom_height > bottom_panel::HEADER && let Some(tab) = chrome.bottom_tab {
-        let panel = task_panel_rect(size, layout.bottom_height);
+        let panel = layout.bottom_panel;
         let body = bottom_panel::content(panel);
         scene.push_quad(body, theme.window.panel_background, viewport);
         match tab {
@@ -16059,7 +16061,7 @@ fn build_scene(
             }
             BottomTab::Output | BottomTab::Terminal => {
                 if let Some(task) = chrome.task_panel {
-                    push_task_panel(&mut scene, size, body.size.height, &task, &mut ui_measurer, theme);
+                    push_task_panel(&mut scene, body, &task, &mut ui_measurer, theme);
                 } else {
                     let message = if tab == BottomTab::Output { "暂无任务输出" } else { "点击终端标签启动会话" };
                     bottom_panel::draw_message(&mut scene, body, message, theme);
@@ -16069,9 +16071,8 @@ fn build_scene(
                 if let Some(console) = chrome.console {
                     console::draw(
                         &mut scene,
-                        viewport,
-                        size,
-                        body.size.height,
+                        body,
+                        body,
                         console,
                         chrome.console_output,
                         &mut ui_measurer,
@@ -16080,9 +16081,8 @@ fn build_scene(
                 } else if let Some(debug) = chrome.debug {
                     debug::draw_panel(
                         &mut scene,
-                        viewport,
-                        size,
-                        body.size.height,
+                        body,
+                        body,
                         &debug,
                         theme,
                     );
@@ -17112,19 +17112,6 @@ fn push_root_box(
     }
 }
 
-/// The place of the output panel of the task.
-///
-/// The panel is at the bottom of the window, under the text of the document
-/// and above the status bar.
-fn task_panel_rect(size: Size, height: f32) -> Rect {
-    Rect::new(
-        0.0,
-        size.height - layout::STATUS_BAR_HEIGHT - height,
-        size.width,
-        height,
-    )
-}
-
 /// Draws the output panel of the task.
 ///
 /// The panel says what the task was asked to do and what it is doing now,
@@ -17132,14 +17119,12 @@ fn task_panel_rect(size: Size, height: f32) -> Rect {
 /// When the task takes input, the line that is being typed is under them.
 fn push_task_panel(
     scene: &mut FrameScene,
-    size: Size,
-    height: f32,
+    rect: Rect,
     panel: &TaskPanel<'_>,
     measurer: &mut RendererMeasurer,
     theme: &theme::Palette,
 ) {
-    let viewport = Rect::new(0.0, 0.0, size.width, size.height);
-    let rect = task_panel_rect(size, height);
+    let viewport = rect;
     scene.push_quad(rect, theme.window.panel_background, viewport);
     scene.push_quad(
         Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),

@@ -1024,20 +1024,26 @@ pub fn frame_at(
     size: codeweaver_render::Size,
     frames: usize,
 ) -> Option<usize> {
-    frame_at_height(point, size, frames, DEBUG_PANEL_HEIGHT)
+    let rect = codeweaver_render::Rect::new(
+        0.0,
+        size.height - crate::layout::STATUS_BAR_HEIGHT - DEBUG_PANEL_HEIGHT,
+        size.width,
+        DEBUG_PANEL_HEIGHT,
+    );
+    frame_in_panel(point, rect, frames)
 }
 
-pub fn frame_at_height(
+pub fn frame_in_panel(
     point: codeweaver_render::Point,
-    size: codeweaver_render::Size,
+    panel: codeweaver_render::Rect,
     frames: usize,
-    height: f32,
 ) -> Option<usize> {
-    if point.x < STACK_LEFT || point.x > STACK_LEFT + STACK_WIDTH {
+    let x = point.x - panel.origin.x;
+    if !panel.contains(point) || x < STACK_LEFT || x > STACK_LEFT + STACK_WIDTH {
         return None;
     }
-    let bottom = size.height - crate::layout::STATUS_BAR_HEIGHT;
-    let top = bottom - height + ROW_TOP;
+    let bottom = panel.max_y();
+    let top = panel.origin.y + ROW_TOP;
     if point.y < top || point.y >= bottom {
         return None;
     }
@@ -1079,19 +1085,12 @@ pub struct DebugPanel<'a> {
 pub fn draw_panel(
     scene: &mut codeweaver_render::FrameScene,
     viewport: codeweaver_render::Rect,
-    size: codeweaver_render::Size,
-    height: f32,
+    rect: codeweaver_render::Rect,
     panel: &DebugPanel<'_>,
     theme: &Palette,
 ) {
     use codeweaver_render::{Rect, TextFamily, TextStyle};
 
-    let rect = Rect::new(
-        0.0,
-        size.height - crate::layout::STATUS_BAR_HEIGHT - height,
-        size.width,
-        height,
-    );
     // The ground of the panel.
     scene.push_quad(rect, theme.window.panel_background, viewport);
     // The line of the border at the top of it.

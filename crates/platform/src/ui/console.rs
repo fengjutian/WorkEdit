@@ -13,7 +13,7 @@
 //! *what* to ask, not how.
 
 use codeweaver_dap::protocol::CompletionItem;
-use codeweaver_render::{FrameScene, Rect, Size, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 use winit::keyboard::{Key, NamedKey};
 
