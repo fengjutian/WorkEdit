@@ -1,5 +1,6 @@
 mod activity_bar;
 mod agent;
+mod auto_save;
 mod breadcrumbs;
 mod code_action;
 mod command;
@@ -558,6 +559,20 @@ pub struct NativeApplication {
     /// Whether the spaces at the end of a line are taken away when a file
     /// is saved.
     trim_trailing_whitespace: bool,
+    /// When the editor saves a file by itself.
+    auto_save_mode: auto_save::Mode,
+    /// How long the editor waits before it saves a file by itself.
+    auto_save_delay: Duration,
+    /// When each file was last changed, for the editor that waits a while
+    /// before it saves.
+    auto_save_timer: auto_save::Timer,
+    /// Whether the keyboard was in the editor the last time the editor
+    /// looked.
+    ///
+    /// The automatic save that waits for the focus to leave needs to know
+    /// that the focus **left**: a keyboard that was never in the editor
+    /// cannot leave it.
+    auto_save_editor_focused: bool,
     /// The formatting request that is on its way, and the version of the
     /// text it is about.
     ///
@@ -1009,6 +1024,15 @@ impl NativeApplication {
         let trim_trailing_whitespace = user_settings
             .flag(settings::TRIM_TRAILING_WHITESPACE)
             .unwrap_or(false);
+        // When the editor saves a file by itself, and how long it waits
+        // before it does.
+        let auto_save_mode = auto_save::Mode::parse(user_settings.text(auto_save::MODE));
+        let auto_save_delay = Duration::from_millis(
+            user_settings
+                .number(auto_save::DELAY)
+                .unwrap_or(auto_save::DEFAULT_DELAY as f64)
+                .clamp(0.0, 600_000.0) as u64,
+        );
         // The keys in the file of the user and the file of the project are
         // put over the ones the editor was built with, before anything is
         // read from the registry: what the editor starts with is what the
@@ -1159,6 +1183,10 @@ impl NativeApplication {
             user_settings,
             policy: HighlightPolicy::default(),
             trim_trailing_whitespace,
+            auto_save_mode,
+            auto_save_delay,
+            auto_save_timer: auto_save::Timer::default(),
+            auto_save_editor_focused: true,
             formatting: None,
             on_type_formatting: None,
             on_type_off: false,
@@ -2058,6 +2086,9 @@ impl NativeApplication {
         if let Some(index) = self.tabs.index_of(tab) {
             self.close_tab(index);
         }
+        // A tab that is closed is not watched any more: the editor that
+        // waits a while before it saves has nothing to wait for.
+        self.auto_save_timer.forget(tab);
     }
 
     fn reopen_closed_tab(&mut self) {
@@ -2164,6 +2195,123 @@ impl NativeApplication {
             }
         }
         self.panes[index].document = Some(document);
+    }
+
+    /// Saves the files that have changes in them, without being asked.
+    ///
+    /// The files are saved the way a file is saved by hand: a file that
+    /// changed on disk behind the editor's back is not overwritten, and the
+    /// person is asked about it instead.
+    fn save_the_dirty_ones(&mut self, why: &str) -> bool {
+        self.sync_dirty_flags();
+        let dirty: Vec<_> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|tab| tab.dirty)
+            .map(|tab| tab.id)
+            .collect();
+        let mut saved = 0;
+        for tab in dirty {
+            let Some(index) = self.tabs.index_of(tab) else {
+                continue;
+            };
+            // A tab that has no file behind it has nothing to be written
+            // to: it waits for the person to say where it goes.
+            if self.panes[index].document.is_none() {
+                continue;
+            }
+            self.save_tab(tab);
+            if self.panes[index].is_dirty() {
+                // The file was not written. Saying it again does not help:
+                // the status bar has already said what went wrong.
+                break;
+            }
+            saved += 1;
+        }
+        if saved > 0 {
+            self.status = Some(format!("自动保存（{why}）：{saved} 个文件"));
+        }
+        saved > 0
+    }
+
+    /// Saves the files that have to be saved, if it is time to save them.
+    ///
+    /// It is asked once a frame: the editor waits a while before it saves a
+    /// file that was changed, and the wait is counted here.
+    fn pump_auto_save(&mut self) -> bool {
+        let now = Instant::now();
+        // The moment the keyboard leaves the editor is the moment the file
+        // is written, when that is how the person asked for it.
+        let editor_has_the_keyboard = self.the_editor_has_the_keyboard();
+        if editor_has_the_keyboard != self.auto_save_editor_focused {
+            self.auto_save_editor_focused = editor_has_the_keyboard;
+            if !editor_has_the_keyboard && self.auto_save_mode == auto_save::Mode::OnFocusChange {
+                return self.save_the_dirty_ones("焦点离开编辑器");
+            }
+        }
+        if self.auto_save_mode != auto_save::Mode::AfterDelay {
+            return false;
+        }
+        // The tabs that say they have changes are the candidates. The text
+        // of a file is not compared with the disk ten times a second: a
+        // hundred megabyte document is compared when it changes, not when
+        // nothing happens.
+        let dirty: Vec<TabId> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|tab| tab.dirty)
+            .map(|tab| tab.id)
+            .collect();
+        let mut saved = false;
+        for id in dirty {
+            let Some(index) = self.tabs.index_of(id) else {
+                continue;
+            };
+            // A tab that has no file behind it has nothing to be written
+            // to: it waits for the person to say where it goes.
+            if self.panes[index].document.is_none() {
+                continue;
+            }
+            let version = self.panes[index].editor.version();
+            self.auto_save_timer.note(id, version, now);
+            if !self
+                .auto_save_timer
+                .quiet_for(id, version, now, self.auto_save_delay)
+            {
+                continue;
+            }
+            // The clock starts again: a file that could not be written is
+            // not written again and again, it is tried once per delay.
+            self.auto_save_timer.restart(id, version, now);
+            self.save_tab(id);
+            saved = true;
+        }
+        if saved {
+            self.status = Some("自动保存（停手一会儿之后）".to_owned());
+        }
+        saved
+    }
+
+    /// Whether the keyboard is in the editor right now.
+    ///
+    /// The automatic save that waits for the focus to leave needs to know
+    /// that the keyboard walked away: the terminal, the input of the agent,
+    /// the bar of the find, a panel that takes every key — everything that
+    /// takes the keys away from the text.
+    fn the_editor_has_the_keyboard(&self) -> bool {
+        !self.agent_input_focused
+            && !self.activity_focus
+            && !self.terminal_has_focus
+            && !self.console_receives_input()
+            && !self.a_modal_is_open()
+            && self.find.is_none()
+            && self.prompt.is_none()
+            && !matches!(
+                self.page_in_front(),
+                Some(TabKind::Settings) | Some(TabKind::Shortcuts)
+            )
     }
 
     /// Tells the language server about the document that is on screen.
@@ -3466,6 +3614,8 @@ impl NativeApplication {
             max_bytes: self.policy.max_bytes,
             trim_trailing_whitespace: self.trim_trailing_whitespace,
             color_theme: self.theme.id.clone(),
+            auto_save: self.auto_save_mode.id().to_owned(),
+            auto_save_delay: self.auto_save_delay.as_millis() as f64,
         }
     }
 
@@ -3709,6 +3859,17 @@ impl NativeApplication {
                     // The theme of the window is changed at once: the person
                     // sees the theme they picked.
                     self.theme = theme::builtin::registry().by_id_or_first(id).clone();
+                }
+            }
+            settings::AUTO_SAVE => {
+                if let SettingValue::Text(text) = value {
+                    self.auto_save_mode = auto_save::Mode::parse(Some(text));
+                }
+            }
+            settings::AUTO_SAVE_DELAY => {
+                if let Some(millis) = value.number() {
+                    self.auto_save_delay =
+                        Duration::from_millis(millis.clamp(0.0, 600_000.0) as u64);
                 }
             }
             _ => {}
@@ -11764,6 +11925,13 @@ impl ApplicationHandler for NativeApplication {
         {
             window.request_redraw();
         }
+        // The editor that waits a while before it saves a file needs to be
+        // woken up to see that the hands stopped moving.
+        if self.pump_auto_save()
+            && let Some(window) = self.window.as_ref()
+        {
+            window.request_redraw();
+        }
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             std::time::Instant::now() + Duration::from_millis(100),
         ));
@@ -11915,6 +12083,12 @@ impl ApplicationHandler for NativeApplication {
                     self.tab_drag = None;
                     self.explorer_drag = None;
                     self.panes[front_tab(&self.groups)].view.release();
+                    // The window is not in front any more: the work that is
+                    // not on the screen is written to disk, when that is how
+                    // the person asked for it to be written.
+                    if self.auto_save_mode == auto_save::Mode::OnWindowChange {
+                        self.save_the_dirty_ones("窗口失去焦点");
+                    }
                 }
                 window.request_redraw();
             }
@@ -16821,6 +16995,151 @@ mod tests {
         app.sync_dirty_flags();
 
         assert!(!app.tabs.tabs()[0].dirty, "a saved tab has no changes");
+    }
+
+    #[test]
+    fn the_file_is_written_by_the_editor_itself_after_the_delay() {
+        let directory = scratch_dir("auto-save-delay");
+        let file = directory.join("file.txt");
+        fs::write(&file, "original\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file.clone())).expect("the application starts");
+        app.auto_save_mode = auto_save::Mode::AfterDelay;
+        app.auto_save_delay = Duration::from_millis(0);
+        app.editor_mut().insert("edited ").unwrap();
+        app.sync_dirty_flags();
+
+        app.pump_auto_save();
+        app.sync_dirty_flags();
+
+        assert!(!app.tabs.tabs()[0].dirty, "the editor wrote the file by itself");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "edited original\n",
+            "the file on disk has the text of the editor"
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_still_being_changed_is_not_written_yet() {
+        let directory = scratch_dir("auto-save-waiting");
+        let file = directory.join("file.txt");
+        fs::write(&file, "original\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file.clone())).expect("the application starts");
+        app.auto_save_mode = auto_save::Mode::AfterDelay;
+        app.auto_save_delay = Duration::from_secs(60);
+        app.editor_mut().insert("edited ").unwrap();
+        app.sync_dirty_flags();
+
+        app.pump_auto_save();
+        app.sync_dirty_flags();
+
+        assert!(app.tabs.tabs()[0].dirty, "the file is not written before the delay");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "original\n",
+            "the file on disk still has the text it had"
+        );
+    }
+
+    #[test]
+    fn the_file_is_written_when_the_keyboard_leaves_the_editor() {
+        let directory = scratch_dir("auto-save-focus");
+        let file = directory.join("file.txt");
+        fs::write(&file, "original\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file.clone())).expect("the application starts");
+        app.auto_save_mode = auto_save::Mode::OnFocusChange;
+        app.editor_mut().insert("edited ").unwrap();
+        app.sync_dirty_flags();
+
+        // The keyboard walks into the input of the agent.
+        app.agent_input_focused = true;
+        app.pump_auto_save();
+        app.sync_dirty_flags();
+
+        assert!(!app.tabs.tabs()[0].dirty, "the file was written when the focus left");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "edited original\n",
+            "the file on disk has the text of the editor"
+        );
+    }
+
+    #[test]
+    fn nothing_is_written_when_the_automatic_save_is_off() {
+        let directory = scratch_dir("auto-save-off");
+        let file = directory.join("file.txt");
+        fs::write(&file, "original\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file.clone())).expect("the application starts");
+        app.auto_save_mode = auto_save::Mode::Off;
+        app.editor_mut().insert("edited ").unwrap();
+        app.sync_dirty_flags();
+
+        app.pump_auto_save();
+        app.agent_input_focused = true;
+        app.pump_auto_save();
+        app.sync_dirty_flags();
+
+        assert!(
+            app.tabs.tabs()[0].dirty,
+            "the file waits for the person to save it"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), "original\n");
+    }
+
+    #[test]
+    fn the_automatic_save_is_changed_in_the_page_and_remembered() {
+        let directory = scratch_dir("auto-save-page");
+        let file = directory.join("main.rs");
+        fs::write(&file, "one\n").unwrap();
+        let mut app = NativeApplication::new(Some(file)).expect("the application starts");
+        app.settings_path = Some(directory.join("settings.json"));
+
+        app.open_settings();
+        let page = app.settings_page.as_mut().expect("the page is open");
+        let index = page
+            .settings()
+            .iter()
+            .position(|setting| setting.id == settings::AUTO_SAVE)
+            .expect("the automatic save is in the list");
+        let row = page.row_of(index).expect("the setting is on the page");
+        page.select(row);
+
+        // The list of the choices opens, the next one is picked.
+        app.handle_page_key(&named(NamedKey::Enter), None);
+        app.handle_page_key(&named(NamedKey::ArrowDown), None);
+        app.handle_page_key(&named(NamedKey::Enter), None);
+
+        assert_eq!(
+            app.auto_save_mode,
+            auto_save::Mode::AfterDelay,
+            "the editor saves by itself after a pause"
+        );
+        let written = fs::read_to_string(directory.join("settings.json"))
+            .expect("the setting is remembered in the file");
+        assert!(
+            written.contains("files.autoSave"),
+            "the setting is written the way VS Code writes it, got {written}"
+        );
+    }
+
+    #[test]
+    fn a_tab_that_has_no_file_is_not_written_by_itself() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.auto_save_mode = auto_save::Mode::AfterDelay;
+        app.auto_save_delay = Duration::from_millis(0);
+        app.editor_mut().insert("written nowhere").unwrap();
+        app.sync_dirty_flags();
+
+        app.pump_auto_save();
+
+        assert!(
+            app.tabs.tabs()[0].dirty,
+            "a tab that has no file behind it waits for the person"
+        );
     }
 
     #[test]

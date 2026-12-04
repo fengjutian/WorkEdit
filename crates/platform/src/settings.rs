@@ -44,6 +44,11 @@ pub const MAX_BYTES: &str = "editor.maxTokenizationFileSize";
 pub const TRIM_TRAILING_WHITESPACE: &str = "files.trimTrailingWhitespace";
 /// The name of the setting that says which theme the editor is drawn with.
 pub const COLOR_THEME: &str = "workbench.colorTheme";
+/// The name of the setting that says when the editor saves a file by itself.
+pub const AUTO_SAVE: &str = crate::auto_save::MODE;
+/// The name of the setting that says how long the editor waits before it
+/// saves a file by itself.
+pub const AUTO_SAVE_DELAY: &str = crate::auto_save::DELAY;
 
 /// Where the changes of the settings go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,6 +246,11 @@ pub struct Values {
     pub trim_trailing_whitespace: bool,
     /// The id of the theme the editor is drawn with.
     pub color_theme: String,
+    /// When the editor saves a file by itself.
+    pub auto_save: String,
+    /// How long the editor waits before it saves a file by itself, in
+    /// milliseconds.
+    pub auto_save_delay: f64,
 }
 
 /// The settings the editor has.///
@@ -315,6 +325,36 @@ pub fn catalog(values: &Values) -> Vec<Setting> {
                 step: 100_000.0,
             },
             default: Value::Number(1_000_000.0),
+        },
+        Setting {
+            id: AUTO_SAVE,
+            title: "自动保存",
+            description: "编辑器在什么时候替人把文件写回磁盘。",
+            category: "files",
+            control: Control::Choice {
+                options: crate::auto_save::Mode::all()
+                    .iter()
+                    .map(|mode| Choice {
+                        value: mode.id().to_owned(),
+                        title: mode.title().to_owned(),
+                    })
+                    .collect(),
+                value: values.auto_save.clone(),
+            },
+            default: Value::Text(crate::auto_save::Mode::Off.id().to_owned()),
+        },
+        Setting {
+            id: AUTO_SAVE_DELAY,
+            title: "自动保存的等待时间",
+            description: "停手多久之后，编辑器把文件写回磁盘，单位是毫秒。",
+            category: "files",
+            control: Control::Number {
+                value: values.auto_save_delay,
+                min: 100.0,
+                max: 600_000.0,
+                step: 100.0,
+            },
+            default: Value::Number(crate::auto_save::DEFAULT_DELAY as f64),
         },
     ]
 }
@@ -1262,6 +1302,8 @@ mod tests {
             max_bytes: 1_000_000,
             trim_trailing_whitespace: false,
             color_theme: "Dark 2026".to_owned(),
+            auto_save: "off".to_owned(),
+            auto_save_delay: 1000.0,
         }
     }
 
@@ -1277,6 +1319,27 @@ mod tests {
                 .any(|setting| setting.id == TRIM_TRAILING_WHITESPACE)
         );
         assert!(settings.iter().any(|setting| setting.id == COLOR_THEME));
+        assert!(settings.iter().any(|setting| setting.id == AUTO_SAVE));
+        assert!(settings.iter().any(|setting| setting.id == AUTO_SAVE_DELAY));
+    }
+
+    #[test]
+    fn the_automatic_save_is_one_of_the_modes_the_editor_has() {
+        let settings = catalog(&values());
+        let auto_save = settings
+            .iter()
+            .find(|setting| setting.id == AUTO_SAVE)
+            .expect("the automatic save is in the list");
+        let Control::Choice { options, .. } = &auto_save.control else {
+            panic!("the automatic save is a list of choices");
+        };
+        assert_eq!(options.len(), 4);
+        assert_eq!(options[0].value, "off", "nothing is saved by itself by default");
+        assert_eq!(
+            auto_save.default,
+            Value::Text("off".to_owned()),
+            "a file is saved by hand until the person says otherwise"
+        );
     }
 
     /// Puts the pick on the setting with this name.
@@ -1333,15 +1396,16 @@ mod tests {
     fn the_kinds_of_settings_are_the_ones_that_have_settings() {
         let page = Page::new(catalog(&values()));
         let categories = page.categories();
-        assert_eq!(categories.len(), 2);
+        assert_eq!(categories.len(), 3);
         assert_eq!(categories[0], ("general", "常规"));
         assert_eq!(categories[1], ("text", "文本编辑器"));
+        assert_eq!(categories[2], ("files", "文件"));
     }
 
     #[test]
     fn writing_in_the_search_box_narrows_the_list_down() {
         let mut page = Page::new(catalog(&values()));
-        assert_eq!(page.visible().len(), 5);
+        assert_eq!(page.visible().len(), 7);
         page.type_text("字号");
         let visible = page.visible();
         assert_eq!(visible.len(), 1);
@@ -1381,7 +1445,7 @@ mod tests {
         page.move_selection(-1);
         assert_eq!(page.selected_index(), Some(0));
         page.move_selection(9);
-        assert_eq!(page.selected_index(), Some(4));
+        assert_eq!(page.selected_index(), Some(6));
     }
 
     #[test]
@@ -1440,7 +1504,7 @@ mod tests {
         let mut page = Page::new(catalog(&values()));
         page.type_text("字号");
         page.clear_search();
-        assert_eq!(page.visible().len(), 5);
+        assert_eq!(page.visible().len(), 7);
     }
 
     #[test]
@@ -1453,7 +1517,7 @@ mod tests {
         assert!(layout.list.contains(Point { x: 600.0, y: 100.0 }));
         // The search box is above the tree, not inside it.
         assert!(layout.search.max_y() <= layout.tree.origin.y);
-        assert_eq!(page.categories().len(), 2, "the tree has the kinds of settings");
+        assert_eq!(page.categories().len(), 3, "the tree has the kinds of settings");
     }
 
     #[test]

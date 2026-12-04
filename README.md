@@ -19,11 +19,13 @@ GPUI 的单向状态更新、帧调度和组件化思想，但不依赖 GPUI，�
 - ACP 客户端：JSON-RPC 2.0 over stdio，接入 CodeWeaver 的 agent endpoint；
 - Agent 面板：流式回复、工具调用、权限审批、取消；
 - 文件打开与保存：`workspace` 服务层，保存时拒绝覆盖外部改动；
+- 自动保存：`files.autoSave` 可以选 `afterDelay`（停手一会儿）、`onFocusChange`
+  （键盘离开编辑器）或 `onWindowChange`（窗口失去焦点）；
 - `app -> platform -> render` 的单向依赖边界。
 
-当前窗口展示一个可输入中英文的编辑器内核验证场景，支持左右移动、Backspace、Enter、
-`Ctrl+Z` 和 `Ctrl+Y`；右侧是 Agent 面板。下一步需要实现 UI 布局、命中测试、鼠标选区和
-可见光标。
+当前窗口是完整的工作台：文件树、标签页与分栏、查找替换、全局搜索、命令面板、
+设置、Tree-sitter 高亮、LSP（补全、诊断、跳转、重命名、格式化）、Git、DAP 调试，
+右侧是 Agent 面板。
 
 ## 打开文件
 
@@ -57,6 +59,28 @@ cargo run
 | `Ctrl+Alt+N` | 拒绝待审批的工具调用 |
 
 会话的工作目录是**当前文件所在目录**，所以 Agent 拿到的是用户正在看的那个文件。
+
+## 自动保存
+
+设置页（`Ctrl+,`）的“文件”分类里可以选什么时候自动保存，也可以直接写进
+`settings.json`：
+
+```json
+{
+    "files.autoSave": "afterDelay",
+    "files.autoSaveDelay": 1000
+}
+```
+
+| `files.autoSave` | 什么时候写回磁盘 |
+|---|---|
+| `off` | 不自动保存（默认） |
+| `afterDelay` | 改了以后停手 `files.autoSaveDelay` 毫秒（默认 1000） |
+| `onFocusChange` | 键盘离开编辑器时 |
+| `onWindowChange` | 窗口失去焦点时 |
+
+自动保存走的是和 `Ctrl+S` 同一条路：文件在磁盘上被人改过，自动保存**不会**覆盖它，
+而是像手动保存一样把这件事交给人决定。
 
 端到端自检（真实端点 + mock 运行时）：
 
