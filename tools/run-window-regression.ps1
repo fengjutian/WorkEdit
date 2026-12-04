@@ -61,7 +61,6 @@ $reportDir = if ($ReportDirectory) {
     Join-Path $root '.dev-logs\regression'
 }
 New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
-
 # The checks that drive the window are the ones that look for a window whose
 # title ends with the name of the editor. The rest need a real program.
 $windowChecks = @()
