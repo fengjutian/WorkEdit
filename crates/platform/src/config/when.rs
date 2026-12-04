@@ -29,7 +29,7 @@ pub enum ContextValue {
 impl ContextValue {
     /// What the value says when it is read as text.
     ///
-    /// 是或不是读成 `true` 和 `false`，这样它也能跟字比。
+    /// A bool reads as `true` or `false`, so it can be compared with a word.
     fn as_text(&self) -> &str {
         match self {
             ContextValue::Bool(true) => "true",
@@ -38,9 +38,9 @@ impl ContextValue {
         }
     }
 
-    /// 这个值算不算「有」。
+    /// Whether the value counts as being there.
     ///
-    /// 一段空字算没有：空的东西不是东西。
+    /// An empty text counts as nothing: an empty thing is not a thing.
     fn is_truthy(&self) -> bool {
         match self {
             ContextValue::Bool(value) => *value,
@@ -49,9 +49,9 @@ impl ContextValue {
     }
 }
 
-/// 编辑器现在的样子：上下文键的表。
+/// The editor as it is now: the table of context keys.
 ///
-/// 键是名字（`editorTextFocus`），值是是或不是、或者一段字。
+/// A key is a name (`editorTextFocus`) and a value is a bool or a piece of text.
 /// 表里没有的键是假的。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContextKeys {

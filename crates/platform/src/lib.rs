@@ -25333,6 +25333,26 @@ mod tests {
     }
 
     #[test]
+    fn clone_button_asks_for_url_then_a_new_destination() {
+        let mut app = NativeApplication::new(None).unwrap();
+        let panel = Rect::new(0.0, 0.0, 240.0, 300.0);
+        let button = app.sidebar_rows(panel).into_iter().find(|row| {
+            row.action == SideBarAction::RunCommand("git.clone".to_owned())
+        }).unwrap();
+        app.press_the_side_bar(button.rect.origin, panel, &[]);
+        let asking = app.git_box.as_mut().unwrap();
+        assert_eq!(asking.asking, GitAsking::CloneUrl);
+        asking.input.type_text("https://example.com/repo.git");
+        assert!(app.handle_git_box_key(&named(NamedKey::Enter), None));
+        assert!(matches!(app.git_box.as_ref().unwrap().asking, GitAsking::CloneDestination { .. }));
+        assert!(app.handle_git_box_key(&named(NamedKey::Enter), None));
+        assert!(app.git_box.is_some(), "an empty destination can be corrected");
+        assert!(app.handle_git_box_key(&named(NamedKey::Escape), None));
+        assert!(app.git_box.is_none());
+        assert!(app.git_clone_result.is_none());
+    }
+
+    #[test]
     fn recent_projects_are_restored_for_the_empty_explorer() {
         let directory = scratch_dir("recent-projects");
         let session = directory.join("session.json");
