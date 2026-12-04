@@ -6697,6 +6697,25 @@ impl NativeApplication {
             .ensure_caret_visible(pane.editor.buffer(), caret, total_lines, visible);
     }
 
+    /// Keeps an editor action in view when it actually moved or changed text.
+    ///
+    /// Windows can deliver system keys such as Print Screen to the focused
+    /// window. Those keys must not pull a manually scrolled viewport back to
+    /// a caret that is intentionally off screen.
+    fn keep_changed_editor_input_visible(
+        &mut self,
+        scale_factor: f64,
+        previous_caret: usize,
+        previous_version: u64,
+    ) {
+        let pane = &self.panes[front_tab(&self.groups)];
+        if pane.editor.caret().0 != previous_caret
+            || pane.editor.buffer().version() != previous_version
+        {
+            self.keep_caret_visible(scale_factor);
+        }
+    }
+
     /// The column a click is in, and which gets the keyboard.
     ///
     /// A click in a column is a click in that column: the keyboard goes
@@ -14988,7 +15007,10 @@ impl ApplicationHandler for NativeApplication {
                 let mut typed: Option<String> = None;
                 // The length of the document before the key: the places of a
                 // snippet move along with the text.
-                let before = self.panes[front_tab(&self.groups)].editor.buffer().len().0;
+                let pane = &self.panes[front_tab(&self.groups)];
+                let before = pane.editor.buffer().len().0;
+                let previous_caret = pane.editor.caret().0;
+                let previous_version = pane.editor.buffer().version();
                 let result = match event.logical_key.as_ref() {
                     Key::Named(NamedKey::Backspace) => self.panes[front_tab(&self.groups)].editor.backspace(),
                     Key::Named(NamedKey::Delete) => self.panes[front_tab(&self.groups)].editor.delete_forward(),
@@ -15104,7 +15126,11 @@ impl ApplicationHandler for NativeApplication {
                 // The text may have changed, so the layout is measured again
                 // and the caret is brought back on screen.
                 self.rebuild_layout(scale_factor);
-                self.keep_caret_visible(scale_factor);
+                self.keep_changed_editor_input_visible(
+                    scale_factor,
+                    previous_caret,
+                    previous_version,
+                );
                 self.tell_server_about_the_change();
                 // The tab now says that it has changes that are not on disk.
                 self.sync_dirty_flags();
