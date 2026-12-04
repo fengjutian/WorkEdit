@@ -9,6 +9,7 @@
 //! name of its own — `breakpoints`, `stackFrames`, `scopes` and `variables` —
 //! so the client has to dig the list out of the body of the answer.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use codeweaver_dap::handshake::Handshake;
@@ -377,12 +378,17 @@ fn the_stack_of_the_stopped_program_is_known() {
     assert_eq!(frames[2].name, "outer");
     // The caller is in another file: the editor has to be able to open the
     // file of a frame.
+    // The path is put together with the rules of the machine: the adapter
+    // cuts the folder off with the separator of the machine, so the test
+    // cannot write a fixed slash down here.
+    let caller = Path::new("/tmp").join("helper.rs");
+    let caller = caller.to_string_lossy().into_owned();
     assert_eq!(
         frames[1]
             .source
             .as_ref()
             .and_then(|source| source.path.as_deref()),
-        Some("/tmp/helper.rs")
+        Some(caller.as_str())
     );
     // Every frame has a number of its own: the variables are asked for by
     // it.

@@ -60,6 +60,8 @@ impl TabId {
 /// What kind of thing a tab shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabKind {
+    /// The editor's welcome page.
+    Welcome,
     /// A file on disk.
     File,
     /// A file that has never been saved.

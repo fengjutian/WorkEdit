@@ -69,6 +69,7 @@ mod theme;
 #[path = "support/testing.rs"] mod testing;
 #[path = "config/user_settings.rs"] mod user_settings;
 #[path = "ui/workspace_box.rs"] mod workspace_box;
+#[path = "ui/welcome.rs"] mod welcome;
 #[path = "config/workspace_file.rs"] pub mod workspace_file;
 #[path = "config/workspace_settings.rs"] pub mod workspace_settings;
 #[path = "config/zoom.rs"] pub mod zoom;
@@ -1370,8 +1371,8 @@ impl NativeApplication {
                 panes.push(pane);
             }
             None => {
-                // An empty editor still has a tab to draw and to click on.
-                let tab = tabs.open_scratch("untitled");
+                // An editor started without a file opens on the welcome page.
+                let tab = tabs.open_page("欢迎", TabKind::Welcome);
                 panes.push(EditorPane::scratch(tab, None));
             }
         }
@@ -4522,6 +4523,15 @@ impl NativeApplication {
         self.open_the_page(TabKind::Settings, "设置");
     }
 
+    /// Opens a fresh, unnamed text document from the welcome page.
+    fn open_new_file(&mut self) {
+        let tab = self.tabs.open_scratch("untitled");
+        let index = self.tabs.len() - 1;
+        self.panes.push(EditorPane::scratch(tab, None));
+        self.groups.add(index);
+        self.activate_tab(index);
+    }
+
     /// Opens the page of the keys of the commands.
     ///
     /// The keys are not settings: they say how the editor is driven, not how
@@ -6511,6 +6521,16 @@ impl NativeApplication {
     fn press_the_page(&mut self, cursor: Point, place: &ColumnLayout, kind: TabKind) {
         let area = page_area(place);
         match kind {
+            TabKind::Welcome => match welcome::hit(area, cursor, self.recent_projects.len()) {
+                welcome::Action::NewFile => self.open_new_file(),
+                welcome::Action::OpenFolder => self.open_the_folder_box(),
+                welcome::Action::OpenRecent(index) => {
+                    if let Some(path) = self.recent_projects.get(index).cloned() {
+                        self.open_project_folder(&path);
+                    }
+                }
+                welcome::Action::None => {}
+            },
             TabKind::Settings => {
                 let Some(mut page) = self.settings_page.take() else {
                     return;
@@ -6719,7 +6739,7 @@ impl NativeApplication {
             let kind = front
                 .and_then(|tab| self.tabs.tabs().get(tab))
                 .map(|tab| tab.kind);
-            if let Some(kind @ (TabKind::Settings | TabKind::Shortcuts)) = kind {
+            if let Some(kind @ (TabKind::Welcome | TabKind::Settings | TabKind::Shortcuts)) = kind {
                 self.press_the_page(cursor, place, kind);
                 return;
             }
@@ -14923,6 +14943,7 @@ impl ApplicationHandler for NativeApplication {
                         active_column: self.groups.active(),
                         prompt: prompt_text.as_deref(),
                         settings_page: self.settings_page.as_ref(),
+                        recent_projects: &self.recent_projects,
                         shortcuts_page: self.shortcuts_page.as_ref(),
                         git: self.git.as_ref(),
                         commit: self.commit_box.as_ref(),
@@ -15228,6 +15249,8 @@ struct Chrome<'a> {
     prompt: Option<&'a str>,
     /// The page of the settings, when a column shows it.
     settings_page: Option<&'a SettingsPage>,
+    /// The folders shown on the welcome page.
+    recent_projects: &'a [PathBuf],
     /// The page of the keys of the commands, when a column shows it.
     shortcuts_page: Option<&'a ShortcutsPage>,
     /// The panel of the changes of the repository, when it is open.
@@ -15767,6 +15790,14 @@ fn build_scene(
                 continue;
             };
             match column.kind {
+                TabKind::Welcome => welcome::draw(
+                    &mut scene,
+                    viewport,
+                    page_area(place),
+                    chrome.recent_projects,
+                    &mut page_measurer,
+                    theme,
+                ),
                 TabKind::Settings => {
                     if let Some(page) = chrome.settings_page {
                         settings::draw(
@@ -15811,7 +15842,7 @@ fn build_scene(
             // no document in it.
             if (index == active_column && chrome.document_preview.is_some()) || matches!(
                 column.kind,
-                TabKind::Settings | TabKind::Shortcuts
+                TabKind::Welcome | TabKind::Settings | TabKind::Shortcuts
             ) {
                 continue;
             }
