@@ -125,10 +125,9 @@ pub fn read_workspace_edit(value: serde_json::Value) -> Result<WorkspaceEdit, St
     };
 
     if let Some(changes) = object.get("changes") {
-        edit.changes =
-            serde_json::from_value(changes.clone()).map_err(|error| {
-                format!("the server answered with changes that could not be read: {error}")
-            })?;
+        edit.changes = serde_json::from_value(changes.clone()).map_err(|error| {
+            format!("the server answered with changes that could not be read: {error}")
+        })?;
     }
     if let Some(document_changes) = object.get("documentChanges") {
         let entries = document_changes
@@ -611,9 +610,7 @@ pub fn read_signature_help(value: serde_json::Value) -> Result<SignatureHelp, St
 }
 
 /// Reads one signature the server offers.
-fn read_signature_information(
-    value: &serde_json::Value,
-) -> Result<SignatureInformation, String> {
+fn read_signature_information(value: &serde_json::Value) -> Result<SignatureInformation, String> {
     let Some(object) = value.as_object() else {
         return Err("the server answered with a signature that could not be read".to_owned());
     };
@@ -1192,8 +1189,7 @@ mod tests {
 
     #[test]
     fn a_server_that_does_not_say_about_characters_has_no_triggers() {
-        let result: InitializeResult =
-            serde_json::from_str(r#"{"capabilities":{}}"#).unwrap();
+        let result: InitializeResult = serde_json::from_str(r#"{"capabilities":{}}"#).unwrap();
         assert!(
             result
                 .capabilities
@@ -1205,10 +1201,9 @@ mod tests {
 
     #[test]
     fn a_server_that_can_prepare_a_rename_says_so() {
-        let result: InitializeResult = serde_json::from_str(
-            r#"{"capabilities":{"renameProvider":{"prepareProvider":true}}}"#,
-        )
-        .unwrap();
+        let result: InitializeResult =
+            serde_json::from_str(r#"{"capabilities":{"renameProvider":{"prepareProvider":true}}}"#)
+                .unwrap();
         let provider = result
             .capabilities
             .rename_provider
@@ -1330,9 +1325,10 @@ mod tests {
             serde_json::from_str(r#"{"capabilities":{"codeLensProvider":true}}"#).unwrap();
         assert!(plain.capabilities.supports_code_lens());
 
-        let options: InitializeResult =
-            serde_json::from_str(r#"{"capabilities":{"codeLensProvider":{"resolveProvider":false}}}"#)
-                .unwrap();
+        let options: InitializeResult = serde_json::from_str(
+            r#"{"capabilities":{"codeLensProvider":{"resolveProvider":false}}}"#,
+        )
+        .unwrap();
         assert!(options.capabilities.supports_code_lens());
 
         let quiet: InitializeResult = serde_json::from_str(r#"{"capabilities":{}}"#).unwrap();
@@ -1441,8 +1437,10 @@ mod tests {
         assert!(read_signature_help(serde_json::json!([])).is_err());
         assert!(read_signature_help(serde_json::json!({ "signatures": "none" })).is_err());
         assert!(
-            read_signature_help(serde_json::json!({ "signatures": [{ "documentation": "no label" }] }))
-                .is_err()
+            read_signature_help(
+                serde_json::json!({ "signatures": [{ "documentation": "no label" }] })
+            )
+            .is_err()
         );
     }
 

@@ -630,7 +630,10 @@ impl Client {
         self.pending
             .lock()
             .expect("the pending lock is not poisoned")
-            .insert(id, Pending::OnTypeFormatting(self.on_type_formatting_sender.clone()));
+            .insert(
+                id,
+                Pending::OnTypeFormatting(self.on_type_formatting_sender.clone()),
+            );
 
         let message = json!({
             "jsonrpc": "2.0",
@@ -657,7 +660,10 @@ impl Client {
         self.pending
             .lock()
             .expect("the pending lock is not poisoned")
-            .insert(id, Pending::PrepareRename(self.prepare_rename_sender.clone()));
+            .insert(
+                id,
+                Pending::PrepareRename(self.prepare_rename_sender.clone()),
+            );
 
         let message = json!({
             "jsonrpc": "2.0",
@@ -702,11 +708,7 @@ impl Client {
     /// Runs a command for the server.
     ///
     /// The answer arrives later: it is in [`Client::drain_commands`].
-    pub fn execute_command(
-        &self,
-        name: &str,
-        arguments: Vec<Value>,
-    ) -> Result<(), LspError> {
+    pub fn execute_command(&self, name: &str, arguments: Vec<Value>) -> Result<(), LspError> {
         let id = self.next_id();
         self.pending
             .lock()
@@ -745,7 +747,10 @@ impl Client {
     }
 
     pub fn supports_inlay_hints(&self) -> bool {
-        self.abilities.lock().expect("the abilities lock is not poisoned").inlay_hints
+        self.abilities
+            .lock()
+            .expect("the abilities lock is not poisoned")
+            .inlay_hints
     }
 
     pub fn request_inlay_hints(
@@ -755,13 +760,18 @@ impl Client {
     ) -> Result<Receiver<Result<Value, LspError>>, LspError> {
         let id = self.next_id();
         let (sender, receiver) = channel();
-        self.pending.lock().expect("the pending lock is not poisoned")
+        self.pending
+            .lock()
+            .expect("the pending lock is not poisoned")
             .insert(id, Pending::Answer(sender));
         if let Err(error) = self.write(&json!({
             "jsonrpc": "2.0", "id": id, "method": "textDocument/inlayHint",
             "params": { "textDocument": { "uri": uri }, "range": range },
         })) {
-            self.pending.lock().expect("the pending lock is not poisoned").remove(&id);
+            self.pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
             return Err(error);
         }
         Ok(receiver)
@@ -784,7 +794,10 @@ impl Client {
         self.pending
             .lock()
             .expect("the pending lock is not poisoned")
-            .insert(id, Pending::SemanticTokens(self.semantic_token_sender.clone()));
+            .insert(
+                id,
+                Pending::SemanticTokens(self.semantic_token_sender.clone()),
+            );
 
         let message = json!({
             "jsonrpc": "2.0",
@@ -810,11 +823,7 @@ impl Client {
     /// The answer arrives later: it is in [`Client::drain_signature_helps`].
     ///
     /// A server that says nothing about calls is not asked.
-    pub fn request_signature_help(
-        &self,
-        uri: &str,
-        position: Position,
-    ) -> Result<i64, LspError> {
+    pub fn request_signature_help(&self, uri: &str, position: Position) -> Result<i64, LspError> {
         if !self.supports_signature_help() {
             return Err(LspError::Protocol(
                 "the server does not say what a call looks like".to_owned(),
@@ -824,7 +833,10 @@ impl Client {
         self.pending
             .lock()
             .expect("the pending lock is not poisoned")
-            .insert(id, Pending::SignatureHelp(self.signature_help_sender.clone()));
+            .insert(
+                id,
+                Pending::SignatureHelp(self.signature_help_sender.clone()),
+            );
 
         let message = json!({
             "jsonrpc": "2.0",
@@ -1435,9 +1447,11 @@ fn text_edits(value: Value) -> Result<Vec<TextEdit>, LspError> {
     if value.is_null() {
         return Ok(Vec::new());
     }
-    serde_json::from_value(value).map_err(|error| LspError::Protocol(format!(
-        "the server answered with edits that could not be read: {error}"
-    )))
+    serde_json::from_value(value).map_err(|error| {
+        LspError::Protocol(format!(
+            "the server answered with edits that could not be read: {error}"
+        ))
+    })
 }
 
 /// The answer of a request that changes files, in the editor's own shape.
@@ -1458,7 +1472,9 @@ fn code_actions(value: Value) -> Result<Vec<CodeAction>, LspError> {
         return Ok(Vec::new());
     }
     let entries = value.as_array().ok_or_else(|| {
-        LspError::Protocol("the server answered with code actions that could not be read".to_owned())
+        LspError::Protocol(
+            "the server answered with code actions that could not be read".to_owned(),
+        )
     })?;
     let mut actions = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -1466,11 +1482,12 @@ fn code_actions(value: Value) -> Result<Vec<CodeAction>, LspError> {
             Ok(action) => action,
             Err(_) => {
                 // The older shape: a title and the name of a command.
-                let command: ServerCommand = serde_json::from_value(entry.clone()).map_err(|error| {
-                    LspError::Protocol(format!(
-                        "the server answered with a code action that could not be read: {error}"
-                    ))
-                })?;
+                let command: ServerCommand =
+                    serde_json::from_value(entry.clone()).map_err(|error| {
+                        LspError::Protocol(format!(
+                            "the server answered with a code action that could not be read: {error}"
+                        ))
+                    })?;
                 CodeAction {
                     title: command.title.clone(),
                     kind: None,

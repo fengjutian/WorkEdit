@@ -102,6 +102,13 @@ impl SignatureHelp {
         self.text.as_deref()
     }
 
+    /// Throws the tip away.
+    pub(crate) fn clear(&mut self) {
+        self.text = None;
+        self.place = None;
+        self.pending = false;
+    }
+
     /// Asks the server what the call at the caret looks like.
     pub(crate) fn ask(
         &mut self,

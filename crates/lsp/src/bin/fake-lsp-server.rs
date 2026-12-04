@@ -79,8 +79,7 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
                     },
                     "full": true
                 });
-                capabilities["signatureHelpProvider"] =
-                    json!({ "triggerCharacters": ["(", ","] });
+                capabilities["signatureHelpProvider"] = json!({ "triggerCharacters": ["(", ","] });
                 capabilities["codeLensProvider"] = json!({ "resolveProvider": false });
             }
             let answer = json!({
@@ -105,17 +104,23 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
             write(output, &answer);
         }
         (Some(id), "textDocument/inlayHint") => {
-            write(output, &json!({
-                "jsonrpc": "2.0", "id": id,
-                "result": [{ "position": message["params"]["range"]["start"], "label": ": i32" }],
-            }));
+            write(
+                output,
+                &json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "result": [{ "position": message["params"]["range"]["start"], "label": ": i32" }],
+                }),
+            );
         }
         (Some(id), "textDocument/rangeFormatting") => {
-            write(output, &json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": [{ "range": message["params"]["range"], "newText": "formatted" }],
-            }));
+            write(
+                output,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": [{ "range": message["params"]["range"], "newText": "formatted" }],
+                }),
+            );
         }
         (Some(id), "textDocument/formatting") => {
             // Two edits, the way a formatter answers: one that replaces a

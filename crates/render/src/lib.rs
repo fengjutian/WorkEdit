@@ -496,6 +496,15 @@ fn shape_text(
 }
 
 impl Renderer {
+    /// Measures the height of wrapped text before viewport clipping.
+    pub fn wrapped_text_height(&mut self, text: &str, width: f32, style: TextStyle) -> f32 {
+        let shaper = &mut self.text.shaper;
+        let id = shaper.shape(
+            text, style.font_size, style.line_height, style.family, Some(width), None,
+        );
+        shaper.shapes.get(id).buffer().layout_runs().count() as f32 * style.line_height
+    }
+
     /// Measures a run of text the way the renderer would draw it.
     ///
     /// The measurement uses the same shaping path as the drawing, so a caret

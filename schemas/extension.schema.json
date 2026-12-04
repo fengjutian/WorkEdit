@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codeweaver.dev/schemas/extension.schema.json",
+  "title": "Möbius Editor 扩展清单",
+  "description": "扩展文件夹里那个 extension.json 的形状。这份 schema 说的是编辑器**读**清单的规则（crates/extensions/src/manifest.rs）：字段名、类型、哪些必填。编辑器对不认识的字段是**忽略**，不是拒绝——所以 additionalProperties 是放开的。",
+  "type": "object",
+  "required": ["name", "version", "engines"],
+  "additionalProperties": true,
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9._-]+$",
+      "description": "扩展在发布者里面的名字。它会进到每一条命令的 id 里，所以只能用小写字母、数字、- _ .。缺失或者不合法会让整个清单不用。"
+    },
+    "displayName": {
+      "type": "string",
+      "description": "人读的名字。清单里没有这一项，或者它是空的，就用 name。"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "扩展的版本，写成「主.次.修订」三个数字。不多不少三段，不带预发布号。缺失或者不是这样会让整个清单不用。"
+    },
+    "publisher": {
+      "type": "string",
+      "description": "谁写的。清单里没有这一项的时候，扩展的 id 就是 name 本身。"
+    },
+    "description": {
+      "type": "string",
+      "description": "它是干什么的。给人看的，编辑器不靠它做事。"
+    },
+    "main": {
+      "type": "string",
+      "minLength": 1,
+      "not": { "pattern": "^([A-Za-z]:|[\\\\/])" },
+      "description": "扩展的程序，在扩展文件夹里面的相对路径。绝对路径会让整个清单不用。没有这一项的扩展只有清单、没有程序：它会被读进来、列出来，并且说自己还起不来。"
+    },
+    "engines": {
+      "type": "object",
+      "required": ["codeweaver"],
+      "additionalProperties": true,
+      "properties": {
+        "codeweaver": {
+          "type": "string",
+          "minLength": 1,
+          "description": "这个扩展是给哪个版本的编辑器写的，写成版本范围：\">=0.10.0\"、\">=0.10.0 <0.13.0\"、\"^0.12.0\"、\"~0.12.0\"、\"=0.12.0\"。比较符有 >= > <= < = ^ ~ 七个，没有符号的版本号就是「正好是它」。缺失或者是空的会让整个清单不用。"
+        }
+      },
+      "description": "扩展给哪个版本的编辑器写的。编辑器读它，但**现在还没有**拿它来拒绝不兼容的扩展——见 docs/EXTENSION_API.md 的「当前未实现」。"
+    },
+    "activationEvents": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "description": "什么事情会让编辑器叫醒这个扩展，比如 \"onCommand:rust-tools.format\"。编辑器把它原样交给 host，不解释里面的意思。"
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "这个扩展往编辑器里加什么。里面不认识的种类是**忽略**的（比如 themes、languages、snippets、grammars 今天都不认）。",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["command", "title"],
+            "additionalProperties": true,
+            "properties": {
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S",
+                "description": "命令的 id，一般是「发布者.名字.做什么」。同一个清单里写两遍会让整个清单不用。"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S",
+                "description": "命令面板里人读的名字。"
+              }
+            }
+          },
+          "description": "这个扩展加到命令面板里的命令。"
+        },
+        "views": {
+          "type": "object",
+          "additionalProperties": false,
+          "propertyNames": { "enum": ["sidebar"] },
+          "patternProperties": {
+            "sidebar": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "name"],
+                "additionalProperties": true,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S",
+                    "description": "视图的 id。同一个清单里写两遍会让整个清单不用。"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S",
+                    "description": "视图上面人读的名字。"
+                  }
+                }
+              }
+            }
+          },
+          "description": "这个扩展加到侧边栏里的视图。编辑器只有 sidebar 这一个容器，放进别的容器会让整个清单不用。"
+        },
+        "menus": {
+          "type": "object",
+          "additionalProperties": false,
+          "propertyNames": { "enum": ["view/title"] },
+          "patternProperties": {
+            "view/title": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["command", "when"],
+                "additionalProperties": true,
+                "properties": {
+                  "command": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S",
+                    "description": "这个菜单项跑哪条命令。"
+                  },
+                  "when": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^\\s*view\\s*==\\s*.+$",
+                    "description": "这个菜单项在哪个视图的标题栏上。编辑器今天只认这一种写法（view == 视图 id），别的写法会让整个清单不用，而且会把原话写出来。"
+                  }
+                }
+              }
+            }
+          },
+          "description": "这个扩展加到菜单里的按钮。编辑器只有 view/title 这一个菜单，放进别的菜单会让整个清单不用。"
+        }
+      }
+    }
+  }
+}

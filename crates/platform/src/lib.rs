@@ -300,6 +300,8 @@ pub struct NativeApplication {
     agent_input: RenameBox,
     /// Whether the AI conversation input owns the keyboard.
     agent_input_focused: bool,
+    agent_scroll: std::cell::Cell<Option<f32>>,
+    agent_scroll_limit: std::cell::Cell<f32>,
     /// The workspace services. The UI never touches the file system itself.
     workspace: Workspace,
     /// The last save or load error, shown in the status line.
@@ -1103,6 +1105,8 @@ impl NativeApplication {
             agent_error: None,
             agent_input: RenameBox::message("询问 AI"),
             agent_input_focused: false,
+            agent_scroll: std::cell::Cell::new(None),
+            agent_scroll_limit: std::cell::Cell::new(0.0),
             workspace,
             status,
             endpoint: None,
@@ -6277,6 +6281,10 @@ impl NativeApplication {
     fn handle_lsp_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
         if self.hover.is_some() && matches!(key, Key::Named(NamedKey::Escape)) {
             self.hover = None;
+            return true;
+        }
+        if self.signature_help.text().is_some() && matches!(key, Key::Named(NamedKey::Escape)) {
+            self.signature_help.clear();
             return true;
         }
         if self.completion.is_some() && self.completion_origin != self.completion_target() {
@@ -12237,6 +12245,7 @@ impl ApplicationHandler for NativeApplication {
                             self.tell_server_about_the_change();
                             self.sync_dirty_flags();
                             self.format_on_type(&text);
+                            self.signature_help_on_type(&text);
                         }
                         self.input.finish_commit();
                     }
@@ -12349,6 +12358,23 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                let size = self.window_size(window.scale_factor());
+                let panel = self.window_layout(size).agent_panel;
+                if panel.size.width > 0.0
+                    && self.cursor.is_some_and(|point| panel.contains(point))
+                {
+                    let pixels = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y * 60.0,
+                        MouseScrollDelta::PixelDelta(pixels) => {
+                            (pixels.y / window.scale_factor()) as f32
+                        }
+                    };
+                    let limit = self.agent_scroll_limit.get();
+                    let offset = (self.agent_scroll.get().unwrap_or(limit) - pixels).clamp(0.0, limit);
+                    self.agent_scroll.set((offset < limit).then_some(offset));
+                    window.request_redraw();
+                    return;
+                }
                 let height = self.window_size(window.scale_factor()).height;
                 if self.visible_bottom_tab() == Some(BottomTab::Terminal)
                     && let Some(terminal) = self.terminal_task.as_ref()
@@ -12783,6 +12809,7 @@ impl ApplicationHandler for NativeApplication {
                 // asked to arrange it again.
                 if let Some(text) = typed.as_deref() {
                     self.format_on_type(text);
+                    self.signature_help_on_type(text);
                 }
                 window.request_redraw();
             }
@@ -12947,6 +12974,8 @@ impl ApplicationHandler for NativeApplication {
                         agent_error: self.agent_error.as_deref(),
                         agent_input: &self.agent_input,
                         agent_input_focused: self.agent_input_focused,
+                        agent_scroll: &self.agent_scroll,
+                        agent_scroll_limit: &self.agent_scroll_limit,
                         status,
                         sidebar: self.sidebar.clone(),
                         sidebar_title,
@@ -13149,6 +13178,8 @@ struct Chrome<'a> {
     agent_input: &'a RenameBox,
     /// Whether the AI conversation input owns the keyboard.
     agent_input_focused: bool,
+    agent_scroll: &'a std::cell::Cell<Option<f32>>,
+    agent_scroll_limit: &'a std::cell::Cell<f32>,
     /// The status bar at the bottom of the window.
     status: StatusBar,
     /// The section of the side bar that is on screen.
@@ -13818,12 +13849,15 @@ fn build_scene(
     if layout.agent_panel.size.width > 0.0 {
         push_agent_panel(
             &mut scene,
+            renderer,
             size,
             &layout,
             chrome.agent,
             chrome.agent_error,
             chrome.agent_input,
             chrome.agent_input_focused,
+            chrome.agent_scroll,
+            chrome.agent_scroll_limit,
             chrome.conflicts.as_ref(),
             theme,
         );
@@ -15102,12 +15136,15 @@ fn agent_composer_bounds(panel: Rect) -> (Rect, Rect) {
 #[allow(clippy::too_many_arguments)]
 fn push_agent_panel(
     scene: &mut FrameScene,
+    renderer: &mut Renderer,
     size: Size,
     layout: &WindowLayout,
     agent: Option<&AgentSession>,
     agent_error: Option<&str>,
     input: &RenameBox,
     input_focused: bool,
+    scroll: &std::cell::Cell<Option<f32>>,
+    scroll_limit: &std::cell::Cell<f32>,
     conflict: Option<&ConflictView>,
     theme: &theme::Palette,
 ) {
@@ -15306,18 +15343,25 @@ fn push_agent_panel(
     };
 
     if conversation_started {
-        scene.push_text(
-            body,
-            content,
-            TextStyle {
-                clip: content,
-                color: if agent.is_none() { theme.window.error_foreground } else { theme.window.text_soft },
-                font_size: 13.0,
-                line_height: 20.0,
-                family: TextFamily::SansSerif,
-            },
+        let style = TextStyle {
+            clip: content,
+            color: if agent.is_none() { theme.window.error_foreground } else { theme.window.text_soft },
+            font_size: 13.0,
+            line_height: 20.0,
+            family: TextFamily::SansSerif,
+        };
+        let height = renderer.wrapped_text_height(&body, content.size.width, style);
+        let limit = (height - content.size.height).max(0.0);
+        scroll_limit.set(limit);
+        let offset = scroll.get().unwrap_or(limit).min(limit);
+        scroll.set((offset < limit).then_some(offset));
+        let bounds = Rect::new(
+            content.origin.x, content.origin.y - offset, content.size.width, height,
         );
+        scene.push_text(body, bounds, style);
     } else {
+        scroll_limit.set(0.0);
+        scroll.set(None);
         // A compact empty state explains the value of the panel and gives
         // useful prompt ideas without pretending the examples are buttons.
         let empty_top = content.origin.y + (content.size.height * 0.22).min(112.0);

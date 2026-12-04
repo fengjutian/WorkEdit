@@ -58,10 +58,19 @@ fn inlay_hint_response_has_its_own_request_channel() {
     let client = client();
     assert!(client.supports_inlay_hints());
     let start = Position::new(3, 2);
-    let receiver = client.request_inlay_hints("file:///fixture.rs", Range {
-        start, end: Position::new(5, 0),
-    }).unwrap();
-    let reply = receiver.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    let receiver = client
+        .request_inlay_hints(
+            "file:///fixture.rs",
+            Range {
+                start,
+                end: Position::new(5, 0),
+            },
+        )
+        .unwrap();
+    let reply = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
     assert_eq!(reply[0]["position"], serde_json::to_value(start).unwrap());
     assert_eq!(reply[0]["label"], ": i32");
     assert!(client.drain_responses().is_empty());
@@ -185,7 +194,10 @@ fn the_code_actions_of_the_server_arrive() {
     assert_eq!(edits[0].new_text, "run");
     // The second one runs a command and has no edit.
     assert!(actions[1].edit.is_none());
-    let command = actions[1].command.as_ref().expect("the action has a command");
+    let command = actions[1]
+        .command
+        .as_ref()
+        .expect("the action has a command");
     assert_eq!(command.command, "cargo.test");
 }
 
@@ -227,8 +239,8 @@ fn range_formatting_sends_the_selection() {
     client
         .request_range_formatting("file:///tmp/main.rs", range, 4, true)
         .expect("the request goes through");
-    let edits = wait_for(|| client.drain_formattings().into_iter().next())
-        .expect("the server answered");
+    let edits =
+        wait_for(|| client.drain_formattings().into_iter().next()).expect("the server answered");
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].range.start, Position::new(1, 2));
     assert_eq!(edits[0].range.end, Position::new(3, 4));
@@ -359,7 +371,11 @@ fn a_server_that_can_do_none_of_it_is_not_asked() {
     assert!(!client.supports_code_lens());
     // The requests are refused instead of being asked: the server cannot
     // answer them.
-    assert!(client.request_semantic_tokens("file:///tmp/main.rs").is_err());
+    assert!(
+        client
+            .request_semantic_tokens("file:///tmp/main.rs")
+            .is_err()
+    );
     assert!(
         client
             .request_signature_help("file:///tmp/main.rs", Position::new(0, 0))
