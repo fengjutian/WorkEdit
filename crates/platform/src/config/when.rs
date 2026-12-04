@@ -1,9 +1,10 @@
-//! 上下文键：一条命令在什么条件下可以用。
+//! Context keys: the conditions under which a command can be used.
 //!
-//! 写法是 VS Code 那种：`editorTextFocus && !editorReadonly`、
-//! `resourceLangId == rust`、`editorHasSelection || terminalFocus`。
-//! 这里把它读成一棵 [`Clause`] 树，再拿编辑器现在的样子（[`ContextKeys`]）
-//! 去问那棵树一句「行不行」。
+//! They are written the way VS Code writes them:
+//! `editorTextFocus && !editorReadonly`, `resourceLangId == rust`,
+//! `editorHasSelection || terminalFocus`.
+//! The text is read into a tree of [`Clause`]s, and the tree is then asked
+//! whether it holds, with the editor as it is now ([`ContextKeys`]).
 //!
 //! 两件事是分开的：
 //!

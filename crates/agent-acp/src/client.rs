@@ -66,6 +66,11 @@ pub enum SessionEvent {
     },
     /// A turn finished.
     TurnCompleted { stop_reason: StopReason },
+    /// The endpoint said how many tokens the turn used.
+    ///
+    /// An endpoint that does not report the tokens never sends this, and the
+    /// editor then says that the tokens were not reported.
+    Usage { usage: crate::protocol::Usage },
     /// The agent endpoint failed or went away.
     Disconnected { reason: String },
 }
@@ -599,6 +604,9 @@ fn dispatch(
                         });
                     }
                     SessionUpdate::Unknown(_) => {}
+                    SessionUpdate::Usage(usage) => {
+                        let _ = events.send(SessionEvent::Usage { usage });
+                    }
                 }
             }
         }

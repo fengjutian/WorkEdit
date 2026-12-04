@@ -1,4 +1,5 @@
-//! Undo across files: one edit touches several files, one Ctrl+Z takes all of them back.
+//! Undo across files: one edit touches several files, one Ctrl+Z takes all of
+//! them back.
 //!
 //! The editor's own undo stack is one stack per document, and one edit is one
 //! step. An edit that spans files is different: a find and replace over the
@@ -230,7 +231,7 @@ impl UndoGroup {
     }
 
     /// The other state of the same group: the entries are in the other order and
-    /// the direction is the other one.
+    /// the direction is reversed.
     ///
     /// Apply order and rollback order are each other's reverse, so reversing
     /// once is enough.
@@ -287,8 +288,8 @@ pub struct DocumentStep<'a> {
     ///
     /// The record holds both ends: the inverse transaction and the forward one,
     /// plus the text before and after the edit. Going back needs the inverse
-    /// transaction, going forward needs the forward one, and to tell which one
-    /// is the one to use now, the record itself has to be in sight.
+    /// transaction, going forward needs the forward one, and to tell which of
+    /// them is the one to use now, the record itself has to be in sight.
     pub entry: &'a DocumentUndo,
     /// This file.
     pub path: &'a Path,

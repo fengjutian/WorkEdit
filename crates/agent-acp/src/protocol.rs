@@ -204,11 +204,88 @@ impl PromptCompleted {
     }
 }
 
+/// How many tokens a turn used.
+///
+/// The endpoint may or may not say: the field is optional in the protocol,
+/// and an endpoint that does not send it leaves the editor without a number
+/// rather than making one up. A number that is made up is worse than no
+/// number, because a person reading it would believe it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// The tokens that went into the prompt.
+    pub input: Option<u64>,
+    /// The tokens the model wrote.
+    pub output: Option<u64>,
+    /// The tokens in all, when the endpoint says so.
+    pub total: Option<u64>,
+}
+
+impl Usage {
+    /// Whether the endpoint said anything about the tokens at all.
+    pub fn is_reported(&self) -> bool {
+        self.input.is_some() || self.output.is_some() || self.total.is_some()
+    }
+
+    /// The tokens in all, when they are not given but can be worked out.
+    pub fn total_or_worked_out(&self) -> Option<u64> {
+        self.total.or_else(|| match (self.input, self.output) {
+            (Some(input), Some(output)) => Some(input + output),
+            _ => None,
+        })
+    }
+
+    /// What the panel says about the usage.
+    ///
+    /// An endpoint that does not report the tokens is said to not report
+    /// them: the panel does not show a zero, because a zero says the turn
+    /// used nothing, which is not what happened.
+    pub fn summary(&self) -> String {
+        if !self.is_reported() {
+            return "未上报".to_owned();
+        }
+        let mut parts = Vec::new();
+        if let Some(input) = self.input {
+            parts.push(format!("输入 {input}"));
+        }
+        if let Some(output) = self.output {
+            parts.push(format!("输出 {output}"));
+        }
+        if let Some(total) = self.total_or_worked_out() {
+            parts.push(format!("共 {total}"));
+        }
+        parts.join(" · ")
+    }
+
+    /// Reads the usage out of a payload.
+    ///
+    /// The field names of the different runtimes are different, so several
+    /// of them are tried: `inputTokens`/`input_tokens` and so on. A payload
+    /// that says nothing gives an empty usage.
+    pub fn parse(value: &Value) -> Self {
+        let usage = value.get("usage").unwrap_or(value);
+        let pick = |names: &[&str]| -> Option<u64> {
+            names.iter().find_map(|name| {
+                value
+                    .get(*name)
+                    .or_else(|| usage.get(*name))
+                    .and_then(|number| number.as_u64())
+            })
+        };
+        Usage {
+            input: pick(&["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"]),
+            output: pick(&["outputTokens", "output_tokens", "completionTokens", "completion_tokens"]),
+            total: pick(&["totalTokens", "total_tokens"]),
+        }
+    }
+}
+
 /// A `session/update` payload.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionUpdate {
     Message(MessageChunk),
     ToolCall(ToolCall),
+    /// The endpoint said how many tokens the turn used.
+    Usage(Usage),
     Unknown(String),
 }
 
@@ -260,6 +337,12 @@ impl SessionUpdate {
                     kind,
                     content,
                 }))
+            }
+            // The endpoint says how many tokens the turn used. An endpoint
+            // that does not send this never produces this event, and the
+            // editor then says the tokens were not reported.
+            "usage" | "token_usage" | "usage_update" => {
+                Some(SessionUpdate::Usage(Usage::parse(value)))
             }
             other => Some(SessionUpdate::Unknown(other.to_owned())),
         }
