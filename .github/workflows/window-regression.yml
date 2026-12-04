@@ -18,9 +18,9 @@
 # same runner on a machine with a desktop before believing the failure.
 #
 # The checks that need a language server need rust-analyzer, so it is part of
-# the toolchain that is installed here. The checks that need a real debugger
-# (debugpy) are in the other group: they are not run here, because the
-# runner does not have Python in it.
+# the toolchain that is installed here. The group of checks that need a real
+# debugger (debugpy) or the real ACP endpoint is **not** run here: the runner
+# has neither of them. That group is for a machine that has them.
 
 name: window-regression
 
@@ -62,12 +62,6 @@ jobs:
 
       - name: Build the editor
         run: cargo build -p codeweaver-editor
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-
-      - name: Run the checks that need a real program and no desktop
-        run: pwsh -File tools/run-window-regression.ps1 -Group external -SkipBuild
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
