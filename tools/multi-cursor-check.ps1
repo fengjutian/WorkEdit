@@ -123,7 +123,9 @@ $VK_SHIFT = 0x10
 $VK_MENU = 0x12
 $VK_D = 0x44
 $VK_DOWN = 0x28
+$VK_UP = 0x26
 $VK_RIGHT = 0x27
+$VK_HOME = 0x24
 $VK_ESCAPE = 0x1B
 
 
@@ -392,6 +394,19 @@ try {
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
         Focus-Editor $handle
+
+        # The caret is put on the first line of the file.
+        #
+        # The check is about the word **under the caret**, so the caret has to
+        # be somewhere the check knows. Where the caret of a file that was
+        # just opened ends up is not something a check may rely on: the file
+        # may be opened where it was left the last time, and the person may
+        # have scrolled it. The arrow key up goes to the first line and stops
+        # there, and the home key goes to the start of the line.
+        Focus-Editor $handle
+        for ($i = 0; $i -lt 10; $i++) { Send-Key $VK_UP }
+        Send-Key $VK_HOME
+        Start-Sleep -Milliseconds 700
 
         # The word cursor takes the word under the caret.
         Focus-Editor $handle

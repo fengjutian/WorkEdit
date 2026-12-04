@@ -96,11 +96,9 @@ pub struct SymbolPanel {
     /// How the place of a symbol is written.
     place: PlaceStyle,
     /// Where the symbols come from.
-    source: Source,
-    /// Whether the language server is asked for the symbols as well.
     ///
-    /// The index of the project is always built: the panel is never empty,
-    /// even when the server is slow to answer.
+    /// The project looks for them itself, on a thread of its own; the server
+    /// is asked for them as well, and its answer is the better one.
     server: bool,
 }
 
@@ -149,11 +147,6 @@ impl SymbolPanel {
                 "正在找符号…".to_owned()
             },
             place: PlaceStyle::File,
-            source: if server {
-                Source::Server
-            } else {
-                Source::Project
-            },
             server,
         }
     }
@@ -183,7 +176,6 @@ impl SymbolPanel {
             answers: None,
             status: String::new(),
             place,
-            source,
             server: source == Source::Server,
         };
         panel.look_again();
