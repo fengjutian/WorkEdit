@@ -3280,6 +3280,9 @@ impl NativeApplication {
                             market,
                         );
                         item.description = entry.description.clone().unwrap_or_default();
+                        // The categories of the market are what the list is
+                        // sorted by when a person asks for one of them.
+                        item.categories = entry.categories.clone();
                         item.state = if installed.contains(&entry.id) {
                             MarketState::Installed
                         } else {
@@ -3291,7 +3294,7 @@ impl NativeApplication {
                 let count = items.len();
                 self.market_box = Some(MarketBox::new(items));
                 let mut status = format!(
-                    "市场里有 {count} 个扩展，挑一个装上，回车确认，Esc 取消（打几个字可以筛）"
+                    "市场里有 {count} 个扩展，挑一个装上，回车确认，Esc 取消（打几个字可以筛，Tab 换分类）"
                 );
                 if !said.is_empty() {
                     status = format!("{status}（有 {} 条没读出来）", said.len());
@@ -3539,6 +3542,16 @@ impl NativeApplication {
             Key::Named(NamedKey::ArrowDown) => box_.select_next(),
             Key::Named(NamedKey::ArrowUp) => box_.select_previous(),
             Key::Named(NamedKey::Backspace) => box_.forget_the_last(),
+            Key::Named(NamedKey::Tab) => {
+                // The category the list is narrowed down to: a market may
+                // have a hundred extensions in it, and a person who wants a
+                // formatter does not want to read through all of them.
+                box_.pick_the_next_category();
+                self.status = Some(match box_.category() {
+                    Some(category) => format!("只看分类 {category} 的扩展"),
+                    None => "看所有分类的扩展".to_owned(),
+                });
+            }
             Key::Character(character) => {
                 // What is written narrows the list down: a market may have a
                 // hundred extensions in it.
@@ -15362,17 +15375,38 @@ fn push_market_box(
             family: TextFamily::SansSerif,
         },
     );
-    // What is being looked for, right after the question: it is what narrows
+    // The category the list is narrowed down to: a person has to see which
+    // one it is, or a list of a few extensions looks like the whole market.
+    let category = match box_.category() {
+        Some(one) => format!("分类：{one}"),
+        None => "分类：全部".to_owned(),
+    };
+    let category_width = measurer.measure(category.as_str(), 13.0).width;
+    scene.push_text(
+        category,
+        Rect::new(
+            rect.origin.x + 20.0 + label_width,
+            rect.origin.y + 11.0,
+            category_width + 4.0,
+            20.0,
+        ),
+        TextStyle {
+            clip: viewport,
+            color: theme.window.list_foreground,
+            font_size: 13.0,
+            line_height: 20.0,
+            family: TextFamily::SansSerif,
+        },
+    );
+
+    // What is being looked for, right after the category: it is what narrows
     // the list down, and it has to be seen while it is being written.
+    let mut after = rect.origin.x + 28.0 + label_width + category_width;
     if !box_.filter().is_empty() {
+        let filter_width = measurer.measure(box_.filter(), 13.0).width;
         scene.push_text(
             box_.filter().to_owned(),
-            Rect::new(
-                rect.origin.x + 18.0 + label_width,
-                rect.origin.y + 11.0,
-                rect.size.width - 40.0 - label_width,
-                20.0,
-            ),
+            Rect::new(after, rect.origin.y + 11.0, filter_width + 4.0, 20.0),
             TextStyle {
                 clip: viewport,
                 color: theme.window.list_foreground,
@@ -15381,15 +15415,18 @@ fn push_market_box(
                 family: TextFamily::SansSerif,
             },
         );
-        // How many of them are left: a person who filtered for something and
-        // sees nothing should know that there is nothing, not that the
-        // market is empty.
+        after += filter_width + 8.0;
+    }
+    // How many of them are left: a person who filtered for something and
+    // sees nothing should know that there is nothing, not that the
+    // market is empty.
+    if !box_.filter().is_empty() || box_.category().is_some() {
         scene.push_text(
-            format!("（{} / {}）", items.len(), box_.items().len()),
+            format!("（{} / {}）", items.len(), box_.count()),
             Rect::new(
-                rect.origin.x + 24.0 + label_width,
+                after,
                 rect.origin.y + 11.0,
-                rect.size.width - 40.0 - label_width,
+                (rect.origin.x + rect.size.width - 8.0 - after).max(1.0),
                 20.0,
             ),
             TextStyle {
@@ -15461,11 +15498,17 @@ fn push_market_box(
             MarketState::Installing => "正在装…",
             MarketState::Installed => "装好了",
         };
-        let detail = format!(
+        let mut detail = format!(
             "{} · {} · {state}",
             item.version,
             short_market(&item.market)
         );
+        // The categories the market says it is in: a person who is looking
+        // for one of them has to see where this one stands.
+        if !item.categories.is_empty() {
+            detail.push_str(" · ");
+            detail.push_str(&item.categories.join("、"));
+        }
         scene.push_text(
             detail,
             Rect::new(
@@ -16482,6 +16525,61 @@ mod tests {
         let box_ = app.market_box.as_ref().expect("the box is still open");
         assert_eq!(box_.filter(), "");
         assert_eq!(box_.visible().len(), 1);
+    }
+
+    /// An editor that knows a market with two extensions in two categories.
+    fn an_editor_with_categories(key: &str) -> NativeApplication {
+        let directory = crate::testing::scratch_dir(key);
+        let market = directory.join("market.json");
+        std::fs::write(
+            &market,
+            r#"{ "extensions": [
+                { "id": "codeweaver.rust-tools", "name": "rust-tools",
+                  "version": "1.2.0", "displayName": "Rust Tools",
+                  "categories": ["programming"],
+                  "downloadUrl": "https://example.org/rust-tools.zip" },
+                { "id": "codeweaver.rust-format", "name": "rust-format",
+                  "version": "0.9.0", "displayName": "Rust Format",
+                  "categories": ["formatters"],
+                  "downloadUrl": "https://example.org/rust-format.zip" }
+            ] }"#,
+        )
+        .expect("the market is written");
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let _ = app.user_settings.set(
+            EXTENSION_MARKETPLACES,
+            serde_json::json!([market.display().to_string()]),
+        );
+        app
+    }
+
+    #[test]
+    fn the_market_can_be_narrowed_down_to_a_category() {
+        let mut app = an_editor_with_categories("market-category");
+        assert!(app.run_named_command("extension.market"));
+        wait_for_the_market(&mut app);
+
+        // The categories of the market are there to be picked.
+        let box_ = app.market_box.as_ref().expect("the box lists the market");
+        assert_eq!(box_.categories(), vec!["programming", "formatters"]);
+        assert_eq!(box_.visible().len(), 2);
+        assert_eq!(box_.items()[0].categories, vec!["programming"]);
+
+        // Tab picks the first category, and the list narrows down to it.
+        app.handle_extension_box_key(&named(NamedKey::Tab), None);
+        let box_ = app.market_box.as_ref().expect("the box is still open");
+        assert_eq!(box_.category(), Some("programming"));
+        assert_eq!(box_.visible().len(), 1);
+        assert_eq!(box_.visible()[0].id, "codeweaver.rust-tools");
+
+        // The next one, and then every category again.
+        app.handle_extension_box_key(&named(NamedKey::Tab), None);
+        let box_ = app.market_box.as_ref().expect("the box is still open");
+        assert_eq!(box_.category(), Some("formatters"));
+        app.handle_extension_box_key(&named(NamedKey::Tab), None);
+        let box_ = app.market_box.as_ref().expect("the box is still open");
+        assert_eq!(box_.category(), None, "every category comes back");
+        assert_eq!(box_.visible().len(), 2);
     }
 
     #[test]

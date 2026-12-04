@@ -23,6 +23,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 $project = Join-Path $run 'symbol-project'
 $source = Join-Path $project 'main.rs'
 $shotPanel = Join-Path $logs 'symbol-panel.png'
@@ -97,24 +104,17 @@ $TOPMOST = [IntPtr](-1)
 $SWP_SHOWWINDOW = 0x0040
 
 # The places of the parts of the window, in the pixels of the window.
-$ACTIVITY_BAR = 48.0
-$SIDEBAR = 220.0
-$TEXT_X = $ACTIVITY_BAR + $SIDEBAR + 16.0 + 56.0
-$TEXT_Y = 34.0 + 24.0
-
+#
+# The place of the text of the document is not written down here: the editor
+# says where it is, and the check reads it from the file the editor writes.
 # The panel that lists the symbols floats over the body of the document, the
 # way the box that asks for a name does.
-$BOX_X = $TEXT_X + 8.0
-$BOX_Y = $TEXT_Y + 8.0
 $BOX_WIDTH = 560.0
 $INPUT_HEIGHT = 40.0
 # The rows of the list are under the line the name is typed into.
 $ROW = 22.0
-$ROW_ONE_Y = $BOX_Y + $INPUT_HEIGHT + 4.0
-$ROW_TWO_Y = $ROW_ONE_Y + $ROW
-
-# The bar at the bottom of the window.
-$STATUS_HEIGHT = 24.0
+# The ground of the panel of the symbols, codeweaver.list.background.
+$PANEL_RGB = @(26, 31, 41)
 
 # The virtual keys the check presses.
 $VK_CONTROL = 0x11
@@ -130,7 +130,9 @@ $VK_ESCAPE = 0x1B
 # colour. The theme is the one the check writes into the settings of the
 # editor, so the colours do not depend on the theme of the person who runs
 # the check.
-$BOX_RGB = @(26, 31, 41)  # the ground of the panel over the body, codeweaver.list.background
+#
+# The ground of the panel of the symbols is the ground of the list of the
+# theme, codeweaver.list.background.
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -343,6 +345,53 @@ function Region($shot, [double]$x, [double]$y, [double]$width, [double]$height) 
     }
 }
 
+# The bottom of the panel of the symbols.
+#
+# The panel is drawn over the document, and the ground of the panel is not
+# the ground of the document: the panel ends where its ground ends.
+function Get-PanelBottom($picture, [int]$left, [int]$top, [int]$limit, [int[]]$panelGround) {
+    for ($y = $top; $y -lt $top + $limit; $y++) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+        $pixel = $picture.GetPixel($left, $y)
+        if ([Math]::Abs($pixel.R - $panelGround[0]) -gt 2 -or
+            [Math]::Abs($pixel.G - $panelGround[1]) -gt 2 -or
+            [Math]::Abs($pixel.B - $panelGround[2]) -gt 2) {
+            return $y
+        }
+    }
+    return $top + $limit
+}
+
+# The rows of the list that have something written in them.
+#
+# Every row of the list is twenty-two high, and the text of a row is
+# eighteen. The row that is picked has a colour of its own, so the ink of a
+# row is told from the ground of that row and not from the ground of the
+# panel.
+function Count-FilledRows($picture, [int]$left, [int]$top, [int]$width, [int]$height, [int]$rowHeight) {
+    $rows = 0
+    $count = [Math]::Floor($height / $rowHeight)
+    for ($row = 0; $row -lt $count; $row++) {
+        $rowTop = $top + $row * $rowHeight
+        $ground = Get-Ground $picture $left $rowTop $width $rowHeight
+        $ink = 0
+        for ($y = $rowTop; $y -lt $rowTop + $rowHeight; $y++) {
+            if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+            for ($x = $left; $x -lt $left + $width; $x++) {
+                if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+                $pixel = $picture.GetPixel($x, $y)
+                if ([Math]::Abs($pixel.R - $ground[0]) -gt 6 -or
+                    [Math]::Abs($pixel.G - $ground[1]) -gt 6 -or
+                    [Math]::Abs($pixel.B - $ground[2]) -gt 6) {
+                    $ink++
+                }
+            }
+        }
+        if ($ink -gt 5) { $rows++ }
+    }
+    return $rows
+}
+
 function Start-Editor([string[]]$arguments) {
     Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
@@ -417,12 +466,26 @@ try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
         Focus-Editor $handle
 
+        # The places of the parts of the window are the ones the editor says
+        # they are.
+        $layout = Get-WindowLayout $layoutFile
+        $places = Get-Places $layout
+
+        # The panel of the symbols floats over the body of the document: it
+        # is eight pixels from the left of it and eight pixels below its
+        # top. The rows of the list are under the line the name is typed
+        # into.
+        $boxX = $places.TextLeft + 8.0
+        $boxY = $places.TextTop + 8.0
+        $rowOneY = $boxY + $INPUT_HEIGHT + 4.0
+        $rowTwoY = $rowOneY + $ROW
+
         $before = Save-Window $handle $shotPanel
         Write-Host "saved $shotPanel"
 
         # The left of the bar at the bottom says what is open. Before
         # anything is found it holds the name of the file and nothing else.
-        $statusOfBefore = Region $before 0 ($before.Height / $script:Factor - $STATUS_HEIGHT) 600 $STATUS_HEIGHT
+        $statusOfBefore = Region $before 0 $places.StatusBarTop 600 $places.StatusBarHeight
         $inkStatusBefore = Count-Ink $before.Bitmap $statusOfBefore.Left $statusOfBefore.Top $statusOfBefore.Width $statusOfBefore.Height
         Write-Host "the bar at the bottom before the panel opens: $inkStatusBefore pixels of ink"
 
@@ -434,8 +497,8 @@ try {
         $panel = Save-Window $handle $shotPanel
         Write-Host "saved $shotPanel"
 
-        $box = Region $panel $BOX_X $BOX_Y $BOX_WIDTH ($INPUT_HEIGHT + $ROW * 2)
-        $groundOfBox = Count-Color $panel.Bitmap $box.Left $box.Top $box.Width $box.Height $BOX_RGB 4
+        $box = Region $panel $boxX $boxY $BOX_WIDTH ($INPUT_HEIGHT + $ROW * 2)
+        $groundOfBox = Count-Color $panel.Bitmap $box.Left $box.Top $box.Width $box.Height $PANEL_RGB 4
         Write-Host "the ground of the panel over the body: $groundOfBox pixels"
 
         Check 'the command that finds a symbol opens a panel over the body' `
@@ -443,7 +506,7 @@ try {
             "$groundOfBox pixels of the ground of the panel"
 
         # The symbols of the project are in the list.
-        $rowOne = Region $panel $BOX_X $ROW_ONE_Y $BOX_WIDTH $ROW
+        $rowOne = Region $panel $boxX $rowOneY $BOX_WIDTH $ROW
         $inkRowOne = Count-Ink $panel.Bitmap $rowOne.Left $rowOne.Top $rowOne.Width $rowOne.Height
         Write-Host "the first row of the list: $inkRowOne pixels of ink"
 
@@ -451,23 +514,33 @@ try {
             ($inkRowOne -gt 5) `
             "$inkRowOne pixels of ink in the first row of the list"
 
+        # How many rows of the list have something written in them: the
+        # project has two functions in it.
+        $listLeft = [int]($panel.Left + (To-Screen $boxX))
+        $listTop = [int]($panel.Top + (To-Screen $rowOneY))
+        $bottom = Get-PanelBottom $panel.Bitmap $listLeft $listTop (To-Screen ($ROW * 6)) $PANEL_RGB
+        $rowsBefore = Count-FilledRows $panel.Bitmap $listLeft $listTop (To-Screen $BOX_WIDTH) `
+            ($bottom - $listTop - 4) $ROW
+        Write-Host "rows of the list that have something in them: $rowsBefore"
+
         # A name is written: only the symbols that have it in their name are
-        # left. The second row is empty then, and the first one is not.
+        # left, and the list is one row shorter.
         Send-Text 'second'
         Start-Sleep -Seconds 2
         Focus-Editor $handle
         $filtered = Save-Window $handle $shotFiltered
         Write-Host "saved $shotFiltered"
 
-        $rowOneAfter = Region $filtered $BOX_X $ROW_ONE_Y $BOX_WIDTH $ROW
-        $rowTwoAfter = Region $filtered $BOX_X $ROW_TWO_Y $BOX_WIDTH $ROW
-        $inkRowOneAfter = Count-Ink $filtered.Bitmap $rowOneAfter.Left $rowOneAfter.Top $rowOneAfter.Width $rowOneAfter.Height
-        $inkRowTwoAfter = Count-Ink $filtered.Bitmap $rowTwoAfter.Left $rowTwoAfter.Top $rowTwoAfter.Width $rowTwoAfter.Height
-        Write-Host "after the name was written: the first row $inkRowOneAfter, the second row $inkRowTwoAfter"
+        $filteredLeft = [int]($filtered.Left + (To-Screen $boxX))
+        $filteredTop = [int]($filtered.Top + (To-Screen $rowOneY))
+        $filteredBottom = Get-PanelBottom $filtered.Bitmap $filteredLeft $filteredTop (To-Screen ($ROW * 6)) $PANEL_RGB
+        $rowsAfter = Count-FilledRows $filtered.Bitmap $filteredLeft $filteredTop (To-Screen $BOX_WIDTH) `
+            ($filteredBottom - $filteredTop - 4) $ROW
+        Write-Host "rows of the list after the name was written: $rowsAfter"
 
         Check 'writing a name leaves only the symbols that match it' `
-            ($inkRowOneAfter -gt 5 -and $inkRowTwoAfter -lt 5) `
-            "the first row has $inkRowOneAfter pixels of ink, the second one $inkRowTwoAfter"
+            ($rowsAfter -eq 1 -and $rowsBefore -eq 2) `
+            "the list has $rowsBefore rows, and $rowsAfter after the name was written"
 
         # The enter key opens the symbol that is picked: the panel goes away.
         Send-Key $VK_RETURN
@@ -476,8 +549,8 @@ try {
         $opened = Save-Window $handle $shotOpened
         Write-Host "saved $shotOpened"
 
-        $boxAfter = Region $opened $BOX_X $BOX_Y $BOX_WIDTH ($INPUT_HEIGHT + $ROW * 2)
-        $groundOfBoxAfter = Count-Color $opened.Bitmap $boxAfter.Left $boxAfter.Top $boxAfter.Width $boxAfter.Height $BOX_RGB 4
+        $boxAfter = Region $opened $boxX $boxY $BOX_WIDTH ($INPUT_HEIGHT + $ROW * 2)
+        $groundOfBoxAfter = Count-Color $opened.Bitmap $boxAfter.Left $boxAfter.Top $boxAfter.Width $boxAfter.Height $PANEL_RGB 4
         Write-Host "the ground of the panel after the symbol was opened: $groundOfBoxAfter pixels"
 
         Check 'the panel goes away when the symbol is opened' `
@@ -485,7 +558,7 @@ try {
             "$groundOfBoxAfter pixels of the ground of the panel"
 
         # The bar at the bottom says what was opened.
-        $statusOfAfter = Region $opened 0 ($opened.Height / $script:Factor - $STATUS_HEIGHT) 600 $STATUS_HEIGHT
+        $statusOfAfter = Region $opened 0 $places.StatusBarTop 600 $places.StatusBarHeight
         $inkStatusAfter = Count-Ink $opened.Bitmap $statusOfAfter.Left $statusOfAfter.Top $statusOfAfter.Width $statusOfAfter.Height
         Write-Host "the bar at the bottom after the symbol was opened: $inkStatusAfter pixels of ink"
 

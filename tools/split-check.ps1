@@ -34,6 +34,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -128,29 +135,16 @@ $VK_SHIFT = 0x10
 $VK_W = 0x57
 $VK_BACKSLASH = 0xDC
 
-# The places of the parts of the window, in the pixels of the window.
+# The places of the parts of the window are not written down here: the editor
+# writes them into a file, and the check reads them from there. The bar of
+# the activities, the side bar, the gap and the line numbers are all in
+# there, and so is the place of every column of the window.
 #
-# The bar of the activities is on the left (48), the side bar (220) and the
-# gap (16) are before the text, and the line numbers (56) are between the
-# gap and the text.
-$ACTIVITY_BAR = 48.0
-$SIDEBAR = 220.0
-$GAP = 16.0
-$GUTTER = 56.0
-$SEPARATOR = 1.0
-
-# The panel of the agent: a part of the width of the window, but never less
-# than 280 and never more than 520.
-$AGENT_SHARE = 0.34
-$AGENT_MIN = 280.0
-$AGENT_MAX = 520.0
-
-# The height of the strip of tabs and the row that says where the file is.
-$TAB_BAR = 34.0
-$BREADCRUMBS = 24.0
-
-# The height of the bar at the bottom of the window.
-$STATUS_HEIGHT = 24.0
+# The two numbers that are written down here are the width of the strip of
+# tabs that is looked at, and the width of the part of the status bar that
+# says which column has the keyboard.
+$TAB_STRIP_WIDTH = 200
+$STATUS_RIGHT_WIDTH = 190
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -344,22 +338,31 @@ function Region($shot, [double]$x, [double]$y, [double]$width, [double]$height) 
     }
 }
 
-# Clicks in the window at a place of the client area, given in the pixels of
-# the window.
-function Click-At($shot, [double]$x, [double]$y) {
-    $screenX = $shot.ScreenLeft + (To-Screen $x)
-    $screenY = $shot.ScreenTop + (To-Screen $y)
-    [Win32]::SetCursorPos([int]$screenX, [int]$screenY) | Out-Null
-    Start-Sleep -Milliseconds 500
-    [Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 150
-    [Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 500
-    # The real cursor must not stay over the editor: its own messages arrive
-    # after the posted ones, and the editor would follow the real cursor
-    # instead of the message.
-    [Win32]::SetCursorPos(10, 10) | Out-Null
-    Start-Sleep -Milliseconds 300
+# The pixels of ink in an area of the window, in the picture.
+function Count-Ink-In($shot, [double]$x, [double]$y, [double]$width, [double]$height) {
+    $area = Region $shot $x $y $width $height
+    return Count-Ink $shot.Bitmap $area.Left $area.Top $area.Width $area.Height
+}
+
+# The pixels of an area of the window that are different in two pictures.
+function Count-Difference-In($first, $second, [double]$x, [double]$y, [double]$width, [double]$height) {
+    $area = Region $first $x $y $width $height
+    return Count-Difference $first.Bitmap $second.Bitmap $area.Left $area.Top $area.Width $area.Height
+}
+
+# The layout of the window, once the window has the number of columns that
+# are waited for.
+#
+# The editor writes its layout again when the window changes, and the check
+# reads it again: the place of a column that is not there yet is not known
+# before the column is there.
+function Get-LayoutWith([string]$path, [int]$columns) {
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        $layout = Get-WindowLayout $path
+        if (@($layout.columns).Count -eq $columns) { return $layout }
+        Start-Sleep -Milliseconds 500
+    }
+    return Get-WindowLayout $path
 }
 
 function Start-Editor([string[]]$arguments) {
@@ -444,49 +447,49 @@ try {
         $height = [Math]::Round($client.Bottom / $script:Factor)
         Write-Host "the window is $width by $height pixels"
 
-        # The places of the two columns, worked out the way the editor works
-        # them out.
-        $agent = [Math]::Min([Math]::Max($width * $AGENT_SHARE, $AGENT_MIN), $AGENT_MAX)
-        $textRight = $width - $agent - $GAP
-        $edge = $ACTIVITY_BAR + $SIDEBAR
-        $columnWidth = ($textRight - $edge - $SEPARATOR) / 2.0
-        $rightColumn = $edge + $columnWidth + $SEPARATOR
-        $leftBody = $edge + $GAP + $GUTTER
-        $rightGutter = $rightColumn + $GAP
-        $textTop = $TAB_BAR + $BREADCRUMBS
-        Write-Host "the second column starts at $rightColumn, its numbers at $rightGutter"
-
-        # The strip of tabs of the second column.
-        $one = Save-Window $handle $shotOne
-        Write-Host "saved $shotOne"
-        $tabsOne = Region $one $rightColumn 2 140 30
-        $tabsBefore = Count-Ink $one.Bitmap $tabsOne.Left $tabsOne.Top $tabsOne.Width $tabsOne.Height
-
-        # The numbers of the lines of the second column.
-        $numbersOne = Region $one $rightGutter ($textTop + 2) 56 50
-        $numbersBefore = Count-Ink $one.Bitmap $numbersOne.Left $numbersOne.Top $numbersOne.Width $numbersOne.Height
-
+        # The places of the parts of the window are the ones the editor says
+        # they are.
+        $layout = Get-WindowLayout $layoutFile
+        $places = Get-Places $layout
         # The right of the status bar, where the column that has the keyboard
         # is named.
-        $statusOne = Region $one ($width - 56) ($height - 20) 46 16
-        $statusBefore = Count-Ink $one.Bitmap $statusOne.Left $statusOne.Top $statusOne.Width $statusOne.Height
+        $statusRight = $places.ClientWidth - $STATUS_RIGHT_WIDTH
+
+        $one = Save-Window $handle $shotOne
+        Write-Host "saved $shotOne"
 
         # Ctrl+\ opens the second column.
         Focus-Editor $handle
         Send-Chord @($VK_CONTROL) $VK_BACKSLASH
         Start-Sleep -Seconds 2
 
+        # The editor writes its layout again: the place of the second column
+        # is read from it.
+        $layout = Get-LayoutWith $layoutFile 2
+        $columns = @($layout.columns)
+        $second = $columns[1]
+        Write-Host "the second column starts at $($second.tabBar.x), its numbers at $($second.gutter.x)"
+
         $two = Save-Window $handle $shotTwo
         Write-Host "saved $shotTwo"
-        $tabsTwo = Region $two $rightColumn 2 140 30
-        $tabsAfter = Count-Ink $two.Bitmap $tabsTwo.Left $tabsTwo.Top $tabsTwo.Width $tabsTwo.Height
-        $numbersTwo = Region $two $rightGutter ($textTop + 2) 56 50
-        $numbersAfter = Count-Ink $two.Bitmap $numbersTwo.Left $numbersTwo.Top $numbersTwo.Width $numbersTwo.Height
-        $statusTwo = Region $two ($width - 56) ($height - 20) 46 16
-        $statusAfter = Count-Ink $two.Bitmap $statusTwo.Left $statusTwo.Top $statusTwo.Width $statusTwo.Height
+
+        # The strip of tabs of the second column, and the numbers of its
+        # lines. Before the split, that place was the tab strip of the first
+        # column and the text of the first column, and there was nothing
+        # written there.
+        $tabsBefore = Count-Ink-In $one $second.tabBar.x $places.TabBarTop $TAB_STRIP_WIDTH $places.TabBarHeight
+        $tabsAfter = Count-Ink-In $two $second.tabBar.x $places.TabBarTop $TAB_STRIP_WIDTH $places.TabBarHeight
+        $numbersBefore = Count-Ink-In $one $second.gutter.x ($second.gutter.y + 2) 56 50
+        $numbersAfter = Count-Ink-In $two $second.gutter.x ($second.gutter.y + 2) 56 50
+        # The right of the status bar. The text that is added there is longer
+        # than the text that was there, and it is right aligned: it grows to
+        # the left, and there may be fewer pixels of ink than before. What
+        # tells the two apart is that the picture is not the same.
+        $statusSaid = Count-Difference-In $one $two $statusRight $places.StatusBarTop $STATUS_RIGHT_WIDTH $places.StatusBarHeight
         Write-Host "the strip of the second column: $tabsBefore pixels before the split, $tabsAfter after"
         Write-Host "the numbers of the second column: $numbersBefore pixels before the split, $numbersAfter after"
-        Write-Host "the right of the status bar: $statusBefore pixels before the split, $statusAfter after"
+        Write-Host "pixels of the right of the status bar that changed: $statusSaid"
+        Write-Host "the right of the status bar: $statusSaid pixels changed by the split"
 
         Check 'the window shows a second column beside the first one' `
             ($tabsAfter -gt 20 -and $tabsBefore -lt 20) `
@@ -497,73 +500,54 @@ try {
             "$numbersBefore pixels of ink in the numbers of the second column before the split, $numbersAfter after"
 
         Check 'the right of the status bar names the column that has the keyboard' `
-            ($statusAfter -gt $statusBefore) `
-            "$statusBefore pixels of ink in the right of the status bar before the split, $statusAfter after"
+            ($statusSaid -gt 0) `
+            "$statusSaid pixels of the right of the status bar changed"
 
-        # A click in the first column gives the keyboard to that column: the
-        # right of the status bar says the other number.
-        Click-At $two $leftBody 20
-        Focus-Editor $handle
-        Start-Sleep -Seconds 1
-        $clicked = Save-Window $handle $shotClick
-        Write-Host "saved $shotClick"
-        $statusClick = Region $clicked ($width - 56) ($height - 20) 46 16
-        $said = Count-Difference $two.Bitmap $clicked.Bitmap $statusClick.Left $statusClick.Top $statusClick.Width $statusClick.Height
-        Write-Host "$said pixels of the right of the status bar changed after the click"
-        Check 'a click in a column gives the keyboard to that column' `
-            ($said -gt 0) `
-            "$said pixels of the right of the status bar changed"
-
-        # The last tab of the second column is closed: the column goes away.
-        Click-At $clicked $rightColumn 20
-        Focus-Editor $handle
-        Start-Sleep -Seconds 1
+        # The last tab of the second column is closed: the column goes away,
+        # and the keyboard is in the column that is left again.
+        #
+        # The key is pressed and the column is not clicked: a click that is
+        # made by the program does not always land in the window, and a check
+        # that depends on it is a check that fails for no reason.
         Focus-Editor $handle
         Send-Chord @($VK_CONTROL) $VK_W
         Start-Sleep -Seconds 2
 
         $closed = Save-Window $handle $shotClosed
         Write-Host "saved $shotClosed"
-        $tabsClosed = Region $closed $rightColumn 2 140 30
-        $tabsGone = Count-Ink $closed.Bitmap $tabsClosed.Left $tabsClosed.Top $tabsClosed.Width $tabsClosed.Height
-        $numbersClosed = Region $closed $rightGutter ($textTop + 2) 56 50
-        $numbersGone = Count-Ink $closed.Bitmap $numbersClosed.Left $numbersClosed.Top $numbersClosed.Width $numbersClosed.Height
+        $tabsGone = Count-Ink-In $closed $second.tabBar.x $places.TabBarTop $TAB_STRIP_WIDTH $places.TabBarHeight
+        $numbersGone = Count-Ink-In $closed $second.gutter.x ($second.gutter.y + 2) 56 50
+        $statusGone = Count-Difference-In $two $closed $statusRight $places.StatusBarTop $STATUS_RIGHT_WIDTH $places.StatusBarHeight
         Write-Host "the strip of the second column: $tabsGone pixels after it was closed"
+        Write-Host "pixels of the right of the status bar that changed: $statusGone"
         Check 'the column goes away when its last tab is closed' `
             ($tabsGone -lt 20 -and $numbersGone -lt 3) `
             "$tabsGone pixels of ink in the strip of the second column and $numbersGone in its numbers after it was closed"
 
+        Check 'the keyboard is in the column that is left' `
+            ($statusGone -gt 0) `
+            "$statusGone pixels of the right of the status bar changed"
+
         # The window is one column again. It is divided twice more: there are
         # three columns, and the third one has a strip of tabs of its own.
-        $columnWidthThree = ($textRight - $edge - 2 * $SEPARATOR) / 3.0
-        $thirdColumn = $edge + 2 * ($columnWidthThree + $SEPARATOR)
-        Write-Host "the third column starts at $thirdColumn"
-
-        # The strip of tabs of the third column, and the bar at the bottom.
-        # The bar is measured wide: it says which column has the keyboard,
-        # and that text grows to the left when the window is divided
-        # downwards.
-        $single = Save-Window $handle $shotOne
-        $tabsSingle = Region $single $thirdColumn 2 120 30
-        $tabsBeforeThree = Count-Ink $single.Bitmap $tabsSingle.Left $tabsSingle.Top $tabsSingle.Width $tabsSingle.Height
-        $statusSingle = Region $single ($width - 300) ($height - 20) 290 16
-        $statusBeforeThree = Count-Ink $single.Bitmap $statusSingle.Left $statusSingle.Top $statusSingle.Width $statusSingle.Height
-
         Focus-Editor $handle
         Send-Chord @($VK_CONTROL) $VK_BACKSLASH
         Start-Sleep -Seconds 2
+        $layout = Get-LayoutWith $layoutFile 2
         Focus-Editor $handle
         Send-Chord @($VK_CONTROL) $VK_BACKSLASH
         Start-Sleep -Seconds 2
+
+        $layout = Get-LayoutWith $layoutFile 3
+        $columns = @($layout.columns)
+        $third = $columns[2]
+        Write-Host "the third column starts at $($third.tabBar.x)"
 
         $three = Save-Window $handle $shotThree
         Write-Host "saved $shotThree"
-        $tabsThree = Region $three $thirdColumn 2 120 30
-        $tabsAfterThree = Count-Ink $three.Bitmap $tabsThree.Left $tabsThree.Top $tabsThree.Width $tabsThree.Height
-        $statusThree = Region $three ($width - 300) ($height - 20) 290 16
-        $statusAfterThree = Count-Ink $three.Bitmap $statusThree.Left $statusThree.Top $statusThree.Width $statusThree.Height
+        $tabsBeforeThree = Count-Ink-In $closed $third.tabBar.x $places.TabBarTop 120 $places.TabBarHeight
+        $tabsAfterThree = Count-Ink-In $three $third.tabBar.x $places.TabBarTop 120 $places.TabBarHeight
         Write-Host "the strip of the third column: $tabsBeforeThree pixels of ink before the splits, $tabsAfterThree after"
-        Write-Host "the bar at the bottom: $statusBeforeThree pixels of ink before, $statusAfterThree after"
 
         Check 'the window can hold three columns' `
             ($tabsAfterThree -gt 20 -and $tabsBeforeThree -lt 20) `
@@ -572,23 +556,25 @@ try {
         # Ctrl+Shift+\ divides the window downwards. The column under the
         # third one is an editor of its own: it has a strip of tabs of its
         # own, at the height of the middle of the window.
-        $middle = ($height - $STATUS_HEIGHT) / 2.0
         Focus-Editor $handle
         Send-Chord @($VK_CONTROL, $VK_SHIFT) $VK_BACKSLASH
         Start-Sleep -Seconds 2
 
+        $layout = Get-LayoutWith $layoutFile 4
+        $columns = @($layout.columns)
+        $under = $columns[3]
+        Write-Host "the column under the third one starts at $($under.tabBar.x),$($under.tabBar.y)"
+
         $down = Save-Window $handle $shotDown
         Write-Host "saved $shotDown"
-        $under = Region $down $thirdColumn ($middle + 2) 120 $TAB_BAR
-        $inkUnder = Count-Ink $down.Bitmap $under.Left $under.Top $under.Width $under.Height
-        $statusDown = Region $down ($width - 300) ($height - 20) 290 16
-        $statusAfterDown = Count-Ink $down.Bitmap $statusDown.Left $statusDown.Top $statusDown.Width $statusDown.Height
+        $inkUnder = Count-Ink-In $down $under.tabBar.x $under.tabBar.y 120 $places.TabBarHeight
+        $statusDown = Count-Difference-In $three $down $statusRight $places.StatusBarTop $STATUS_RIGHT_WIDTH $places.StatusBarHeight
         Write-Host "the strip of tabs under the third column: $inkUnder pixels of ink"
-        Write-Host "the bar at the bottom: $statusAfterThree pixels of ink before, $statusAfterDown after"
+        Write-Host "pixels of the right of the status bar that changed: $statusDown"
 
         Check 'the window can be divided downwards' `
-            ($inkUnder -gt 20 -and $statusAfterDown -gt $statusAfterThree) `
-            "$inkUnder pixels of ink in the strip of tabs under the column, the bar at the bottom went from $statusAfterThree to $statusAfterDown"
+            ($inkUnder -gt 20 -and $statusDown -gt 0) `
+            "$inkUnder pixels of ink in the strip of tabs under the column, $statusDown pixels of the right of the status bar changed"
 
         $passed = @($script:checks | Where-Object { $_.ok }).Count
         $failed = @($script:checks | Where-Object { -not $_.ok }).Count

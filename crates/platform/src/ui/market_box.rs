@@ -34,6 +34,11 @@ pub struct MarketItem {
     pub description: String,
     /// The market it comes from.
     pub market: String,
+    /// The categories the market says it is in.
+    ///
+    /// A market sorts its extensions into categories, and a person who wants
+    /// a formatter does not want to read through every extension there is.
+    pub categories: Vec<String>,
     /// How it stands at the moment.
     pub state: MarketState,
 }
@@ -47,6 +52,7 @@ impl MarketItem {
             version: version.to_owned(),
             description: String::new(),
             market: market.to_owned(),
+            categories: Vec::new(),
             state: MarketState::NotInstalled,
         }
     }
@@ -66,6 +72,11 @@ pub struct MarketBox {
     /// Which one is picked, counted from the first one **that the filter lets
     /// through**.
     selected: usize,
+    /// The category the list is narrowed down to.
+    ///
+    /// `None` is every category: the list is only narrowed down when a person
+    /// asks for a category.
+    category: Option<String>,
 }
 
 impl MarketBox {
@@ -75,6 +86,7 @@ impl MarketBox {
             items,
             filter: String::new(),
             selected: 0,
+            category: None,
         }
     }
 
@@ -86,16 +98,76 @@ impl MarketBox {
         &self.items
     }
 
+    /// The categories of the extensions in the box, each of them once.
+    ///
+    /// They are in the order they first come up: the order of the market is
+    /// the order a person reads them in.
+    pub fn categories(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for item in &self.items {
+            for category in &item.categories {
+                if !names.contains(category) {
+                    names.push(category.clone());
+                }
+            }
+        }
+        names
+    }
+
+    /// The category the list is narrowed down to, if it is.
+    pub fn category(&self) -> Option<&str> {
+        self.category.as_deref()
+    }
+
+    /// Picks the next category: after the one that is picked comes the one
+    /// after it, and after the last one comes every category again.
+    ///
+    /// The list is another one now: the extension that was picked may not be
+    /// in it any more.
+    pub fn pick_the_next_category(&mut self) {
+        let mut every: Vec<Option<String>> = vec![None];
+        every.extend(self.categories().into_iter().map(Some));
+        let at = match self.category.as_deref() {
+            None => 0,
+            Some(current) => every
+                .iter()
+                .position(|one| one.as_deref() == Some(current))
+                .unwrap_or(0),
+        };
+        self.category = every[(at + 1) % every.len()].clone();
+        self.selected = 0;
+    }
+
+    /// How many extensions the box has in the category that is picked.
+    ///
+    /// The words that are being looked for are not counted: they narrow the
+    /// list down, but they do not take an extension away from the market.
+    pub fn count(&self) -> usize {
+        self.items()
+            .iter()
+            .filter(|item| self.in_the_category(item))
+            .count()
+    }
+
+    /// Whether an extension is in the category that is picked.
+    fn in_the_category(&self, item: &MarketItem) -> bool {
+        match self.category.as_deref() {
+            None => true,
+            Some(wanted) => item.categories.iter().any(|one| one == wanted),
+        }
+    }
+
     /// The extensions the box shows: the ones the filter lets through.
     pub fn visible(&self) -> Vec<&MarketItem> {
         let needle = self.filter.to_lowercase();
         self.items
             .iter()
             .filter(|item| {
-                needle.is_empty()
-                    || item.id.to_lowercase().contains(&needle)
-                    || item.name.to_lowercase().contains(&needle)
-                    || item.description.to_lowercase().contains(&needle)
+                self.in_the_category(item)
+                    && (needle.is_empty()
+                        || item.id.to_lowercase().contains(&needle)
+                        || item.name.to_lowercase().contains(&needle)
+                        || item.description.to_lowercase().contains(&needle))
             })
             .collect()
     }
@@ -345,5 +417,69 @@ mod tests {
             box_.selected_item().map(|item| item.name.as_str()),
             Some("Two")
         );
+    }
+
+    /// An extension in a category.
+    fn an_item_in(name: &str, categories: &[&str]) -> MarketItem {
+        let mut item = MarketItem::new(&format!("codeweaver.{name}"), name, "1.0.0", "m");
+        item.categories = categories.iter().map(|one| (*one).to_owned()).collect();
+        item
+    }
+
+    #[test]
+    fn the_categories_of_the_market_are_told_once_each() {
+        let box_ = MarketBox::new(vec![
+            an_item_in("one", &["programming", "formatters"]),
+            an_item_in("two", &["programming"]),
+            an_item_in("three", &["other"]),
+        ]);
+        assert_eq!(box_.categories(), vec!["programming", "formatters", "other"]);
+    }
+
+    #[test]
+    fn only_the_extensions_of_the_category_are_shown() {
+        let mut box_ = MarketBox::new(vec![
+            an_item_in("one", &["programming"]),
+            an_item_in("two", &["formatters"]),
+        ]);
+        // Without a category the list is the whole market.
+        assert_eq!(box_.visible().len(), 2);
+        assert_eq!(box_.count(), 2);
+
+        box_.pick_the_next_category();
+        assert_eq!(box_.category(), Some("programming"));
+        let shown = box_.visible();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].id, "codeweaver.one");
+        assert_eq!(box_.count(), 1, "the market has one of them");
+    }
+
+    #[test]
+    fn after_the_last_category_every_category_comes_back() {
+        let mut box_ = MarketBox::new(vec![
+            an_item_in("one", &["programming"]),
+            an_item_in("two", &["formatters"]),
+        ]);
+        box_.pick_the_next_category();
+        assert_eq!(box_.category(), Some("programming"));
+        box_.pick_the_next_category();
+        assert_eq!(box_.category(), Some("formatters"));
+        box_.pick_the_next_category();
+        assert_eq!(box_.category(), None, "every category comes back");
+        assert_eq!(box_.visible().len(), 2);
+    }
+
+    #[test]
+    fn a_category_and_the_words_that_are_looked_for_are_both_narrowing_the_list_down() {
+        let mut box_ = MarketBox::new(vec![
+            an_item_in("rust-tools", &["programming"]),
+            an_item_in("rust-analyzer", &["programming"]),
+            an_item_in("formatter", &["formatters"]),
+        ]);
+        box_.pick_the_next_category();
+        box_.look_for('r');
+        let shown = box_.visible();
+        assert_eq!(shown.len(), 2, "both of them have an r in them");
+        assert!(shown.iter().all(|item| item.id.contains("rust")));
     }
 }

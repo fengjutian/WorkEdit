@@ -119,11 +119,9 @@ Write-Output "the script is scale aware: $scriptIsAware"
 $TOPMOST = [IntPtr](-1)
 $SWP_SHOWWINDOW = 0x0040
 
-# The places of the parts of the window, in the pixels of the window.
-$ACTIVITY_BAR = 48.0
-$SIDEBAR = 220.0
-
-# The panel of the file panel: the title of the section, and then the rows.
+# The places of the parts of the window are read from the editor itself once
+# it is on the screen. These are the two numbers that are not in that file:
+# the title of a section, and a row of the file panel.
 $SECTION_TITLE = 28.0
 $ROW = 22.0
 # How much a level of the tree is indented, and the room the mark of a row
@@ -131,14 +129,12 @@ $ROW = 22.0
 $INDENT = 14.0
 $MARK = 15.0
 
-# The place of the text of the document: the side bar, the gap, and the strip
-# of the line numbers are behind it.
-$TEXT_X = $ACTIVITY_BAR + $SIDEBAR + 16.0 + 56.0
-# The strip of the tabs, and the row that says where the file is, are above it.
-$TEXT_Y = 34.0 + 24.0
-# How much of the text is looked at: the first line or two.
+# How much of the text of the document is looked at: the first few rows of
+# it, so that the distance between the rows can be measured. The rows are
+# further apart when the text is bigger, so the area has to hold four of them
+# at the size of the workspace as well.
 $TEXT_WIDTH = 300.0
-$TEXT_HEIGHT = 50.0
+$TEXT_HEIGHT = 180.0
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -163,6 +159,11 @@ $runExe = Join-Path $run 'codeweaver-editor.exe'
 Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 
 # The settings of the user.
@@ -182,14 +183,19 @@ Write-Output "the settings of the user: $(Join-Path $appData 'CodeWeaver\setting
 # The files of the check: two folders, a file in each of them, and the
 # workspace file that names the two folders.
 #
-# The workspace file says how big the text is to be: 24 pixels is a half
-# bigger than the 16 pixels that is the usual size.
+# The workspace file says how big the text is to be: 24 pixels is about
+# seventy percent bigger than the 14 pixels that is the usual size, so the
+# rows of the text are further apart.
+#
+# The file of the first folder has a few rows in it: the distance between
+# the rows of the text is what the check measures, and a file with one row
+# has no distance to measure.
 if (Test-Path $project) { Remove-Item -Recurse -Force $project }
 New-Item -ItemType Directory -Force -Path (Join-Path $project 'alpha') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $project 'beta') | Out-Null
 [System.IO.File]::WriteAllText(
     (Join-Path $project 'alpha\one.txt'),
-    "one`n",
+    "one`ntwo`nthree`nfour`nfive`nsix`n",
     (New-Object System.Text.UTF8Encoding($false)))
 [System.IO.File]::WriteAllText(
     (Join-Path $project 'beta\two.txt'),
@@ -313,6 +319,47 @@ function Count-Ink($picture, [int]$left, [int]$top, [int]$width, [int]$height) {
     return $count
 }
 
+# The rows of the text: every band of rows that has something on it that is
+# not the ground.
+function Get-Bands($picture, [int]$left, [int]$top, [int]$width, [int]$height, [int[]]$ground) {
+    $bands = @()
+    $open = $null
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        $ink = 0
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            $pixel = $picture.GetPixel($x, $y)
+            if ([Math]::Abs($pixel.R - $ground[0]) -gt 6 -or
+                [Math]::Abs($pixel.G - $ground[1]) -gt 6 -or
+                [Math]::Abs($pixel.B - $ground[2]) -gt 6) {
+                $ink++
+                if ($ink -gt 3) { break }
+            }
+        }
+        if ($ink -gt 3) {
+            if ($null -eq $open) { $open = @{ Top = $y; Bottom = $y } }
+            else { $open.Bottom = $y }
+        }
+        elseif ($null -ne $open) {
+            $bands += $open
+            $open = $null
+        }
+    }
+    if ($null -ne $open) { $bands += $open }
+    return $bands
+}
+
+# The distance between the rows of the text.
+#
+# The distance is measured over several rows and not over two: the rows of
+# the text are the same distance apart, and a pixel of a letter at the top of
+# one row is not a pixel of a letter at the top of the next one.
+function Get-Row-Distance($picture, [int]$left, [int]$top, [int]$width, [int]$height) {
+    $ground = Get-Ground $picture $left $top $width $height
+    $bands = @(Get-Bands $picture $left $top $width $height $ground)
+    if ($bands.Count -lt 4) { return 0 }
+    return ($bands[3].Top - $bands[0].Top) / 3.0
+}
+
 # The place of an area of the window in the picture: the pixels of the window
 # become the pixels of the picture.
 function Region($shot, [double]$x, [double]$y, [double]$width, [double]$height) {
@@ -410,23 +457,11 @@ try {
     [Win32]::SetCursorPos(10, 10) | Out-Null
     Start-Sleep -Milliseconds 300
 
-    # The places of the rows of the file panel.
-    #
-    # The first row is the first folder of the workspace, the second row is the
-    # file under it, the third row is the second folder and the fourth row is
-    # the file under that one.
-    $panelLeft = $ACTIVITY_BAR
-    $nameOfFolder = $panelLeft + 8.0 + $MARK
-    $nameOfFile = $panelLeft + 8.0 + $INDENT + $MARK
-    $firstFolder = $SECTION_TITLE
-    $firstFile = $SECTION_TITLE + $ROW
-    $secondFolder = $SECTION_TITLE + $ROW * 2
-    $secondFile = $SECTION_TITLE + $ROW * 3
-
     # The editor is started with a plain file first: that is the state without
     # a workspace, and the title of the section is the name of the section.
     $plain = Start-Editor @($plainFile)
     $plainHandle = $plain.Handle
+    $plainPlaces = Get-Places (Get-WindowLayout $layoutFile)
     try {
         Focus-Editor $plainHandle
         $shot = Save-Window $plainHandle $shotPlain
@@ -437,11 +472,11 @@ try {
 
         # The text of the document, and the right of the status bar: the size
         # of the user is 100 percent, and that is what the editor draws.
-        $documentPlain = Region $shot $TEXT_X $TEXT_Y $TEXT_WIDTH $TEXT_HEIGHT
-        $inkDocumentPlain = Count-Ink $shot.Bitmap $documentPlain.Left $documentPlain.Top $documentPlain.Width $documentPlain.Height
+        $documentPlain = Region $shot $plainPlaces.TextLeft $plainPlaces.TextTop $TEXT_WIDTH $TEXT_HEIGHT
+        $distancePlain = Get-Row-Distance $shot.Bitmap $documentPlain.Left $documentPlain.Top $documentPlain.Width $documentPlain.Height
         $statusPlain = Region $shot ($width - 300) ($height - 20) 288 16
         $inkStatusPlain = Count-Ink $shot.Bitmap $statusPlain.Left $statusPlain.Top $statusPlain.Width $statusPlain.Height
-        Write-Host "the text of the document: $inkDocumentPlain pixels of ink at the size of the user"
+        Write-Host "the rows of the text are $distancePlain pixels apart at the size of the user"
         Write-Host "the right of the status bar: $inkStatusPlain pixels of ink at the size of the user"
     }
     finally {
@@ -453,6 +488,7 @@ try {
     # row for every folder of the workspace.
     $editor = Start-Editor @($workspaceFile)
     $handle = $editor.Handle
+    $places = Get-Places (Get-WindowLayout $layoutFile)
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
         Focus-Editor $handle
@@ -463,9 +499,24 @@ try {
         $height = [int]($one.Height / $script:Factor)
         Write-Host "the window is $width by $height pixels"
 
+        # The places of the rows of the file panel.
+        #
+        # The first row is the first folder of the workspace, the second row is
+        # the file under it, the third row is the second folder and the fourth
+        # row is the file under that one. The rows are under the title of the
+        # section, which is under the menu of the application.
+        $panelLeft = $places.ActivityBarWidth
+        $nameOfFolder = $panelLeft + 8.0 + $MARK
+        $nameOfFile = $panelLeft + 8.0 + $INDENT + $MARK
+        $firstFolder = $places.TabBarTop + $SECTION_TITLE
+        $firstFile = $firstFolder + $ROW
+        $secondFolder = $firstFolder + $ROW * 2
+        $secondFile = $firstFolder + $ROW * 3
+
         # The title of the section, and the right of the status bar, where the
-        # workspace is named.
-        $titleOne = Region $one ($panelLeft + 8) 4 160 22
+        # workspace is named. The title is under the menu of the application,
+        # and not in it.
+        $titleOne = Region $one ($panelLeft + 8) ($places.TabBarTop + 4) 160 22
         $statusOne = Region $one ($width - 130) ($height - 20) 118 16
 
         # The names of the two folders of the workspace, and the files under
@@ -492,7 +543,7 @@ try {
         # compared with the state without a workspace.
         $plainShot = [System.Drawing.Bitmap]::FromFile($shotPlain)
         try {
-            $plainTitle = Region @{ Left = $one.Left; Top = $one.Top } ($panelLeft + 8) 4 160 22
+            $plainTitle = Region @{ Left = $one.Left; Top = $one.Top } ($panelLeft + 8) ($places.TabBarTop + 4) 160 22
             $plainStatus = Region @{ Left = $one.Left; Top = $one.Top } ($width - 130) ($height - 20) 118 16
             $saidTitle = Count-Difference $plainShot $one.Bitmap $plainTitle.Left $plainTitle.Top $plainTitle.Width $plainTitle.Height
             $saidStatus = Count-Difference $plainShot $one.Bitmap $plainStatus.Left $plainStatus.Top $plainStatus.Width $plainStatus.Height
@@ -513,23 +564,26 @@ try {
 
         # The file of the workspace is opened by clicking it in the file
         # panel: the text of the document is then drawn at the size the
-        # workspace says, which is a half bigger than the size of the user.
+        # workspace says, which is bigger than the size of the user.
         Click-At $one ($nameOfFile + 10) ($firstFile + 10)
         Focus-Editor $handle
         Start-Sleep -Seconds 2
 
         $three = Save-Window $handle $shotSized
         Write-Host "saved $shotSized"
-        $documentSized = Region $three $TEXT_X $TEXT_Y $TEXT_WIDTH $TEXT_HEIGHT
-        $inkDocumentSized = Count-Ink $three.Bitmap $documentSized.Left $documentSized.Top $documentSized.Width $documentSized.Height
+        $documentSized = Region $three $places.TextLeft $places.TextTop $TEXT_WIDTH $TEXT_HEIGHT
+        $distanceSized = Get-Row-Distance $three.Bitmap $documentSized.Left $documentSized.Top $documentSized.Width $documentSized.Height
         $statusSized = Region $three ($width - 300) ($height - 20) 288 16
         $inkStatusSized = Count-Ink $three.Bitmap $statusSized.Left $statusSized.Top $statusSized.Width $statusSized.Height
-        Write-Host "the text of the document: $inkDocumentSized pixels of ink at the size of the workspace"
+        Write-Host "the rows of the text are $distanceSized pixels apart at the size of the workspace"
         Write-Host "the right of the status bar: $inkStatusSized pixels of ink at the size of the workspace"
 
+        # The size of the text is measured by the distance between the rows of
+        # the text, and not by the amount of ink: bigger letters that stand
+        # further apart have less ink in the same piece of the window.
         Check 'the size of the workspace is the size of the text' `
-            ($inkDocumentSized -gt [int]($inkDocumentPlain * 1.3)) `
-            "$inkDocumentPlain pixels of ink at 100 percent, $inkDocumentSized at 150 percent"
+            ($distanceSized -gt ($distancePlain * 1.3)) `
+            "$distancePlain pixels between the rows at 100 percent, $distanceSized at the size of the workspace"
 
         Check 'the status bar says that the size comes from the workspace' `
             ($inkStatusSized -gt $inkStatusPlain) `

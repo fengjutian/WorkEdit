@@ -21,6 +21,18 @@
 # Chinese in it, and a script with Chinese in it has to have one, or Windows
 # PowerShell reads it as something else.
 
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong: the
+# menu bar is thirty pixels tall in the editor and was nothing at all in the
+# check, and the checks that measured the window by hand measured the wrong
+# part of it.
+#
+# Two numbers are not in that file: the title of a section is twenty-eight
+# pixels tall, and a row of the file panel is twenty-two pixels tall. The
+# indent of a level is fourteen pixels, and the room the mark of a row takes
+# before the name is fifteen.
+
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -33,6 +45,10 @@ $shotAdded = Join-Path $logs 'roots-added.png'
 $shotPicking = Join-Path $logs 'roots-picking.png'
 $shotRemoved = Join-Path $logs 'roots-removed.png'
 $report = Join-Path $logs 'roots-check.json'
+
+# The helper that reads the places of the parts of the window out of the file
+# the editor writes them into.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 
 $sig = @'
 using System;
@@ -100,11 +116,9 @@ Write-Output "the script is scale aware: $scriptIsAware"
 $TOPMOST = [IntPtr](-1)
 $SWP_SHOWWINDOW = 0x0040
 
-# The places of the parts of the window, in the pixels of the window.
-$ACTIVITY_BAR = 48.0
-$SIDEBAR = 220.0
-
-# The panel of the file panel: the title of the section, and then the rows.
+# The places of the parts of the window are read from the editor itself once
+# it is on the screen. These are the two numbers that are not in that file:
+# the title of a section, and a row of the file panel.
 $SECTION_TITLE = 28.0
 $ROW = 22.0
 # How much a level of the tree is indented, and the room the mark of a row
@@ -114,10 +128,6 @@ $MARK = 15.0
 
 # The box that asks for the path of a folder sits in the top left corner of
 # the body of the document, the way the box that asks for a name does.
-$TEXT_X = $ACTIVITY_BAR + $SIDEBAR + 16.0 + 56.0
-$TEXT_Y = 34.0 + 24.0
-$BOX_X = $TEXT_X + 8.0
-$BOX_Y = $TEXT_Y + 8.0
 $BOX_WIDTH = 380.0
 $BOX_HEIGHT = 40.0
 
@@ -152,6 +162,11 @@ New-Item -ItemType Directory -Force -Path $run | Out-Null
 $runExe = Join-Path $run 'codeweaver-editor.exe'
 Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
+
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 
@@ -339,6 +354,44 @@ function Count-Ink($picture, [int]$left, [int]$top, [int]$width, [int]$height) {
     return $count
 }
 
+# The rows of the file panel: every band of rows that has something on it
+# that is not the ground. A row of the panel is one band, so the number of
+# the bands is the number of the rows that are on the screen.
+function Get-Bands($picture, [int]$left, [int]$top, [int]$width, [int]$height, [int[]]$ground) {
+    $bands = @()
+    $open = $null
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        $ink = 0
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            $pixel = $picture.GetPixel($x, $y)
+            if ([Math]::Abs($pixel.R - $ground[0]) -gt 6 -or
+                [Math]::Abs($pixel.G - $ground[1]) -gt 6 -or
+                [Math]::Abs($pixel.B - $ground[2]) -gt 6) {
+                $ink++
+                if ($ink -gt 3) { break }
+            }
+        }
+        if ($ink -gt 3) {
+            if ($null -eq $open) { $open = @{ Top = $y; Bottom = $y } }
+            else { $open.Bottom = $y }
+        }
+        elseif ($null -ne $open) {
+            $bands += $open
+            $open = $null
+        }
+    }
+    if ($null -ne $open) { $bands += $open }
+    return $bands
+}
+
+# The number of the rows of the file panel that are on the screen.
+function Count-Rows($shot, [double]$x, [double]$y, [double]$width, [double]$height) {
+    $area = Region $shot $x $y $width $height
+    $ground = Get-Ground $shot.Bitmap $area.Left $area.Top $area.Width $area.Height
+    $bands = @(Get-Bands $shot.Bitmap $area.Left $area.Top $area.Width $area.Height $ground)
+    return $bands.Count
+}
+
 # The place of an area of the window in the picture: the pixels of the window
 # become the pixels of the picture.
 function Region($shot, [double]$x, [double]$y, [double]$width, [double]$height) {
@@ -418,27 +471,35 @@ try {
     [Win32]::SetCursorPos(10, 10) | Out-Null
     Start-Sleep -Milliseconds 300
 
-    # The places of the rows of the file panel.
-    #
-    # The first row is the first folder of the workspace, the second row is
-    # the file under it, the third row is the second folder and the fourth row
-    # is the file under that one. The fifth row is the folder that is added by
-    # the check, and the sixth row is the file under it.
-    $panelLeft = $ACTIVITY_BAR
-    $nameOfFolder = $panelLeft + 8.0 + $MARK
-    $nameOfFile = $panelLeft + 8.0 + $INDENT + $MARK
-    $firstFolder = $SECTION_TITLE
-    $firstFile = $SECTION_TITLE + $ROW
-    $secondFolder = $SECTION_TITLE + $ROW * 2
-    $secondFile = $SECTION_TITLE + $ROW * 3
-    $thirdFolder = $SECTION_TITLE + $ROW * 4
-    $thirdFile = $SECTION_TITLE + $ROW * 5
-
     $editor = Start-Editor @($workspaceFile)
     $handle = $editor.Handle
+    $places = Get-Places (Get-WindowLayout $layoutFile)
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
         Focus-Editor $handle
+
+        # The places of the rows of the file panel.
+        #
+        # The first row is the first folder of the workspace, the second row is
+        # the file under it, the third row is the second folder and the fourth
+        # row is the file under that one. The fifth row is the folder that is
+        # added by the check, and the sixth row is the file under it. The
+        # rows are under the title of the section, which is under the menu of
+        # the application.
+        $panelLeft = $places.ActivityBarWidth
+        $nameOfFolder = $panelLeft + 8.0 + $MARK
+        $nameOfFile = $panelLeft + 8.0 + $INDENT + $MARK
+        $firstFolder = $places.TabBarTop + $SECTION_TITLE
+        $firstFile = $firstFolder + $ROW
+        $secondFolder = $firstFolder + $ROW * 2
+        $secondFile = $firstFolder + $ROW * 3
+        $thirdFolder = $firstFolder + $ROW * 4
+        $thirdFile = $firstFolder + $ROW * 5
+
+        # The box that asks for the path of a folder is in the top left corner
+        # of the body of the document.
+        $boxX = $places.TextLeft + 8.0
+        $boxY = $places.TextTop + 8.0
 
         $before = Save-Window $handle $shotAdded
         Write-Host "saved $shotAdded"
@@ -458,7 +519,7 @@ try {
         Focus-Editor $handle
         $asking = Save-Window $handle $shotPicking
         Write-Host "saved $shotPicking"
-        $box = Region $asking $BOX_X $BOX_Y $BOX_WIDTH $BOX_HEIGHT
+        $box = Region $asking $boxX $boxY $BOX_WIDTH $BOX_HEIGHT
         $inkBox = Count-Ink $asking.Bitmap $box.Left $box.Top $box.Width $box.Height
         Write-Host "the box that asks for the path: $inkBox pixels of ink"
 
@@ -506,7 +567,7 @@ try {
         Focus-Editor $handle
         $picking = Save-Window $handle $shotPicking
         Write-Host "saved $shotPicking"
-        $list = Region $picking $BOX_X $BOX_Y $BOX_WIDTH ($BOX_HEIGHT + $ROW * 3)
+        $list = Region $picking $boxX $boxY $BOX_WIDTH ($BOX_HEIGHT + $ROW * 3)
         $inkList = Count-Ink $picking.Bitmap $list.Left $list.Top $list.Width $list.Height
         Write-Host "the list of the roots of the workspace: $inkList pixels of ink"
 
@@ -522,14 +583,21 @@ try {
 
         $removed = Save-Window $handle $shotRemoved
         Write-Host "saved $shotRemoved"
-        $folderOneAfter = Region $removed $nameOfFolder ($firstFolder + 2) 120 18
-        $fileOneAfter = Region $removed $nameOfFile ($firstFile + 2) 120 18
-        $inkFileOneAfter = Count-Ink $removed.Bitmap $fileOneAfter.Left $fileOneAfter.Top $fileOneAfter.Width $fileOneAfter.Height
-        Write-Host "the file under the first folder after it was taken out: $inkFileOneAfter pixels of ink"
+
+        # The folder that was taken out is gone from the file panel: the panel
+        # has two rows fewer, the folder and the file under it.
+        #
+        # The row that is under the first folder is not empty any more: the
+        # rows below the folder that is gone move up, and the folder that
+        # comes after it is the first one now. So what is counted is the
+        # number of the rows of the panel.
+        $rowsBefore = Count-Rows $added $places.SidebarLeft $firstFolder $places.SidebarWidth ($ROW * 8)
+        $rowsAfter = Count-Rows $removed $places.SidebarLeft $firstFolder $places.SidebarWidth ($ROW * 8)
+        Write-Host "the rows of the file panel: $rowsBefore before the folder was taken out, $rowsAfter after"
 
         Check 'the folder that was taken out is gone from the file panel' `
-            ($inkFileOneAfter -lt 5) `
-            "$inkFileOneAfter pixels of ink in the file under the first folder, the row of the folder is gone"
+            ($rowsAfter -le ($rowsBefore - 2)) `
+            "$rowsBefore rows in the file panel before, $rowsAfter after: the folder and the file under it are gone"
 
         # The workspace file on disk does not have the folder any more.
         $written = [System.IO.File]::ReadAllText($workspaceFile)

@@ -303,19 +303,16 @@ function Count-Colored($picture, [int]$left, [int]$top, [int]$width, [int]$heigh
 }
 
 # The area the text of the document is drawn in, in the picture.
+#
+# The place of the text is the one the editor says it is: the strip of tabs
+# and the row that says where the file is are above it, and the line numbers
+# are on its left.
 function Get-BodyRect($shot) {
-    $logical = $shot.Width / $script:Factor
-    $panelLogical = [Math]::Min([Math]::Max($logical * 0.34, 280), 520)
-    # The text of the document starts after the bar of activities, the side
-    # bar, the gap and the line numbers: 48 + 220 + 16 + 56.
-    $left = $shot.Left + [int](To-Physical 340)
-    $right = $shot.Left + $shot.Width - [int](To-Physical $panelLogical) - [int](To-Physical 16)
+    $body = $layout.columns[0].body
     return @{
-        Left = $left
-        # Below the strip of tabs and the row that says where the file is:
-        # 34 + 24.
-        Top = $shot.Top + [int](To-Physical 58)
-        Width = [Math]::Max($right - $left, 1)
+        Left = $shot.Left + [int](To-Physical $body.x)
+        Top = $shot.Top + [int](To-Physical $body.y)
+        Width = [int](To-Physical $body.width)
         Height = [int](To-Physical 200)
     }
 }
@@ -339,22 +336,24 @@ function Get-TextRect($shot) {
 # The tabs of the editor are under the menu bar: the menu bar is 30 high and
 # the strip of tabs is 34.
 function Get-TabStripRect($shot) {
+    $strip = $layout.columns[0].tabBar
     return @{
-        Left = $shot.Left
-        Top = $shot.Top + [int](To-Physical $script:MenuBar)
+        Left = $shot.Left + [int](To-Physical $strip.x)
+        Top = $shot.Top + [int](To-Physical $places.TabBarTop)
         Width = [int](To-Physical 600)
-        Height = [int](To-Physical $script:TabStrip)
+        Height = [int](To-Physical $places.TabBarHeight)
     }
 }
 
 # The side bar of the window, with the tree of files in it.
 #
-# The tree is drawn at the left of the window, under the bar of activities.
+# The tree is drawn at the left of the window, under the bar of activities,
+# and under the title of the section.
 function Get-SideBarRect($shot) {
     return @{
-        Left = $shot.Left + [int](To-Physical 60)
-        Top = $shot.Top + [int](To-Physical ($script:MenuBar + $script:TabStrip + $script:Breadcrumbs))
-        Width = [int](To-Physical 200)
+        Left = $shot.Left + [int](To-Physical ($places.SidebarLeft + 4))
+        Top = $shot.Top + [int](To-Physical ($places.MenuBarHeight + $SIDEBAR_TITLE))
+        Width = [int](To-Physical ($places.SidebarWidth - 8))
         Height = [int](To-Physical 300)
     }
 }
@@ -368,10 +367,12 @@ function Get-SideBarRect($shot) {
 # with the colour of the page: where the two points are not the same colour,
 # the box is drawn.
 function Get-SearchBoxPoints($shot) {
-    $x = $shot.Left + [int](To-Physical ($script:SideBar + 24 + 300))
-    $top = $shot.Top + [int](To-Physical ($script:MenuBar + $script:TabStrip + 9))
+    $column = $layout.columns[0].tabBar.x
+    $pageTop = $places.TabBarTop + $places.TabBarHeight
+    $x = $shot.Left + [int](To-Physical ($column + 24 + 200))
+    $top = $shot.Top + [int](To-Physical ($pageTop + 9))
     return @{
-        Inside = @{ X = $x; Y = $top + [int](To-Physical 13) }
+        Inside = @{ X = $x; Y = $top + [int](To-Physical 20) }
         Below = @{ X = $x; Y = $top + [int](To-Physical 32) }
     }
 }
@@ -466,6 +467,12 @@ try {
     $previous = [IntPtr]::Zero
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
+
+        # The places of the parts of the window are the ones the editor says
+        # they are.
+        $layout = Get-WindowLayout $layoutFile
+        $places = Get-Places $layout
+
         $previous = Focus-Editor $handle
 
         # Before the settings are opened, the file is too big to be coloured:
@@ -515,17 +522,51 @@ try {
         for ($i = 0; $i -lt 8; $i++) { Send-Key $VK_RIGHT }
         Start-Sleep -Seconds 2
 
-        # Ctrl+W closes the tab of the settings: the document is in front
-        # again, and the text of it has the colours of the highlighter.
-        Send-Chord @($VK_CONTROL) $VK_W
-        Start-Sleep -Seconds 4
-        $after = Save-Window $handle $shotAfter
-        Write-Host "saved $shotAfter"
-        $textAfter = Get-TextRect $after
-        $coloredAfter = Count-Colored $after.Bitmap $textAfter.Left $textAfter.Top $textAfter.Width $textAfter.Height
-        Write-Host "coloured pixels in the text: $coloredAfter"
-        Check 'raising the limit in the page brings the colours back' ($coloredAfter -gt ($coloredBefore + 50)) "coloured pixels went from $coloredBefore to $coloredAfter"
+        # The editor has to have taken the new limit: the file of the
+        # settings says how big a file may be to be highlighted.
+        $limit = 0
+        for ($attempt = 1; $attempt -le 10; $attempt++) {
+            $limit = 0
+            if (Test-Path $settingsFile) {
+                try {
+                    $written = Get-Content -Path $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                    $limit = [double]$written.'editor.maxTokenizationFileSize'
+                } catch {
+                    $limit = 0
+                }
+            }
+            Write-Host "attempt ${attempt}: the limit of the size of a file is $limit"
+            if ($limit -eq 1800000) { break }
+            Start-Sleep -Seconds 1
+        }
+        Check 'the limit of the size of a file is raised in the page' `
+            ($limit -eq 1800000) `
+            "the limit of the size of a file is $limit"
 
+        # Ctrl+W closes the tab of the settings: the document is in front
+        # again, and the text of it has the colours of the highlighter. The
+        # file is read again, and that takes a while: the picture is looked
+        # at until the colours are there.
+        Send-Chord @($VK_CONTROL) $VK_W
+
+        $after = $null
+        $coloredAfter = 0
+        for ($attempt = 1; $attempt -le 15; $attempt++) {
+            Start-Sleep -Seconds 2
+            $shot = Save-Window $handle $shotAfter
+            $textAfter = Get-TextRect $shot
+            $coloredAfter = Count-Colored $shot.Bitmap $textAfter.Left $textAfter.Top $textAfter.Width $textAfter.Height
+            Write-Host "attempt ${attempt}: $coloredAfter coloured pixels in the text"
+            if ($null -ne $after) { $after.Bitmap.Dispose() }
+            $after = $shot
+            if ($coloredAfter -gt ($coloredBefore + 50)) { break }
+        }
+        Write-Host "saved $shotAfter"
+        Check 'raising the limit in the page brings the colours back' `
+            ($coloredAfter -gt ($coloredBefore + 50)) `
+            "coloured pixels went from $coloredBefore to $coloredAfter"
+
+        $textAfter = Get-TextRect $after
         $brightAfter = Count-Bright $after.Bitmap $textAfter.Left $textAfter.Top $textAfter.Width $textAfter.Height
         Check 'the document is in front again' ($brightAfter -ge 20) "the text of the document is there, $brightAfter bright pixels"
 
