@@ -106,15 +106,15 @@ $VK_RIGHT = 0x27
 $VK_W = 0x57
 $VK_RETURN = 0x0D
 
-# The heights of the editor, in the scale of the screen.
+# The places of the parts of the window are not written down here: the editor
+# writes them into a file, and the check reads them from there. The menu bar
+# is thirty pixels tall, the strip of tabs is thirty-four, and the row that
+# says where the file is is twenty-four; the column of the editor starts
+# after the bar of activities and the side bar.
 #
-# The menu bar is 30, the strip of tabs is 34, and the row that says where the
-# file is is 24. The column of the editor starts after the bar of activities
-# (48) and the side bar (220).
-$script:MenuBar = 30
-$script:TabStrip = 34
-$script:Breadcrumbs = 24
-$script:SideBar = 268
+# The one number that is written down here is the height of the title of the
+# side bar: the rows of the side bar are under it.
+$SIDEBAR_TITLE = 28
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -140,6 +140,13 @@ if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
 # a program normally has, and the check is about the editor, not about the
 # label of the folder it was built in.
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -153,6 +160,11 @@ New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Ou
     (Join-Path $appData 'CodeWeaver\settings.json'),
     '{ "workbench.colorTheme": "CodeWeaver Dark" }',
     [Text.UTF8Encoding]::new($false))
+
+# The file the settings of the editor are written into. It is the file the
+# theme was written into, and the check reads the limit of the size of a
+# file from it.
+$settingsFile = Join-Path $appData 'CodeWeaver\settings.json'
 
 New-Item -ItemType Directory -Force -Path $run | Out-Null
 $runExe = Join-Path $run 'codeweaver-editor.exe'

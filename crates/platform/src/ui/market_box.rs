@@ -78,6 +78,14 @@ impl MarketBox {
         }
     }
 
+    /// All the extensions the box has in it, filter or no filter.
+    ///
+    /// The count of them is what a person needs to tell an empty market from
+    /// a list that was filtered down to nothing.
+    pub fn items(&self) -> &[MarketItem] {
+        &self.items
+    }
+
     /// The extensions the box shows: the ones the filter lets through.
     pub fn visible(&self) -> Vec<&MarketItem> {
         let needle = self.filter.to_lowercase();

@@ -22,14 +22,17 @@
 # of its own. Without that, the size of the person who runs the check would
 # decide what the check sees.
 #
-# The places are worked out the way the editor works them out: the bar of the
-# activities (48), the side bar (220), the title of a section (28), a row of
-# the file panel (22), the indent of a level (14) and the room the mark of a
-# row takes (15).
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong: the
+# menu bar is thirty pixels tall in the editor and was nothing at all in the
+# check, and the checks that measured the window by hand measured the wrong
+# part of it.
 #
-# The script is written without a byte order mark on purpose: it has no
-# Chinese in it, and a script with Chinese in it has to have one, or Windows
-# PowerShell reads it as something else.
+# Two numbers are not in that file: the title of a section is twenty-eight
+# pixels tall, and a row of the file panel is twenty-two pixels tall. The
+# indent of a level is fourteen pixels, and the room the mark of a row takes
+# before the name is fifteen.
 
 $ErrorActionPreference = 'Stop'
 
@@ -45,6 +48,10 @@ $shotPlain = Join-Path $logs 'workspace-off.png'
 $shotClosed = Join-Path $logs 'workspace-closed.png'
 $shotSized = Join-Path $logs 'workspace-sized.png'
 $report = Join-Path $logs 'workspace-check.json'
+
+# The helper that reads the places of the parts of the window out of the file
+# the editor writes them into.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 
 $sig = @'
 using System;
