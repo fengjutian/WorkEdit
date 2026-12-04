@@ -6706,6 +6706,11 @@ impl NativeApplication {
             let Some(place) = layout.columns.get(column) else {
                 return;
             };
+            // The tab strip stays interactive above built-in pages.
+            if place.tab_bar.contains(cursor) {
+                self.press_tab_bar(cursor, column, &layout);
+                return;
+            }
             // A page of the editor is not text: a click in it belongs to the
             // page, not to the document behind it.
             let front = self.groups.front_of(column);
@@ -6714,12 +6719,6 @@ impl NativeApplication {
                 .map(|tab| tab.kind);
             if let Some(kind @ (TabKind::Settings | TabKind::Shortcuts)) = kind {
                 self.press_the_page(cursor, place, kind);
-                return;
-            }
-            // The tab strip and the file tree are around the text: a click
-            // there is not a click in the document.
-            if place.tab_bar.contains(cursor) {
-                self.press_tab_bar(cursor, column, &layout);
                 return;
             }
             // The path above the text: a click on a piece of it says where the
