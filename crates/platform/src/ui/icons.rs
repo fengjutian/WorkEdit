@@ -66,6 +66,12 @@ pub enum Icon {
     CollapseAll,
     Ellipsis,
     Replace,
+    Globe,
+    Json,
+    Markdown,
+    Package,
+    Rocket,
+    Color,
 }
 
 impl Icon {
@@ -100,6 +106,12 @@ impl Icon {
             Icon::CollapseAll => '\u{eac5}',
             Icon::Ellipsis => '\u{ea7c}',
             Icon::Replace => '\u{eb3d}',
+            Icon::Globe => '\u{eb01}',
+            Icon::Json => '\u{eb0f}',
+            Icon::Markdown => '\u{eb1d}',
+            Icon::Package => '\u{eb29}',
+            Icon::Rocket => '\u{eb44}',
+            Icon::Color => '\u{eb5c}',
         }
     }
 
@@ -130,6 +142,12 @@ impl Icon {
             Icon::CollapseAll => "collapse-all",
             Icon::Ellipsis => "ellipsis",
             Icon::Replace => "replace",
+            Icon::Globe => "globe",
+            Icon::Json => "json",
+            Icon::Markdown => "markdown",
+            Icon::Package => "package",
+            Icon::Rocket => "rocket",
+            Icon::Color => "symbol-color",
         }
     }
 }
@@ -163,7 +181,7 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, icon: Icon, colo
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 24] = [
+    const ALL: [Icon; 30] = [
         Icon::Files,
         Icon::Search,
         Icon::SourceControl,
@@ -188,6 +206,12 @@ mod tests {
         Icon::CollapseAll,
         Icon::Ellipsis,
         Icon::Replace,
+        Icon::Globe,
+        Icon::Json,
+        Icon::Markdown,
+        Icon::Package,
+        Icon::Rocket,
+        Icon::Color,
     ];
 
     #[test]

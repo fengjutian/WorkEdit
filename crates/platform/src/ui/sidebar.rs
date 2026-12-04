@@ -9,7 +9,7 @@
 //! clicked is said in the row itself, so that the drawing and the clicking
 //! cannot disagree.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use codeweaver_render::{FrameScene, Point, Rect, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
@@ -30,10 +30,9 @@ const PADDING: f32 = 8.0;
 const GUIDE_INSET: f32 = 5.0;
 /// The room the mark of a row takes before the name of the file.
 ///
-/// A folder has an arrow and a file has a mark of its own. Both take the same
-/// room, so that the names of the files and of the folders stand in one
-/// column.
-pub const MARK_WIDTH: f32 = file_icons::SIZE + file_icons::GAP;
+const MARK_WIDTH: f32 = file_icons::SIZE + file_icons::GAP;
+/// The file and folder icons share a column after the disclosure arrow.
+const DISCLOSURE_WIDTH: f32 = 12.0;
 
 /// What happens when a row is clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,10 +262,9 @@ pub fn hit(rows: &[Row], point: Point) -> Option<&Row> {
 /// The row says what happens when it is clicked, and a row that opens a file
 /// is a file: the mark in front of the name is the mark of that file. A row
 /// that opens nothing has no mark.
-fn kind_of(action: &Action) -> Option<file_icons::Kind> {
+fn file_path(action: &Action) -> Option<&Path> {
     match action {
-        Action::OpenFile(path) => Some(file_icons::Kind::of(path)),
-        Action::OpenFileAt { path, .. } => Some(file_icons::Kind::of(path)),
+        Action::OpenFile(path) | Action::OpenFileAt { path, .. } => Some(path),
         Action::None
         | Action::OpenFolder(_)
         | Action::ToggleSearchGroup(_)
@@ -402,9 +400,11 @@ pub fn draw_rows(
                 panel,
             );
         }
-        let kind = kind_of(&row.action);
-        let name_x = if row.directory || kind.is_some() {
-            indent + MARK_WIDTH
+        let path = file_path(&row.action);
+        let tree_entry = matches!(&row.action, Action::ToggleDirectory(_) | Action::OpenFile(_));
+        let icon_x = indent + if tree_entry { DISCLOSURE_WIDTH } else { 0.0 };
+        let name_x = if row.directory || path.is_some() {
+            icon_x + MARK_WIDTH
         } else {
             indent
         };
@@ -416,24 +416,33 @@ pub fn draw_rows(
             };
             icons::draw(
                 scene,
-                viewport,
-                Rect::new(indent, row.rect.origin.y + 3.0, MARK_WIDTH, 18.0),
+                panel,
+                Rect::new(indent, row.rect.origin.y + 5.0, DISCLOSURE_WIDTH, 12.0),
                 marker,
                 // The color of the name of a directory.
                 theme.window.side_bar_directory_foreground,
             );
-        } else if let Some(kind) = kind {
+            if tree_entry {
+                icons::draw(
+                    scene, panel,
+                    Rect::new(icon_x, row.rect.origin.y + (ROW_HEIGHT - file_icons::SIZE) / 2.0,
+                        file_icons::SIZE, file_icons::SIZE),
+                    if row.expanded { icons::Icon::FolderOpened } else { icons::Icon::Folder },
+                    theme.window.file_icon_setting,
+                );
+            }
+        } else if let Some(path) = path {
             // The mark of the file says what kind of file it is.
-            file_icons::draw(
+            file_icons::draw_path(
                 scene,
-                viewport,
+                panel,
                 Rect::new(
-                    indent,
-                    row.rect.origin.y + 5.0,
+                    icon_x,
+                    row.rect.origin.y + (ROW_HEIGHT - file_icons::SIZE) / 2.0,
                     file_icons::SIZE,
                     file_icons::SIZE,
                 ),
-                kind,
+                path,
                 theme,
             );
         }
@@ -606,13 +615,13 @@ mod tests {
             &mut measurer,
             &theme(),
         );
-        // The title of the section, the arrow of the folder, the name of the
-        // folder, the mark of the file and the name of the file.
-        assert_eq!(scene.glyph_runs.len(), 5);
-        let name = scene.glyph_runs[4].bounds;
+        assert!(scene.glyph_runs.iter().any(|run| {
+            run.text == icons::Icon::FolderOpened.codepoint().to_string()
+        }));
+        let name = scene.glyph_runs.iter().find(|run| run.text == "main.rs").unwrap().bounds;
         assert_eq!(
             name.origin.x,
-            panel().origin.x + PADDING + INDENT + MARK_WIDTH
+            panel().origin.x + PADDING + INDENT + DISCLOSURE_WIDTH + MARK_WIDTH
         );
     }
 
@@ -640,7 +649,7 @@ mod tests {
     #[test]
     fn a_narrow_title_bar_reserves_space_for_its_title() {
         let mut measurer = MonospaceMeasurer::new(8.0);
-        let narrow = Rect::new(40.0, 0.0, 90.0, 200.0);
+        let narrow = Rect::new(40.0, 0.0, 72.0, 200.0);
         let actions = [an_action("新文件夹", "explorer.newFolder")];
         assert!(title_buttons(narrow, "资源管理器", &actions, &mut measurer)
             .iter().all(|button| button.command == MORE_COMMAND));

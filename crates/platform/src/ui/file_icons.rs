@@ -16,7 +16,7 @@ use crate::icons;
 use crate::theme::Palette;
 
 /// The size of the mark.
-pub const SIZE: f32 = 10.0;
+pub const SIZE: f32 = 13.0;
 /// The space between the mark and the name of the file.
 pub const GAP: f32 = 5.0;
 
@@ -50,7 +50,8 @@ impl Kind {
         match extension.to_lowercase().as_str() {
             "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "c" | "h" | "cc" | "cpp" | "hpp"
             | "go" | "java" | "rb" | "php" | "cs" | "swift" | "kt" | "scala" | "sh" | "ps1"
-            | "html" | "css" | "sql" | "lua" => Kind::Code,
+            | "html" | "htm" | "css" | "scss" | "sass" | "astro" | "mjs" | "cjs"
+            | "sql" | "lua" => Kind::Code,
             "toml" | "json" | "yaml" | "yml" | "ini" | "cfg" | "conf" | "xml" | "env"
             | "properties" | "lock" => Kind::Setting,
             "md" | "txt" | "log" | "rst" | "adoc" | "csv" => Kind::Text,
@@ -103,6 +104,25 @@ pub fn color_of(kind: Kind, theme: &Palette) -> Color {
 pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, kind: Kind, theme: &Palette) {
     let color = color_of(kind, theme);
     icons::draw(scene, viewport, rect, icon_of(kind), color);
+}
+
+pub fn draw_path(scene: &mut FrameScene, viewport: Rect, rect: Rect, path: &Path, theme: &Palette) {
+    let kind = Kind::of(path);
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default();
+    let icon = match name.to_ascii_lowercase().as_str() {
+        "package.json" | "package-lock.json" | "pnpm-lock.yaml" | "pnpm-workspace.yaml"
+        | "yarn.lock" | "cargo.lock" => icons::Icon::Package,
+        _ => match extension.to_ascii_lowercase().as_str() {
+            "astro" => icons::Icon::Rocket,
+            "html" | "htm" => icons::Icon::Globe,
+            "css" | "scss" | "sass" => icons::Icon::Color,
+            "json" => icons::Icon::Json,
+            "md" | "markdown" => icons::Icon::Markdown,
+            _ => return draw(scene, viewport, rect, kind, theme),
+        },
+    };
+    icons::draw(scene, viewport, rect, icon, color_of(kind, theme));
 }
 
 /// The glyph of a kind of file.

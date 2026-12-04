@@ -1207,31 +1207,31 @@ impl Window {
             file_icon_code: slot(
                 colors,
                 "codeweaver.fileIcon.code",
-                "icon.foreground",
+                "charts.blue",
                 rgb(92, 163, 242),
             ),
             file_icon_setting: slot(
                 colors,
                 "codeweaver.fileIcon.setting",
-                "icon.foreground",
+                "charts.orange",
                 rgb(242, 179, 77),
             ),
             file_icon_text: slot(
                 colors,
                 "codeweaver.fileIcon.text",
-                "icon.foreground",
+                "charts.green",
                 rgb(112, 199, 143),
             ),
             file_icon_picture: slot(
                 colors,
                 "codeweaver.fileIcon.picture",
-                "icon.foreground",
+                "charts.purple",
                 rgb(209, 128, 219),
             ),
             file_icon_workspace: slot(
                 colors,
                 "codeweaver.fileIcon.workspace",
-                "icon.foreground",
+                "charts.blue",
                 rgb(102, 199, 204),
             ),
             file_icon_other: slot(
