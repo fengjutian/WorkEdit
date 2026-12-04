@@ -1,0 +1,55 @@
+---
+import { Braces, Cable, Github, Layers3, Terminal, Workflow } from "lucide-react";
+import { Button } from "../components/ui/button";
+import QuickStart from "../components/QuickStart";
+import logoUrl from "../assets/logo.png?url";
+import "../styles.css";
+const repo = "https://github.com/fengjutian/WorkEdit";
+---
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/png" href={logoUrl} />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="了解 CodeWeaver 原生代码编辑器，并从源码启动。" />
+  <title>CodeWeaver Editor · 原生代码编辑器</title>
+</head>
+<body>
+  <header><nav class="shell" aria-label="主导航">
+    <a class="brand" href="#"><img src={logoUrl} width="28" height="28" alt="" /> CodeWeaver</a>
+    <div class="nav-links"><a href="#features">特性</a><a href="#start">快速上手</a><a href={repo} aria-label="GitHub 仓库"><Github size={19} /></a></div>
+  </nav></header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="headline">
+      <div>
+        <p class="eyebrow">RUST / WGPU / WINIT</p>
+        <h1 id="headline">CodeWeaver<span>原生代码编辑器</span></h1>
+        <p class="intro">在同一个工作台编辑代码、调试项目，并通过 ACP 与 Agent 协作。</p>
+        <div class="actions">
+          <Button asChild><a href="#start"><Terminal size={18} /> 快速上手</a></Button>
+          <Button asChild variant="outline"><a href={repo}><Github size={18} /> 查看源码</a></Button>
+        </div>
+      </div>
+      <figure class="editor">
+        <figcaption><Braces size={18} /> main.rs <span>代码示例</span></figcaption>
+        <pre><code><span class="dim">1</span>  <span class="violet">fn</span> <span class="mint">main</span>() {'{'}<br /><span class="dim">2</span>      println!(<span class="gold">"Hello, CodeWeaver!"</span>);<br /><span class="dim">3</span>  {'}'}</code></pre>
+        <div class="editor-footer"><span>Rust</span><span>UTF-8</span></div>
+      </figure>
+    </section>
+    <section class="section" id="features" aria-labelledby="features-title">
+      <h2 id="features-title">编辑器特性</h2>
+      <div class="features">
+        <article><Layers3 /><h3>原生编辑</h3><p>使用 wgpu 渲染、winit 处理窗口事件，支持 Windows 输入法与 Unicode 光标移动。</p></article>
+        <article><Workflow /><h3>开发工作台</h3><p>支持分栏、全局搜索、Tree-sitter 高亮、LSP 补全，以及 Git 和 DAP 调试。</p></article>
+        <article><Cable /><h3>Agent 协作</h3><p>通过 ACP 连接 Agent 运行时，在编辑器面板查看流式回复并审批工具调用。</p></article>
+      </div>
+    </section>
+    <section class="section start" id="start" aria-labelledby="start-title">
+      <div><p class="eyebrow">QUICK START</p><h2 id="start-title">从源码启动</h2><p>使用 Rust 1.96 或更新版本，在包含编辑器 Cargo.toml 的项目根目录运行。首次启动会编译依赖。</p></div>
+      <QuickStart client:load />
+    </section>
+  </main>
+  <footer class="shell"><span>CodeWeaver Editor</span><a href={repo}>GitHub</a></footer>
+</body>
+</html>
