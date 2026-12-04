@@ -13960,6 +13960,14 @@ impl ApplicationHandler for NativeApplication {
         {
             self.ask_the_windows_to_be_drawn();
         }
+        // And the debugger talks on a thread of its own: the place the
+        // program stopped in, and the variables of that place, are its
+        // answer. Without this, the program stops again and the window
+        // keeps showing the place it stopped in before.
+        if self.pump_debug()
+        {
+            self.ask_the_windows_to_be_drawn();
+        }
         // The events are written to the file once in a while, so that a
         // person who is busy typing does not make the editor write to the
         // disk over and over.
