@@ -591,7 +591,6 @@ try {
 
         $opened = Save-Window $handle $shotOpened
         Write-Host "saved $shotOpened"
-        $openedRows = Count-InkRows $opened.Bitmap ($opened.Left + $sideLeft) ($opened.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $openedResultRows = Count-InkRows $opened.Bitmap ($opened.Left + $sideLeft) ($opened.Top + $resultTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $openedResults = [Math]::Max(0, $openedResultRows - 1)
         Write-Host "rows of results after the place was opened: $openedResults"

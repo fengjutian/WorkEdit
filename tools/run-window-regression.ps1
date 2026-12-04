@@ -321,10 +321,10 @@ $lines += ''
 if ($notVerified.Count -gt 0) {
     $lines += '## What could not be verified here'
     $lines += ''
-    $lines += 'These checks need a device that this machine does not have. They are not proof of a fault: run them on a machine with a desktop.'
+    $lines += 'These checks could not be judged on this machine: what they need is not here. They are not proof of a fault: run them on a machine that has it.'
     $lines += ''
     foreach ($result in $notVerified) {
-        $lines += ('- {0}: {1}' -f $result.name, $result.why)
+        $lines += ('- {0}: {1}' -f $result.name, $(if ($result.why) { $result.why } else { $result.note }))
     }
     $lines += ''
 }

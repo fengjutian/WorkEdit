@@ -497,6 +497,12 @@ try {
             ($lit -gt 20) `
             "$lit pixels of the colour of the word that is lit up"
 
+        # The bar at the bottom before anything is opened: it is the ground
+        # the words of the editor are compared with.
+        $statusOfBefore = Region $highlight 0 $places.StatusBarTop 600 $places.StatusBarHeight
+        $inkStatusBefore = Count-Ink $highlight.Bitmap $statusOfBefore.Left $statusOfBefore.Top $statusOfBefore.Width $statusOfBefore.Height
+        Write-Host "the bar at the bottom before the symbol is opened: $inkStatusBefore pixels of ink"
+
         # The command that shows the outline: Ctrl+Alt+T. It opens a panel
         # over the body of the document with the symbols of the document in
         # it.
@@ -559,14 +565,16 @@ try {
             ($groundOfBoxAfter -lt 50) `
             "$groundOfBoxAfter pixels of the ground of the panel"
 
-        # The bar at the bottom says what was opened.
+        # The bar at the bottom says what was opened. It is compared with the
+        # bar before the symbol was opened: the bar always holds something,
+        # and what tells the two apart is the words that were added to it.
         $status = Region $opened 0 $places.StatusBarTop 600 $places.StatusBarHeight
         $inkStatus = Count-Ink $opened.Bitmap $status.Left $status.Top $status.Width $status.Height
-        Write-Host "the bar at the bottom: $inkStatus pixels of ink"
+        Write-Host "the bar at the bottom: $inkStatus pixels of ink, it was $inkStatusBefore"
 
         Check 'the editor says what it opened' `
-            ($inkStatus -gt 0) `
-            "$inkStatus pixels of ink in the bar at the bottom"
+            ($inkStatus -gt $inkStatusBefore) `
+            "$inkStatus pixels of ink in the bar at the bottom, it was $inkStatusBefore"
 
         # The error output of the editor is the evidence that the server was
         # started: the editor says so when it cannot start one.

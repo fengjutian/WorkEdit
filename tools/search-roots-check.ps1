@@ -147,6 +147,11 @@ $MIDDLE_RGB = @(115, 125, 145)   # the text in the middle of the status bar, cod
 $SIDEBAR_TITLE = 28
 # The height of one row of the side bar.
 $ROW_HEIGHT = 22
+# The height of the box of the search. It is not in the layout the editor
+# writes out: the box belongs to the search, and the search is in the side
+# bar. The number is the one of the search itself
+# (`crates/platform/src/ui/search.rs`).
+$SEARCH_BOX_HEIGHT = 40
 # The middle of the status bar, where the editor says what it is doing
 # inside.
 $STATUS_LEFT = 36

@@ -491,9 +491,14 @@ fn breakpoint_text_of(message: &Value, name: &str) -> BTreeMap<u32, String> {
 /// The caller is in another file of the same project: the editor has to be
 /// able to open the file of a frame, and a file that is not there says
 /// nothing about the stack.
+///
+/// The folder of the path is cut off with the rules of the machine: a path
+/// that is cut at a slash is cut in the wrong place on a machine whose
+/// paths do not have slashes, and the editor is then given a name and no
+/// folder, and it opens nothing.
 fn caller_path(path: &str) -> String {
-    match path.rsplit_once('/') {
-        Some((folder, _)) => format!("{folder}/helper.rs"),
+    match Path::new(path).parent() {
+        Some(folder) => folder.join("helper.rs").to_string_lossy().into_owned(),
         None => "helper.rs".to_owned(),
     }
 }
