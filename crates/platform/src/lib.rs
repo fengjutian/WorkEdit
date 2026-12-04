@@ -2885,6 +2885,10 @@ impl NativeApplication {
             ],
             Section::Builtin(Activity::Extensions) => vec![
                 sidebar::TitleAction {
+                    title: "市场".to_owned(),
+                    command: "extension.market".to_owned(),
+                },
+                sidebar::TitleAction {
                     title: "安装".to_owned(),
                     command: "extension.install".to_owned(),
                 },
@@ -3129,9 +3133,10 @@ impl NativeApplication {
             // The thread is gone without an answer: it cannot have installed
             // anything.
             Err(TryRecvError::Disconnected) => {
+                let id = installing.id.clone();
                 self.installing_extension = None;
                 if let Some(box_) = self.market_box.as_mut() {
-                    box_.mark_not_installing(&installing.id);
+                    box_.mark_not_installing(&id);
                 }
                 self.status = Some("装扩展的线程没了，没有装成".to_owned());
                 true
@@ -3162,6 +3167,7 @@ impl NativeApplication {
         let market = market.to_owned();
         let id = id.to_owned();
         let shown = id.clone();
+        let said_market = market.clone();
         let (sender, result) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let said = match extensions::install_from_registry(
@@ -3176,7 +3182,7 @@ impl NativeApplication {
             let _ = sender.send(Err(said));
         });
         self.installing_extension = Some(InstallingExtension { id: shown.clone(), result });
-        self.status = Some(format!("正在从市场 {market} 装扩展 {shown}…"));
+        self.status = Some(format!("正在从市场 {said_market} 装扩展 {shown}…"));
         true
     }
 
@@ -8515,6 +8521,10 @@ impl NativeApplication {
                 sidebar::list_rows(panel, rows)
             }
             Section::Builtin(Activity::Extensions) => {
+                // The market is how an extension is found, so it is the first
+                // row: it is there even when nothing is installed yet.
+                let mut market = sidebar::Row::text("浏览扩展市场…", "");
+                market.action = SideBarAction::RunCommand("extension.market".to_owned());
                 if self.extensions.is_empty() {
                     let detail = match self.extension_errors.first() {
                         Some(error) => error.clone(),
@@ -8522,9 +8532,12 @@ impl NativeApplication {
                     };
                     let mut install = sidebar::Row::text("安装扩展…", "");
                     install.action = SideBarAction::RunCommand("extension.install".to_owned());
-                    return sidebar::list_rows(panel, vec![install, sidebar::Row::text(detail, "")]);
+                    return sidebar::list_rows(
+                        panel,
+                        vec![market, install, sidebar::Row::text(detail, "")],
+                    );
                 }
-                let rows = self
+                let mut rows: Vec<sidebar::Row> = self
                     .extensions
                     .iter()
                     .map(|installed| {
@@ -8552,6 +8565,7 @@ impl NativeApplication {
                         }
                     })
                     .collect();
+                rows.insert(0, market);
                 sidebar::list_rows(panel, rows)
             }
             Section::Builtin(Activity::Problems) => self.problem_rows(panel),
@@ -13408,6 +13422,7 @@ impl ApplicationHandler for NativeApplication {
                         remove_root: self.remove_root_box.as_ref(),
                         extension_box: self.extension_box.as_ref(),
                         extension_pick: self.extension_pick_box.as_ref(),
+                        market: self.market_box.as_ref(),
                         search: self.search.as_ref(),
             symbol_panel: self.symbol_panel.as_ref(),
             quick_open: self.quick_open.as_ref(),
@@ -13666,6 +13681,11 @@ struct Chrome<'a> {
     /// It is a list of the extensions that are installed, and the picked one
     /// is the one that goes.
     extension_pick: Option<&'a ExtensionBox>,
+    /// The box that lists the extensions of the markets.
+    ///
+    /// It is a list of what the markets have, and the picked one is the one
+    /// that is installed.
+    market: Option<&'a MarketBox>,
     /// The panel that finds text in the files, when it is open.
     search: Option<&'a SearchPanel>,
     /// The panel that lists the symbols of the project, when it is open.
@@ -14364,6 +14384,11 @@ fn build_scene(
     // well: it is a list of the extensions, and the picked one is the one
     // that goes.
     push_extension_box(&mut scene, size, body, chrome.extension_pick, &mut ui_measurer, theme);
+
+    // The box that lists the extensions of the markets floats over the body as
+    // well: it is a list of what the markets have, and the picked one is the
+    // one that is installed.
+    push_market_box(&mut scene, size, body, chrome.market, &mut ui_measurer, theme);
 
     // The panel that lists the symbols floats over the body as well.
     if let Some(panel) = chrome.symbol_panel {
@@ -15196,6 +15221,130 @@ fn push_extension_box(
     }
 }
 
+/// The height of one row of the list of the extensions of the markets.
+const MARKET_ROW_HEIGHT: f32 = 30.0;
+
+/// The place of the box that lists the extensions of the markets.
+///
+/// The box sits in the top left corner of the body, the way the other boxes
+/// do: it is in the way of nothing.
+fn market_box_rect(body: Rect, rows: usize) -> Rect {
+    let width = 520.0f32.min(body.size.width.max(1.0));
+    let height = 40.0 + rows as f32 * MARKET_ROW_HEIGHT;
+    Rect::new(body.origin.x + 8.0, body.origin.y + 8.0, width, height)
+}
+
+/// Draws the box that lists the extensions of the markets.
+///
+/// The extensions of every market are listed, and the one that is picked is
+/// the one that is installed. The version, the market it comes from and
+/// whether it is already installed are written under its name: a person who
+/// does not know an extension cannot tell whether it is worth installing.
+fn push_market_box(
+    scene: &mut FrameScene,
+    size: Size,
+    body: Rect,
+    box_: Option<&MarketBox>,
+    measurer: &mut dyn TextMeasurer,
+    theme: &theme::Palette,
+) {
+    let Some(box_) = box_ else {
+        return;
+    };
+    let viewport = Rect::new(0.0, 0.0, size.width, size.height);
+    let items = box_.items();
+    let rect = market_box_rect(body, items.len());
+
+    scene.push_quad(rect, theme.window.list_background, viewport);
+    scene.push_quad(
+        Rect::new(rect.origin.x, rect.origin.y, rect.size.width, 1.0),
+        theme.window.focus_border,
+        viewport,
+    );
+
+    // The question, in a quieter colour.
+    let label = "市场里的扩展";
+    let label_width = measurer.measure(label, 13.0).width;
+    scene.push_text(
+        label.to_owned(),
+        Rect::new(
+            rect.origin.x + 12.0,
+            rect.origin.y + 11.0,
+            label_width + 4.0,
+            20.0,
+        ),
+        TextStyle {
+            clip: viewport,
+            color: theme.window.description_foreground,
+            font_size: 13.0,
+            line_height: 20.0,
+            family: TextFamily::SansSerif,
+        },
+    );
+
+    for (index, item) in items.iter().enumerate() {
+        let y = rect.origin.y + 38.0 + index as f32 * MARKET_ROW_HEIGHT;
+        // The one that is picked has a colour of its own: which extension is
+        // installed is something a person has to see.
+        if index == box_.selected() {
+            scene.push_quad(
+                Rect::new(
+                    rect.origin.x + 4.0,
+                    y,
+                    (rect.size.width - 8.0).max(1.0),
+                    MARKET_ROW_HEIGHT,
+                ),
+                theme.window.list_active_selection_background,
+                viewport,
+            );
+        }
+        scene.push_text(
+            item.name.clone(),
+            Rect::new(
+                rect.origin.x + 12.0,
+                y + 1.0,
+                rect.size.width - 24.0,
+                18.0,
+            ),
+            TextStyle {
+                clip: viewport,
+                color: theme.window.list_foreground,
+                font_size: 13.0,
+                line_height: 18.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+        // The version, the market it comes from, and whether it is already
+        // there.
+        let state = match item.state {
+            MarketState::NotInstalled => "还没装",
+            MarketState::Installing => "正在装…",
+            MarketState::Installed => "装好了",
+        };
+        let detail = format!("{} · {} · {state}", item.version, item.market);
+        scene.push_text(
+            detail,
+            Rect::new(
+                rect.origin.x + 12.0,
+                y + 17.0,
+                rect.size.width - 24.0,
+                14.0,
+            ),
+            TextStyle {
+                clip: viewport,
+                color: if item.state == MarketState::Installed {
+                    theme.window.text_soft
+                } else {
+                    theme.window.text_faint
+                },
+                font_size: 11.0,
+                line_height: 14.0,
+                family: TextFamily::SansSerif,
+            },
+        );
+    }
+}
+
 /// Draws the box that asks which folder of the workspace is taken out.
 ///
 /// The roots of the workspace are listed, and the one that is picked is the
@@ -16001,6 +16150,90 @@ mod tests {
             app.status
                 .as_deref()
                 .is_some_and(|text| text.contains("里没有扩展 publisher.name")),
+            "got {:?}",
+            app.status
+        );
+    }
+
+    /// An editor that knows a market with one extension in it.
+    fn an_editor_with_a_market(key: &str) -> NativeApplication {
+        let directory = crate::testing::scratch_dir(key);
+        let market = directory.join("market.json");
+        std::fs::write(
+            &market,
+            r#"{ "extensions": [
+                { "id": "codeweaver.rust-tools", "name": "rust-tools",
+                  "version": "1.2.0", "displayName": "Rust Tools",
+                  "description": "几个 Rust 项目的命令",
+                  "downloadUrl": "https://example.org/rust-tools.zip" }
+            ] }"#,
+        )
+        .expect("the market is written");
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let _ = app.user_settings.set(
+            EXTENSION_MARKETPLACES,
+            serde_json::json!([market.display().to_string()]),
+        );
+        app
+    }
+
+    /// Waits for the thread that reads the markets.
+    fn wait_for_the_market(app: &mut NativeApplication) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while app.loading_market.is_some() && Instant::now() < deadline {
+            app.pump_extension_market();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn the_market_is_read_and_what_it_has_is_shown() {
+        let mut app = an_editor_with_a_market("market-box");
+        assert!(app.run_named_command("extension.market"));
+        wait_for_the_market(&mut app);
+        assert!(app.loading_market.is_none());
+
+        let box_ = app.market_box.as_ref().expect("the box lists the market");
+        assert_eq!(box_.items().len(), 1);
+        assert_eq!(box_.items()[0].name, "Rust Tools");
+        assert_eq!(box_.items()[0].id, "codeweaver.rust-tools");
+        assert_eq!(box_.items()[0].version, "1.2.0");
+        assert_eq!(box_.items()[0].state, MarketState::NotInstalled);
+    }
+
+    #[test]
+    fn a_market_that_is_not_written_in_the_settings_says_so() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        assert!(app.run_named_command("extension.market"));
+        assert!(
+            app.status
+                .as_deref()
+                .is_some_and(|text| text.contains("没有配市场")),
+            "got {:?}",
+            app.status
+        );
+        assert!(app.market_box.is_none(), "there is no market to show");
+    }
+
+    #[test]
+    fn an_extension_that_is_already_installed_is_not_installed_again() {
+        let mut app = an_editor_with_a_market("market-installed");
+        assert!(app.run_named_command("extension.market"));
+        wait_for_the_market(&mut app);
+
+        // The extension is installed by hand: the market says it is there.
+        let box_ = app.market_box.as_mut().expect("the box lists the market");
+        assert!(box_.mark_installed("codeweaver.rust-tools"));
+
+        app.handle_extension_box_key(&named(NamedKey::Enter), None);
+        assert!(
+            app.installing_extension.is_none(),
+            "nothing is installed: it is already there"
+        );
+        assert!(
+            app.status
+                .as_deref()
+                .is_some_and(|text| text.contains("已经装过了")),
             "got {:?}",
             app.status
         );
@@ -21760,10 +21993,11 @@ mod tests {
 
         app.sidebar.section = Section::Builtin(activity_bar::Activity::Extensions);
         let rows = app.sidebar_rows(Rect::new(0.0, 0.0, 220.0, 600.0));
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].title, "One");
-        assert!(rows[0].detail.contains("1.0.0"), "got {}", rows[0].detail);
-        assert!(rows[0].detail.contains("开着"), "got {}", rows[0].detail);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].title, "浏览扩展市场…");
+        assert_eq!(rows[1].title, "One");
+        assert!(rows[1].detail.contains("1.0.0"), "got {}", rows[1].detail);
+        assert!(rows[1].detail.contains("开着"), "got {}", rows[1].detail);
     }
 
     #[test]
@@ -21826,16 +22060,25 @@ mod tests {
         app.sidebar.section = Section::Builtin(activity_bar::Activity::Extensions);
 
         let rows = app.sidebar_rows(Rect::new(0.0, 0.0, 220.0, 600.0));
-        assert_eq!(rows.len(), 2);
-        assert!(rows[0].title.contains("安装扩展"), "got {}", rows[0].title);
+        assert_eq!(rows.len(), 3);
+        assert!(
+            rows[0].title.contains("浏览扩展市场"),
+            "got {}",
+            rows[0].title
+        );
         assert_eq!(
             rows[0].action,
+            SideBarAction::RunCommand("extension.market".to_owned())
+        );
+        assert!(rows[1].title.contains("安装扩展"), "got {}", rows[1].title);
+        assert_eq!(
+            rows[1].action,
             SideBarAction::RunCommand("extension.install".to_owned())
         );
         assert!(
-            rows[1].title.contains("extensions"),
+            rows[2].title.contains("extensions"),
             "got {}",
-            rows[1].title
+            rows[2].title
         );
     }
 

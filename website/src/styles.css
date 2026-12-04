@@ -40,3 +40,10 @@ article{padding:24px}
 footer{color:var(--muted);border-top:1px solid var(--line)}
 @media(max-width:760px){.hero,.start,.features{grid-template-columns:1fr}.hero{padding:54px 0;gap:28px}.nav-links{gap:12px}.section{padding:38px 0}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.section-intro{max-width:720px;color:var(--muted);margin-bottom:24px}
+.text-link{display:inline-block;margin-top:16px;color:var(--accent)}
+.text-link:hover{text-decoration:underline}
+.faq{max-width:840px}
+.faq details{padding:20px 0;border-bottom:1px solid var(--line)}
+.faq summary{cursor:pointer;font-weight:650}
+.faq p{margin-top:14px;color:var(--muted)}

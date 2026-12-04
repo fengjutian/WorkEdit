@@ -45,9 +45,42 @@ const repo = "https://github.com/fengjutian/WorkEdit";
         <article><Cable /><h3>Agent 协作</h3><p>通过 ACP 连接 Agent 运行时，在编辑器面板查看流式回复并审批工具调用。</p></article>
       </div>
     </section>
+    <section class="section" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">从阅读代码到完成修改</h2>
+      <div class="features">
+        <article><h3>找到要改的地方</h3><p>用文件树浏览项目，通过全局搜索定位文本。标签页与分栏让相关文件同时可见，查找替换和多光标帮助你处理重复修改。</p></article>
+        <article><h3>在上下文中理解代码</h3><p>Tree-sitter 提供语法高亮。接入语言服务器后，可以使用补全、诊断、定义跳转、重命名和格式化，还能查看函数签名与代码透镜。</p></article>
+        <article><h3>检查修改结果</h3><p>在工作台中使用 Git 管理改动，通过 DAP 接入调试器。语言能力与调试能力取决于项目配置的语言服务器和调试适配器。</p></article>
+      </div>
+    </section>
+    <section class="section" id="agent" aria-labelledby="agent-title">
+      <h2 id="agent-title">让 Agent 参与当前工作</h2>
+      <p class="section-intro">通过 ACP 连接 Agent 运行时，在编辑器右侧面板发起对话、查看流式回复，并处理工具调用的权限请求。</p>
+      <div class="features">
+        <article><h3>带着文件上下文提问</h3><p>按 Ctrl+M 将当前缓冲区内容作为提示发送给 Agent。会话使用当前文件所在目录作为工作目录。</p></article>
+        <article><h3>掌握执行过程</h3><p>在面板中查看回复与工具调用，允许或拒绝待审批操作，也可以随时取消当前轮次。</p></article>
+        <article><h3>配置你的运行时</h3><p>启动编辑器前，配置 ACP 端点的启动命令、参数和工作目录。会话在第一次提问时创建。</p><a class="text-link" href={`${repo}/blob/main/README.md#与-agent-运行时联调`}>查看连接说明 →</a></article>
+      </div>
+    </section>
+    <section class="section" aria-labelledby="personal-title">
+      <h2 id="personal-title">照顾日常编辑的细节</h2>
+      <div class="features">
+        <article><h3>按习惯自动保存</h3><p>选择停手后、焦点离开编辑器或切换窗口时保存。写入前会检查磁盘上的外部修改，发现冲突时提示处理。</p></article>
+        <article><h3>恢复未保存的工作</h3><p>编辑器定期备份未保存的文档，下次启动时恢复到缓冲区，并在状态栏告知恢复结果。</p></article>
+        <article><h3>安装项目需要的扩展</h3><p>配置扩展市场后，可以按扩展 ID 安装，也支持本地文件夹和 ZIP 包。扩展支持的能力可在接口文档中查阅。</p><a class="text-link" href={`${repo}/blob/main/docs/EXTENSION_API.md`}>阅读扩展文档 →</a></article>
+      </div>
+    </section>
     <section class="section start" id="start" aria-labelledby="start-title">
       <div><p class="eyebrow">QUICK START</p><h2 id="start-title">从源码启动</h2><p>使用 Rust 1.96 或更新版本，在包含编辑器 Cargo.toml 的项目根目录运行。首次启动会编译依赖。</p></div>
       <QuickStart client:load />
+    </section>
+    <section class="section" aria-labelledby="faq-title">
+      <h2 id="faq-title">开始使用前</h2>
+      <div class="faq">
+        <details><summary>如何获取源码并启动？</summary><p>从 GitHub 克隆或下载 WorkEdit 仓库，安装项目要求的 Rust 工具链，在包含 Cargo.toml 的根目录运行上方命令。首次构建需要下载并编译依赖。</p><a class="text-link" href={`${repo}/blob/main/README.md`}>阅读项目 README →</a></details>
+        <details><summary>Möbius Editor 与 CodeWeaver 有什么关系？</summary><p>Möbius Editor 是原生代码编辑器的名称。CodeWeaver 提供可通过 ACP 接入的 Agent 运行时。连接参数和部分内部包名仍使用 CodeWeaver 命名。</p></details>
+        <details><summary>在哪里查看架构与反馈问题？</summary><p>仓库提供代码地图、架构约束和架构决策记录。反馈问题时，请附上操作系统、使用的提交版本、复现步骤，以及相关日志。</p><a class="text-link" href={`${repo}/issues`}>前往 GitHub Issues →</a></details>
+      </div>
     </section>
   </main>
   <footer class="shell"><span>Möbius Editor · 麦比乌斯编辑器</span><a href={repo}>GitHub</a></footer>
