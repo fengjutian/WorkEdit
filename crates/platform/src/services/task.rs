@@ -45,6 +45,8 @@ pub struct TaskOutput {
 
 /// The output panel of a task, as the window draws it.
 pub struct TaskPanel<'a> {
+    pub terminal_cursor: Option<(u16, u16)>,
+    pub terminal: bool,
     /// The lines the task has said.
     pub lines: &'a [String],
     /// What the task is doing now.

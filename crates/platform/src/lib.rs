@@ -53,6 +53,7 @@
 #[path = "ui/status_bar.rs"] mod status_bar;
 #[path = "ui/symbol_panel.rs"] mod symbol_panel;
 #[path = "services/task.rs"] mod task;
+#[path = "services/terminal.rs"] mod terminal;
 #[path = "ui/tab_menu.rs"] mod tab_menu;
 mod theme;
 #[cfg(test)]
@@ -365,8 +366,9 @@ pub struct NativeApplication {
     task_title: String,
     /// Whether the output panel of the task is open.
     task_panel: bool,
-    terminal_task: Option<Task>,
+    terminal_task: Option<terminal::Terminal>,
     terminal_output: TaskOutput,
+    terminal_cursor: Option<(u16, u16)>,
     /// The panel of the changes of the repository, when it is open.
     git: Option<GitPanel>,
     /// The box that asks git something, when it is asking.
@@ -638,18 +640,11 @@ pub struct NativeApplication {
     ///
     /// They are kept in the order they were run, the newest last.
     command_history: Vec<String>,
-    /// The line that is being typed into the terminal, when the terminal is
-    /// open.
-    ///
-    /// It is `None` when there is no terminal.
-    terminal_input: Option<CommandBox>,
     /// Whether the keyboard is in the terminal.
     ///
     /// The terminal keeps running when the keyboard leaves it: `Esc` gives
     /// the keyboard back to the document, and the shell goes on.
     terminal_has_focus: bool,
-    /// The commands that were typed into the terminal.
-    terminal_history: Vec<String>,
     /// The panel that finds text in the files of the project, when it is open.
     search: Option<SearchPanel>,
     /// The panel that lists the symbols of the project, when it is open.
@@ -1138,6 +1133,7 @@ impl NativeApplication {
             task_panel: false,
             terminal_task: None,
             terminal_output: TaskOutput::default(),
+            terminal_cursor: None,
             git: None,
             git_box: None,
             current_branch: None,
@@ -1223,9 +1219,7 @@ impl NativeApplication {
             developer: None,
             logged_status: None,
             command_history: Vec::new(),
-            terminal_input: None,
             terminal_has_focus: false,
-            terminal_history: Vec::new(),
             search: None,
             symbol_panel: None,
             quick_open: None,
@@ -5674,7 +5668,7 @@ impl NativeApplication {
                 Some(bottom_panel::Action::Select(selected)) => {
                     self.select_bottom_tab(selected);
                     match selected {
-                        BottomTab::Terminal if self.terminal_input.is_none() => self.open_terminal(),
+                        BottomTab::Terminal if self.terminal_task.is_none() => self.open_terminal(),
                         BottomTab::DebugConsole if self.debug.is_some() => self.open_console(),
                         _ => {}
                     }
@@ -5695,7 +5689,7 @@ impl NativeApplication {
                 None if tab == BottomTab::Terminal => {
                     self.activity_focus = false;
                     self.agent_input_focused = false;
-                    self.terminal_has_focus = self.terminal_input.is_some();
+                    self.terminal_has_focus = self.terminal_task.is_some();
                 }
                 None => {}
             }
@@ -6856,7 +6850,7 @@ impl NativeApplication {
         self.bottom_tab.or_else(|| {
             if self.console.is_some() || (self.debug.is_some() && !self.task_panel) {
                 Some(BottomTab::DebugConsole)
-            } else if self.terminal_input.is_some() {
+            } else if self.terminal_task.is_some() {
                 Some(BottomTab::Terminal)
             } else if self.task_panel {
                 Some(BottomTab::Output)
@@ -6882,7 +6876,7 @@ impl NativeApplication {
         self.bottom_hidden = false;
         self.agent_input_focused = false;
         self.activity_focus = false;
-        self.terminal_has_focus = tab == BottomTab::Terminal && self.terminal_input.is_some();
+        self.terminal_has_focus = tab == BottomTab::Terminal && self.terminal_task.is_some();
         self.console_has_focus = tab == BottomTab::DebugConsole && self.console.is_some();
         self.save_bottom_panel();
     }
@@ -6994,16 +6988,39 @@ impl NativeApplication {
     }
 
     fn pump_terminal(&mut self) -> bool {
-        let Some(shell) = self.terminal_task.as_ref() else { return false; };
-        let output = shell.output();
-        if output == self.terminal_output {
+        if self.terminal_task.is_none() {
             return false;
         }
+        if self.visible_bottom_tab() == Some(BottomTab::Terminal)
+            && let Some(window) = self.window.as_ref()
+        {
+            let size = self.window_size(window.scale_factor());
+            let area = bottom_panel::content(task_panel_rect(size, self.window_layout(size).bottom_height));
+            let cell_width = self.renderer.as_mut()
+                .map_or(8.0, |renderer| renderer.measure_text("M", 13.0, TextFamily::Monospace).width);
+            let pty_size = portable_pty::PtySize {
+                rows: ((area.size.height - 44.0) / 18.0).clamp(1.0, 256.0) as u16,
+                cols: ((area.size.width - 24.0) / cell_width.max(1.0)).clamp(1.0, 512.0) as u16,
+                pixel_width: 0,
+                pixel_height: 0,
+            };
+            if let Some(shell) = self.terminal_task.as_ref()
+                && let Err(error) = shell.resize(pty_size)
+            {
+                self.status = Some(format!("终端尺寸更新失败：{error}"));
+            }
+        }
+        let Some(shell) = self.terminal_task.as_mut() else { return false; };
+        let output = shell.output();
         let finished = !matches!(output.state, TaskState::Running);
+        let cursor = if finished { None } else { shell.cursor() };
+        if output == self.terminal_output && cursor == self.terminal_cursor {
+            return false;
+        }
+        self.terminal_cursor = cursor;
         self.terminal_output = output;
         if finished {
             self.terminal_task = None;
-            self.terminal_input = None;
             self.terminal_has_focus = false;
         }
         true
@@ -11049,11 +11066,9 @@ impl NativeApplication {
 
     /// Opens the terminal, or gives it the keyboard back.
     ///
-    /// The terminal is a shell whose input is a pipe: it lives in the folder
-    /// of the project and what is typed goes into it. The keyboard belongs
-    /// to the terminal until `Esc` gives it back to the document.
+    /// The shell starts in the project folder. Escape returns focus to the editor.
     fn open_terminal(&mut self) {
-        if self.terminal_input.is_some() {
+        if self.terminal_task.is_some() {
             // The terminal is already there: it takes the keyboard back.
             self.select_bottom_tab(BottomTab::Terminal);
             self.status = Some("终端拿到了键盘：写命令回车就跑".to_owned());
@@ -11070,11 +11085,10 @@ impl NativeApplication {
             return;
         };
         let (program, args) = task::shell_command();
-        match Task::start_with_input(program, args.as_slice(), &root) {
+        match terminal::Terminal::start(program, &args, &root, portable_pty::PtySize::default()) {
             Ok(task) => {
                 self.terminal_task = Some(task);
                 self.terminal_output = TaskOutput::default();
-                self.terminal_input = Some(CommandBox::titled("终端"));
                 self.select_bottom_tab(BottomTab::Terminal);
                 self.status =
                     Some("终端开着：写命令回车就跑，Esc 把键盘还给编辑器".to_owned());
@@ -11092,11 +11106,10 @@ impl NativeApplication {
     /// nobody can kill.
     fn close_terminal(&mut self) {
         let mut closed = false;
-        if let Some(task) = self.terminal_task.take() {
-            task.stop();
+        if self.terminal_task.take().is_some() {
             closed = true;
         }
-        self.terminal_input = None;
+        self.terminal_cursor = None;
         self.terminal_has_focus = false;
         if closed {
             self.terminal_output.state = TaskState::Stopped;
@@ -11104,120 +11117,72 @@ impl NativeApplication {
         self.status = Some(if closed { "终端会话已结束" } else { "没有正在运行的终端" }.to_owned());
     }
 
-    /// Handles the keys of the terminal.
-    ///
-    /// Ctrl+Shift+T opens the terminal, and takes the keyboard back when it
-    /// is open. While the terminal has the keyboard, what is typed goes into
-    /// it and not into the document. The keys with a modifier still belong
-    /// to the editor: the shortcuts are the same wherever the focus is, and
-    /// the terminal gives the keyboard up when one of them is pressed.
+    /// Routes keystrokes to the focused terminal.
     fn handle_terminal_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
-        // Ctrl+Shift+T belongs to the terminal whether it is open or not.
-        if self.modifiers.control_key() && self.modifiers.shift_key() {
-            let is_the_terminal_key = key_letter(key)
-                .is_some_and(|letter| letter.eq_ignore_ascii_case(&'t'));
-            if is_the_terminal_key {
-                self.open_terminal();
-                return true;
-            }
+        let ctrl = self.modifiers.control_key();
+        let shift = self.modifiers.shift_key();
+        let alt = self.modifiers.alt_key();
+        let letter = key_letter(key).map(|letter| letter.to_ascii_lowercase());
+        if ctrl && shift && letter == Some('t') {
+            self.open_terminal();
+            return true;
         }
-
-        // The terminal is not open, or the keyboard is not in it: the key
-        // belongs to the editor.
-        let Some(mut box_) = self.terminal_input.take() else {
-            return false;
-        };
         if !self.terminal_has_focus {
-            self.terminal_input = Some(box_);
             return false;
         }
-
-        // The keys with a modifier belong to the editor.
-        //
-        // The terminal gives the keyboard up as well: the shortcut that is
-        // pressed opens something of its own (the find bar, for one), and
-        // what is typed after that has to go there and not here.
-        if self.modifiers.control_key() || self.modifiers.alt_key() {
+        let Some(terminal) = self.terminal_task.as_ref() else { return false; };
+        if matches!(key, Key::Named(NamedKey::Escape)) && !shift {
             self.terminal_has_focus = false;
-            self.terminal_input = Some(box_);
-            return false;
+            return true;
         }
 
-        match key {
-            Key::Named(NamedKey::Escape) => {
-                // The keyboard goes back to the document; the shell keeps
-                // running.
+        let control;
+        let application_cursor = terminal.application_cursor();
+        let bytes = match key {
+            Key::Character(_) if ctrl && !shift && !alt => {
+                let Some(letter @ 'a'..='z') = letter else { return false; };
+                control = char::from(letter as u8 - b'a' + 1).to_string();
+                control.as_str()
+            }
+            _ if ctrl || alt => {
                 self.terminal_has_focus = false;
-                self.terminal_input = Some(box_);
-                self.status =
-                    Some("键盘还给编辑器了，终端还在跑（Ctrl+Shift+T 回去）".to_owned());
-                true
+                return false;
             }
-            Key::Named(NamedKey::Enter) => {
-                self.send_to_the_terminal(box_.text());
-                box_.set_text("");
-                self.terminal_input = Some(box_);
-                true
-            }
-            Key::Named(NamedKey::ArrowUp) => {
-                if let Some(previous) = box_.previous(&self.terminal_history) {
-                    box_.set_text(&previous);
-                }
-                self.terminal_input = Some(box_);
-                true
-            }
-            Key::Named(NamedKey::ArrowDown) => {
-                if let Some(next) = box_.next(&self.terminal_history) {
-                    box_.set_text(&next);
-                }
-                self.terminal_input = Some(box_);
-                true
-            }
-            Key::Named(NamedKey::Backspace)
-            | Key::Named(NamedKey::Delete)
-            | Key::Named(NamedKey::ArrowLeft)
-            | Key::Named(NamedKey::ArrowRight)
-            | Key::Named(NamedKey::Home)
-            | Key::Named(NamedKey::End)
-            // The window system names the space bar instead of making it a
-            // character: without this arm the space would fall through to
-            // the document behind the terminal, and no command could have an
-            // argument (`echo hello`, `cargo build`, `git status`).
-            | Key::Named(NamedKey::Space)
-            | Key::Character(_) => {
-                box_.handle_key(key, text, false);
-                self.terminal_input = Some(box_);
-                true
-            }
-            _ => {
-                // The key is not the terminal's: the editor may have it.
-                self.terminal_input = Some(box_);
-                false
-            }
+            Key::Named(NamedKey::Enter) => "\r",
+            Key::Named(NamedKey::Escape) => "\x1b",
+            Key::Named(NamedKey::Tab) if shift => "\x1b[Z",
+            Key::Named(NamedKey::Tab) => "\t",
+            Key::Named(NamedKey::Backspace) => "\x7f",
+            Key::Named(NamedKey::Delete) => "\x1b[3~",
+            Key::Named(NamedKey::Insert) => "\x1b[2~",
+            Key::Named(NamedKey::PageUp) => "\x1b[5~",
+            Key::Named(NamedKey::PageDown) => "\x1b[6~",
+            Key::Named(NamedKey::ArrowUp) => if application_cursor { "\x1bOA" } else { "\x1b[A" },
+            Key::Named(NamedKey::ArrowDown) => if application_cursor { "\x1bOB" } else { "\x1b[B" },
+            Key::Named(NamedKey::ArrowRight) => if application_cursor { "\x1bOC" } else { "\x1b[C" },
+            Key::Named(NamedKey::ArrowLeft) => if application_cursor { "\x1bOD" } else { "\x1b[D" },
+            Key::Named(NamedKey::Home) => if application_cursor { "\x1bOH" } else { "\x1b[H" },
+            Key::Named(NamedKey::End) => if application_cursor { "\x1bOF" } else { "\x1b[F" },
+            Key::Named(NamedKey::Space) => " ",
+            Key::Character(value) => text.unwrap_or_else(|| value.as_ref()),
+            _ => return true,
+        };
+        self.write_terminal_input(bytes);
+        true
+    }
+
+    fn write_terminal_input(&mut self, bytes: &str) {
+        if let Some(terminal) = self.terminal_task.as_ref()
+            && let Err(error) = terminal.write_input(bytes)
+        {
+            self.status = Some(error);
         }
     }
 
-    /// Sends the line that was typed to the shell.
-    ///
-    /// The shell reads its input from a pipe, so nothing echoes it: the
-    /// editor says the line itself, so that the panel shows what was typed.
+    /// Sends a command from the command picker to the active shell.
     fn send_to_the_terminal(&mut self, line: &str) {
-        if line.trim().is_empty() {
-            return;
-        }
-        let Some(task) = self.terminal_task.as_ref() else {
-            self.status = Some("没有终端可以写".to_owned());
-            return;
-        };
-        task.echo(line);
-        if let Err(error) = task.write_input(&format!("{line}\n")) {
-            self.status = Some(format!("写不进去：{error}"));
-            return;
-        }
-        // The command joins the history, so that it can be run again.
-        self.terminal_history.push(line.to_owned());
-        if self.terminal_history.len() > 50 {
-            self.terminal_history.remove(0);
+        if !line.trim().is_empty() {
+            self.write_terminal_input(&format!("{line}\r"));
         }
     }
 
@@ -12207,10 +12172,8 @@ impl ApplicationHandler for NativeApplication {
                             }
                         } else if let Some(search) = self.search.as_mut() {
                             search.type_text(&text);
-                        } else if self.terminal_has_focus
-                            && let Some(terminal) = self.terminal_input.as_mut()
-                        {
-                            terminal.type_text(&text);
+                        } else if self.terminal_has_focus {
+                            self.write_terminal_input(&text);
                         } else if let Err(error) = self.panes[front_tab(&self.groups)].editor.insert(&text) {
                             eprintln!("failed to commit IME text: {error}");
                         } else {
@@ -12802,6 +12765,8 @@ impl ApplicationHandler for NativeApplication {
                 let bottom_tab = self.visible_bottom_tab();
                 let task_panel = match bottom_tab {
                     Some(BottomTab::Output) if !self.task_title.is_empty() => Some(TaskPanel {
+                        terminal: false,
+                        terminal_cursor: None,
                         lines: &self.task_output.lines,
                         state: &self.task_output.state,
                         title: &self.task_title,
@@ -12810,10 +12775,12 @@ impl ApplicationHandler for NativeApplication {
                     }),
                     Some(BottomTab::Terminal) if self.terminal_task.is_some()
                         || !self.terminal_output.lines.is_empty() => Some(TaskPanel {
+                        terminal: true,
+                        terminal_cursor: self.terminal_cursor,
                         lines: &self.terminal_output.lines,
                         state: &self.terminal_output.state,
                         title: "终端",
-                        input: self.terminal_input.as_ref().map(|box_| box_.field()),
+                        input: None,
                         focused: self.terminal_has_focus,
                     }),
                     _ => None,
@@ -14877,12 +14844,25 @@ fn push_task_panel(
                 color: theme.window.text_quiet,
                 font_size: 13.0,
                 line_height: 18.0,
-                family: TextFamily::SansSerif,
+                family: if panel.terminal { TextFamily::Monospace } else { TextFamily::SansSerif },
             },
         );
     }
 
     // The line that is being typed into the task.
+    if let Some((row, column)) = panel.terminal_cursor
+        && panel.focused
+        && let Some(row) = usize::from(row).checked_sub(first)
+        && row < shown
+    {
+        let cell_width = measurer.measure("M", 13.0).width;
+        scene.push_quad(
+            Rect::new(rect.origin.x + 12.0 + f32::from(column) * cell_width,
+                rect.origin.y + 32.0 + row as f32 * height, 2.0, height),
+            theme.window.text_quiet,
+            rect,
+        );
+    }
     if let Some(input) = panel.input {
         let y = rect.origin.y + rect.size.height - 26.0;
         let prompt = "> ";
@@ -16971,7 +16951,7 @@ mod tests {
         let mut app = app_with_file("terminal-opens");
         app.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
         assert!(app.handle_terminal_key(&character("t"), None));
-        assert!(app.terminal_input.is_some(), "the terminal is there");
+        assert!(app.terminal_task.is_some(), "the terminal is there");
         assert!(app.terminal_has_focus, "the terminal has the keyboard");
         assert_eq!(app.visible_bottom_tab(), Some(BottomTab::Terminal));
     }
@@ -16984,8 +16964,6 @@ mod tests {
         app.modifiers = ModifiersState::default();
 
         assert!(app.handle_terminal_key(&character("e"), Some("e")));
-        let terminal = app.terminal_input.as_ref().expect("the terminal is there");
-        assert_eq!(terminal.text(), "e");
         assert_eq!(
             app.editor().text(),
             "one\ntwo\n",
@@ -17006,7 +16984,7 @@ mod tests {
             "the keyboard is the document's again"
         );
         assert!(
-            app.terminal_input.is_some(),
+            app.terminal_task.is_some(),
             "the terminal is still there: the shell goes on"
         );
 
@@ -17014,8 +16992,6 @@ mod tests {
         // go: what the document does with it is the window's business, so
         // what the terminal is asked for is that it does not take the key.
         assert!(!app.handle_terminal_key(&character("x"), Some("x")));
-        let terminal = app.terminal_input.as_ref().expect("the terminal is there");
-        assert_eq!(terminal.text(), "", "the letter did not go into the terminal");
         assert_eq!(
             app.editor().text(),
             "one\ntwo\n",
@@ -17034,8 +17010,6 @@ mod tests {
         // character: without this the space falls through to the document,
         // and no command can have an argument.
         assert!(app.handle_terminal_key(&named(NamedKey::Space), None));
-        let terminal = app.terminal_input.as_ref().expect("the terminal is there");
-        assert_eq!(terminal.text(), " ");
         assert_eq!(
             app.editor().text(),
             "one\ntwo\n",
@@ -17057,8 +17031,6 @@ mod tests {
         assert!(app.terminal_has_focus, "the keyboard is in the terminal again");
         app.modifiers = ModifiersState::default();
         assert!(app.handle_terminal_key(&character("e"), Some("e")));
-        let terminal = app.terminal_input.as_ref().expect("the terminal is there");
-        assert_eq!(terminal.text(), "e");
     }
 
     #[test]
@@ -17088,7 +17060,7 @@ mod tests {
         app.modifiers = ModifiersState::default();
 
         // Ctrl and a letter: the shortcut belongs to the editor.
-        app.modifiers = ModifiersState::CONTROL;
+        app.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
         assert!(!app.handle_terminal_key(&character("f"), Some("f")));
         assert!(
             !app.terminal_has_focus,
@@ -17118,10 +17090,10 @@ mod tests {
         loop {
             let output = app
                 .terminal_task
-                .as_ref()
+                .as_mut()
                 .expect("the shell is running")
                 .output();
-            if output.lines.iter().any(|line| line.contains("hello")) {
+            if output.lines.iter().any(|line| line.trim() == "hello") {
                 break;
             }
             assert!(
