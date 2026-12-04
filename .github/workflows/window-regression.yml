@@ -79,3 +79,16 @@ jobs:
           name: window-regression-report
           path: .dev-logs/regression
           if-no-files-found: warn
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-regression-shots
+          # The pictures are the evidence of the pixels: a check that counts
+          # pixels of a colour cannot be judged without the picture it counted
+          # them in.
+          path: |
+            .dev-logs/*.png
+            .dev-logs/*.json
+          if-no-files-found: warn

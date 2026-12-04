@@ -140,6 +140,7 @@ foreach ($check in $selected) {
         $results += [pscustomobject]@{
             name = $name; group = $Group; result = 'timeout'
             seconds = [int]$watch.Elapsed.TotalSeconds; exit = -1; log = $stdout
+            assertions = @(); note = ''
         }
         Write-Output ("    timed out after {0}s" -f $TimeoutSeconds)
         continue
@@ -150,16 +151,50 @@ foreach ($check in $selected) {
     $code = $process.ExitCode
     if ($null -eq $code) { $code = -1 }
     $verdict = if ($code -eq 0) { 'passed' } else { 'failed' }
+
+    # The check writes down what it found, one line per thing it looked at.
+    # The exit code says only that something went wrong; the lines say what,
+    # and that is what a reader of the report needs.
+    $assertions = @()
+    $note = ''
+    $own = Join-Path $root ".dev-logs\$name.json"
+    if (Test-Path $own) {
+        try {
+            $found = Get-Content -Path $own -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($one in @($found.checks)) {
+                $assertions += [pscustomobject]@{
+                    name = $one.name; ok = [bool]$one.ok; detail = [string]$one.detail
+                }
+            }
+            $note = ("{0} of {1} things it looked at" -f $found.passed, ($found.passed + $found.failed))
+        } catch {
+            $note = 'the report of the check could not be read'
+        }
+    } elseif ($verdict -ne 'passed') {
+        $note = 'the check stopped before it could write its report'
+    }
+
     $results += [pscustomobject]@{
         name = $name; group = $Group; result = $verdict
         seconds = [int]$watch.Elapsed.TotalSeconds; exit = $code; log = $stdout
+        assertions = $assertions; note = $note
     }
-    Write-Output ("    {0} ({1}s, exit {2})" -f $verdict, [int]$watch.Elapsed.TotalSeconds, $code)
+    Write-Output ("    {0} ({1}s, exit {2}) {3}" -f $verdict, [int]$watch.Elapsed.TotalSeconds, $code, $note)
 }
 Stop-StrayEditor
 
 $failed = @($results | Where-Object { $_.result -ne 'passed' })
 $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+
+# How many things the checks looked at, and how many of them went wrong.
+$looked = 0
+$lookedBad = 0
+foreach ($result in $results) {
+    foreach ($one in @($result.assertions)) {
+        $looked += 1
+        if (-not $one.ok) { $lookedBad += 1 }
+    }
+}
 
 $report = Join-Path $reportDir 'report.md'
 # The report of the group is written next to the report of the run: two
@@ -169,6 +204,16 @@ $lines = @()
 $lines += '# The window-level regression'
 $lines += ''
 $lines += ("Run at {0}. Group: {1}. {2} checks, {3} passed, {4} failed." -f $stamp, $Group, $results.Count, ($results.Count - $failed.Count), $failed.Count)
+$lines += ''
+$lines += ("Of the things the checks looked at, {0} went wrong." -f $lookedBad)
+$lines += ''
+$lines += '## The machine'
+$lines += ''
+# The session is not a desktop that somebody is sitting at when the runner
+# runs the agent as a service. The checks that click with the mouse need
+# one, and a check that fails only there is not proof of a fault.
+$lines += ('- the session is interactive: {0}' -f [Environment]::UserInteractive)
+$lines += ('- the system: {0}' -f [System.Environment]::OSVersion.VersionString)
 $lines += ''
 $lines += '| check | result | seconds | exit | log |'
 $lines += '|---|---|---:|---:|---|'
@@ -182,6 +227,19 @@ if ($failed.Count -gt 0) {
     foreach ($result in $failed) {
         $lines += ("### {0} ({1})" -f $result.name, $result.result)
         $lines += ''
+        if ($result.note) {
+            $lines += $result.note
+            $lines += ''
+        }
+        $bad = @($result.assertions | Where-Object { -not $_.ok })
+        if ($bad.Count -gt 0) {
+            $lines += '| what it looked at | result | what it saw |'
+            $lines += '|---|---|---|'
+            foreach ($one in $bad) {
+                $lines += ('| {0} | FAILED | {1} |' -f $one.name, $one.detail)
+            }
+            $lines += ''
+        }
         $lines += ('The error output of the check is in `{0}`.' -f (Split-Path -Leaf $result.log))
         $lines += ''
     }

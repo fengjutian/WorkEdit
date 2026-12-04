@@ -307,6 +307,12 @@ struct InstallingExtension {
     result: Receiver<std::result::Result<(String, String), String>>,
 }
 
+/// The extensions of the markets that were read.
+///
+/// Every extension comes with the market it was found in, and the lines that
+/// say what could not be read are kept next to them.
+type MarketEntries = (Vec<(String, extensions::RegistryEntry)>, Vec<String>);
+
 /// The markets that are being read.
 ///
 /// The reading happens on a thread of its own: a market may be behind a
@@ -314,9 +320,7 @@ struct InstallingExtension {
 struct LoadingMarket {
     /// The extensions of the markets and the market each one comes from, or
     /// the reason the markets could not be read.
-    result: Receiver<
-        std::result::Result<(Vec<(String, extensions::RegistryEntry)>, Vec<String>), String>,
-    >,
+    result: Receiver<std::result::Result<MarketEntries, String>>,
 }
 
 pub struct NativeApplication {
@@ -3154,6 +3158,12 @@ impl NativeApplication {
     /// network, and a window that waits for a download is a window that does
     /// not answer.
     fn install_the_extension_of_a_market(&mut self, market: &str, id: &str) -> bool {
+        // One install at a time: the answer of the first one would be lost if
+        // the second one took its place.
+        if let Some(going) = self.installing_extension.as_ref() {
+            self.status = Some(format!("扩展 {} 正在装，等它装完", going.id));
+            return false;
+        }
         let Some(folder) = self.the_extension_folder() else {
             self.status = Some("找不到你的扩展目录，装不了扩展".to_owned());
             return false;
@@ -3256,20 +3266,20 @@ impl NativeApplication {
                     .collect();
                 let items: Vec<MarketItem> = entries
                     .iter()
-                    .map(|(market, entry)| MarketItem {
-                        id: entry.id.clone(),
-                        name: entry
-                            .display_name
-                            .clone()
-                            .unwrap_or_else(|| entry.name.clone()),
-                        version: entry.version.clone(),
-                        description: entry.description.clone().unwrap_or_default(),
-                        market: market.clone(),
-                        state: if installed.contains(&entry.id) {
+                    .map(|(market, entry)| {
+                        let mut item = MarketItem::new(
+                            &entry.id,
+                            entry.display_name.as_deref().unwrap_or(&entry.name),
+                            &entry.version,
+                            market,
+                        );
+                        item.description = entry.description.clone().unwrap_or_default();
+                        item.state = if installed.contains(&entry.id) {
                             MarketState::Installed
                         } else {
                             MarketState::NotInstalled
-                        },
+                        };
+                        item
                     })
                     .collect();
                 let count = items.len();
@@ -15222,7 +15232,10 @@ fn push_extension_box(
 }
 
 /// The height of one row of the list of the extensions of the markets.
-const MARKET_ROW_HEIGHT: f32 = 30.0;
+///
+/// The row has three lines: the name, what the extension is for, and where it
+/// comes from. A row of two lines cannot say all three.
+const MARKET_ROW_HEIGHT: f32 = 46.0;
 
 /// The place of the box that lists the extensions of the markets.
 ///
@@ -15314,6 +15327,26 @@ fn push_market_box(
                 family: TextFamily::SansSerif,
             },
         );
+        // What the extension is for: a person who does not know it cannot
+        // tell whether it is worth installing.
+        if !item.description.is_empty() {
+            scene.push_text(
+                item.description.clone(),
+                Rect::new(
+                    rect.origin.x + 12.0,
+                    y + 18.0,
+                    rect.size.width - 24.0,
+                    14.0,
+                ),
+                TextStyle {
+                    clip: viewport,
+                    color: theme.window.text_faint,
+                    font_size: 11.0,
+                    line_height: 14.0,
+                    family: TextFamily::SansSerif,
+                },
+            );
+        }
         // The version, the market it comes from, and whether it is already
         // there.
         let state = match item.state {
@@ -15321,12 +15354,16 @@ fn push_market_box(
             MarketState::Installing => "正在装…",
             MarketState::Installed => "装好了",
         };
-        let detail = format!("{} · {} · {state}", item.version, item.market);
+        let detail = format!(
+            "{} · {} · {state}",
+            item.version,
+            short_market(&item.market)
+        );
         scene.push_text(
             detail,
             Rect::new(
                 rect.origin.x + 12.0,
-                y + 17.0,
+                y + 32.0,
                 rect.size.width - 24.0,
                 14.0,
             ),
@@ -15343,6 +15380,26 @@ fn push_market_box(
             },
         );
     }
+}
+
+/// The market of an extension, in the few words that say which one it is.
+///
+/// A long address is cut down to the host or to the name of the file: the
+/// person has to be able to tell two markets apart, not to read an address.
+fn short_market(market: &str) -> String {
+    let trimmed = market.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return trimmed
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split('/').next())
+            .unwrap_or(trimmed)
+            .to_owned();
+    }
+    trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(trimmed)
+        .to_owned()
 }
 
 /// Draws the box that asks which folder of the workspace is taken out.
@@ -16186,6 +16243,39 @@ mod tests {
         }
     }
 
+    /// A server that answers one request and stops.
+    ///
+    /// The package of an extension comes over the network in the real world,
+    /// and the check downloads it the same way: a server of its own, on the
+    /// machine of the check.
+    fn serve_once(body: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("the server binds");
+        let address = listener.local_addr().expect("the server has an address");
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("a request comes");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("the request is read in time");
+            let mut reader = BufReader::new(&mut stream);
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).expect("a line comes"), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .expect("the answer is written");
+            stream.write_all(&body).expect("the body is written");
+        });
+        (format!("http://{address}/package.zip"), handle)
+    }
+
     #[test]
     fn the_market_is_read_and_what_it_has_is_shown() {
         let mut app = an_editor_with_a_market("market-box");
@@ -16199,6 +16289,68 @@ mod tests {
         assert_eq!(box_.items()[0].id, "codeweaver.rust-tools");
         assert_eq!(box_.items()[0].version, "1.2.0");
         assert_eq!(box_.items()[0].state, MarketState::NotInstalled);
+    }
+
+    #[test]
+    fn an_extension_that_is_picked_in_the_market_is_installed() {
+        let package = a_package_to_install("market-package");
+        let bytes = fs::read(&package).expect("the package is read");
+        let (url, server) = serve_once(bytes);
+
+        // The market says the extension is there, and where to get it.
+        let directory = crate::testing::scratch_dir("market-install");
+        let market = directory.join("market.json");
+        fs::write(
+            &market,
+            format!(
+                r#"{{ "extensions": [ {{ "id": "my-tool", "name": "my-tool",
+                     "version": "1.0.0", "displayName": "My Tool",
+                     "downloadUrl": "{url}" }} ] }}"#
+            ),
+        )
+        .expect("the market is written");
+
+        let (mut app, folder) =
+            an_editor_with_its_own_extension_folder("extension-market-install");
+        let _ = app.user_settings.set(
+            EXTENSION_MARKETPLACES,
+            serde_json::json!([market.display().to_string()]),
+        );
+
+        // The market is read, and what it has is shown.
+        assert!(app.run_named_command("extension.market"));
+        wait_for_the_market(&mut app);
+        let box_ = app.market_box.as_ref().expect("the box lists the market");
+        assert_eq!(box_.items().len(), 1);
+        assert_eq!(box_.items()[0].name, "My Tool");
+
+        // The picked extension is installed.
+        app.handle_extension_box_key(&named(NamedKey::Enter), None);
+        assert!(
+            app.installing_extension.is_some(),
+            "the install is on its way"
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while app.installing_extension.is_some() && Instant::now() < deadline {
+            app.pump_extension_install();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        server.join().expect("the server stops");
+        assert!(app.installing_extension.is_none(), "the install is done");
+        assert_eq!(app.extensions.len(), 1, "the extension is installed");
+        assert!(
+            folder.join("my-tool").is_dir(),
+            "the extension is in the folder of the user"
+        );
+
+        // The market it came from is written down.
+        let store = app.extension_store_path.clone().expect("the switches have a place");
+        let loaded = extensions::read_store(&store);
+        assert_eq!(
+            loaded.store.source_of("my-tool"),
+            Some(market.display().to_string().as_str()),
+            "the market of the extension is remembered"
+        );
     }
 
     #[test]
@@ -16216,7 +16368,7 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_that_is_already_installed_is_not_installed_again() {
+    fn an_extension_of_the_market_that_is_already_there_is_not_installed_again() {
         let mut app = an_editor_with_a_market("market-installed");
         assert!(app.run_named_command("extension.market"));
         wait_for_the_market(&mut app);
@@ -22094,11 +22246,11 @@ mod tests {
         app.sidebar.section = Section::Builtin(activity_bar::Activity::Extensions);
 
         let rows = app.sidebar_rows(Rect::new(0.0, 0.0, 220.0, 600.0));
-        assert_eq!(rows.len(), 2, "the error has a row of its own");
+        assert_eq!(rows.len(), 3, "the error has a row of its own");
         assert!(
-            rows[1].title.contains("读不出来"),
+            rows[2].title.contains("读不出来"),
             "the reason is in the row: {}",
-            rows[1].title
+            rows[2].title
         );
     }
 
@@ -23515,11 +23667,12 @@ mod tests {
         app.sidebar.section = Section::Builtin(activity_bar::Activity::Extensions);
 
         let rows = app.sidebar_rows(Rect::new(0.0, 0.0, 220.0, 600.0));
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].title, "浏览扩展市场…");
         assert!(
-            rows[0].detail.contains("1 个视图"),
+            rows[1].detail.contains("1 个视图"),
             "the view of the extension is said: {}",
-            rows[0].detail
+            rows[1].detail
         );
     }
 
