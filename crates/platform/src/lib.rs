@@ -741,6 +741,12 @@ pub struct NativeApplication {
     /// file that is too big: the language server, the heavy features, and
     /// the editing itself.
     large_file_policy: large_file::LargeFilePolicy,
+    /// The sentences of the interface, in the language of the person.
+    ///
+    /// The language comes from the setting `uiLanguage`, and it is Chinese
+    /// until the person says otherwise. The translator is made once, at
+    /// startup: the interface is in one language for the whole session.
+    translator: i18n::Translator,
     /// When the events were written to the file the last time.
     ///
     /// The events are not written on every frame: the window asks for them
@@ -1139,6 +1145,16 @@ impl NativeApplication {
             }
             serde_json::Value::Object(values)
         });
+        // The language of the interface. It is Chinese until the person says
+        // otherwise: a setting that is missing, that cannot be read or that
+        // names a language the editor does not know leaves the editor in the
+        // language it has always been in.
+        let translator = i18n::Translator::new(
+            user_settings
+                .text(settings::UI_LANGUAGE)
+                .and_then(i18n::parse_locale)
+                .unwrap_or(i18n::Locale::ZhCn),
+        );
 
         // The repository the file belongs to is found before the file is
         // opened: the branch it is on is said in the state line from the
@@ -1424,6 +1440,7 @@ impl NativeApplication {
             hot_exit_mode,
             telemetry,
             large_file_policy,
+            translator,
             telemetry_written_at: None,
             formatting: None,
             on_type_formatting: None,
@@ -4416,6 +4433,7 @@ impl NativeApplication {
             large_file_mb: (self.large_file_policy.max_bytes / (1024 * 1024)) as f64,
             large_file_lines: self.large_file_policy.max_lines as f64,
             large_file_optimizations: self.large_file_policy.enabled(),
+            ui_language: self.translator.locale().code().to_owned(),
         }
     }
 
@@ -5111,7 +5129,7 @@ impl NativeApplication {
                     let _ = registry.register(command.clone());
                 }
             }
-            self.palette = Some(CommandPalette::open(&registry, &self.command_context()));
+            self.palette = Some(CommandPalette::open(&registry, &self.command_context(), &self.translator));
             return;
         }
         if self.commands.get(id).is_none() {
@@ -11767,7 +11785,7 @@ impl NativeApplication {
         self.command_box = None;
         self.take_the_keyboard_from_the_terminal();
         let context = self.command_context();
-        let palette = CommandPalette::open(&self.commands, &context);
+        let palette = CommandPalette::open(&self.commands, &context, &self.translator);
         self.status = Some(if palette.is_empty() {
             "这个编辑器还没有命令".to_owned()
         } else {

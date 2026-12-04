@@ -68,6 +68,8 @@ pub const LARGE_FILE_LINES: &str = crate::large_file::MAX_MEMORY_FOR_LARGE_FILES
 /// The name of the setting that says whether the editor treats the big files
 /// differently at all.
 pub const LARGE_FILE_OPTIMIZATIONS: &str = crate::large_file::LARGE_FILE_OPTIMIZATIONS;
+/// The name of the setting that says which language the interface is in.
+pub const UI_LANGUAGE: &str = "uiLanguage";
 
 /// Where the changes of the settings go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -284,6 +286,8 @@ pub struct Values {
     pub large_file_lines: f64,
     /// Whether the editor treats the big files differently at all.
     pub large_file_optimizations: bool,
+    /// The language of the interface.
+    pub ui_language: String,
 }
 
 /// The settings the editor has.///
@@ -475,6 +479,26 @@ pub fn catalog(values: &Values) -> Vec<Setting> {
                 step: 10_000.0,
             },
             default: Value::Number(crate::large_file::DEFAULT_MAX_LINES as f64),
+        },
+        Setting {
+            id: UI_LANGUAGE,
+            title: "界面语言",
+            description: "编辑器用哪一种语言说话。改完要重新启动编辑器。",
+            category: "general",
+            control: Control::Choice {
+                options: vec![
+                    Choice {
+                        value: "zh-CN".to_owned(),
+                        title: "简体中文".to_owned(),
+                    },
+                    Choice {
+                        value: "en-US".to_owned(),
+                        title: "English".to_owned(),
+                    },
+                ],
+                value: values.ui_language.clone(),
+            },
+            default: Value::Text("zh-CN".to_owned()),
         },
     ]
 }
@@ -1430,6 +1454,7 @@ mod tests {
             large_file_mb: 50.0,
             large_file_lines: 200_000.0,
             large_file_optimizations: true,
+            ui_language: "zh-CN".to_owned(),
         }
     }
 
