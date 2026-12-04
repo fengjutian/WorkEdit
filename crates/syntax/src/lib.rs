@@ -497,6 +497,7 @@ mod tests {
             Language::TypeScript,
             Language::Tsx,
             Language::Json,
+            Language::Yaml,
             Language::Html,
             Language::C,
             Language::Cpp,
@@ -511,6 +512,27 @@ mod tests {
                 language.name(),
                 query.err()
             );
+        }
+    }
+
+    #[test]
+    fn yaml_highlights_keys_values_and_comments() {
+        for path in ["websites.yml", "websites.yaml"] {
+            let language = Language::from_path(std::path::Path::new(path)).unwrap();
+            assert_eq!(language, Language::Yaml);
+            let tokens = kinds_of(
+                &mut syntax_of(language),
+                "# sites\n- name: 示例\n  url: https://example.com/\n  count: 42\n",
+            );
+            for (text, kind) in [
+                ("# sites", HighlightKind::Comment),
+                ("name", HighlightKind::Property),
+                ("示例", HighlightKind::String),
+                ("https://example.com/", HighlightKind::String),
+                ("42", HighlightKind::Number),
+            ] {
+                assert!(tokens.contains(&(text.to_owned(), kind)), "{tokens:?}");
+            }
         }
     }
 

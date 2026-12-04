@@ -63,7 +63,7 @@ impl HighlightKind {
             "comment" => HighlightKind::Comment,
             "operator" => HighlightKind::Operator,
             "punctuation" => HighlightKind::Punctuation,
-            "constant" => HighlightKind::Constant,
+            "constant" | "boolean" => HighlightKind::Constant,
             "variable" => HighlightKind::Variable,
             "property" => HighlightKind::Property,
             "constructor" => HighlightKind::Constructor,

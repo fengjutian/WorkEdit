@@ -5660,6 +5660,13 @@ impl NativeApplication {
 
     /// Collects the agent's output. Returns `true` when something arrived.
     pub fn pump_agent(&mut self) -> bool {
+        // Whether the turn was running before the events came in: a turn
+        // that has just ended is a turn that can be written down.
+        let was_running = self
+            .agent
+            .as_ref()
+            .map(|session| session.is_running())
+            .unwrap_or(false);
         let arrived = match self.agent.as_mut() {
             Some(session) => session.pump(),
             None => false,
@@ -5667,7 +5674,52 @@ impl NativeApplication {
         if arrived {
             self.note_new_diff();
         }
+        if was_running {
+            self.remember_the_finished_turn();
+        }
         arrived
+    }
+
+    /// Writes down what a turn of the agent did.
+    ///
+    /// It is called when the turn ends. The turn is over, so what it did is a
+    /// fact, and the fact is worth keeping: the endpoint may go away, and
+    /// what it did should not go with it.
+    fn remember_the_finished_turn(&mut self) {
+        let Some(session) = self.agent.as_ref() else {
+            return;
+        };
+        if session.is_running() {
+            return;
+        }
+        let panel = session.panel();
+        if panel.transcript.is_empty() && panel.current_prompt.is_empty() {
+            return;
+        }
+        let execution = agent_history::Execution {
+            started_at: session.started_at_text(),
+            prompt: panel.current_prompt.clone(),
+            answer: panel.transcript.clone(),
+            stop_reason: panel
+                .last_stop_reason
+                .map(|reason| format!("{reason:?}"))
+                .unwrap_or_default(),
+            usage: panel.usage.map(|usage| agent_history::Usage {
+                input: usage.input,
+                output: usage.output,
+                total: usage.total,
+            }),
+            timeline: panel
+                .timeline()
+                .iter()
+                .map(|entry| agent_history::TimelineEntry {
+                    kind: format!("{:?}", entry.kind),
+                    detail: entry.detail.clone(),
+                    at: entry.at.map(|at| at.as_millis() as u64),
+                })
+                .collect(),
+        };
+        self.remember_the_execution(execution);
     }
 
     /// Records the baseline of a change the agent just proposed.
@@ -15234,6 +15286,7 @@ fn language_label(language: Option<Language>) -> &'static str {
         Some(Language::TypeScript) => "TypeScript",
         Some(Language::Tsx) => "TypeScript React",
         Some(Language::Json) => "JSON",
+        Some(Language::Yaml) => "YAML",
         Some(Language::Html) => "HTML",
         Some(Language::C) => "C",
         Some(Language::Cpp) => "C++",

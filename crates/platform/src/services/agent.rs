@@ -56,6 +56,13 @@ pub struct AgentSession {
     session_id: String,
     panel: AgentPanel,
     started_at: Instant,
+    /// When the turn started, in the shape of a time that can be written
+    /// down.
+    ///
+    /// The clock of the turn is a monotonic clock, and it cannot be written
+    /// down: it says how long the turn has been running, not when it
+    /// started. This is the wall clock of the same moment.
+    started_at_text: String,
 }
 
 impl AgentSession {
@@ -71,7 +78,14 @@ impl AgentSession {
             session_id: session.session_id,
             panel: AgentPanel::new(),
             started_at: Instant::now(),
+            started_at_text: the_time_now(),
         })
+    }
+
+    /// When the current turn started, in the shape of a time that can be
+    /// written down.
+    pub fn started_at_text(&self) -> String {
+        self.started_at_text.clone()
     }
 
     /// The panel to draw.
@@ -103,6 +117,7 @@ impl AgentSession {
             .map_err(|error| error.to_string())?;
         self.panel.begin_turn_with_prompt(instruction);
         self.started_at = Instant::now();
+        self.started_at_text = the_time_now();
         Ok(())
     }
 
@@ -153,6 +168,63 @@ impl AgentSession {
     }
 }
 
+/// The time now, in the shape that can be written down.
+///
+/// It is ISO 8601 in UTC: the file of the history is read by people as well
+/// as by the editor, and a time that everybody can read is better than one
+/// that only the editor understands.
+fn the_time_now() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or_default();
+    format_the_time(seconds)
+}
+
+/// The shape of a time, given the seconds since the epoch.
+///
+/// The calendar is worked out here rather than brought in: the editor
+/// already has a calendar of its own for the file names, and a day has a
+/// fixed number of seconds, so the arithmetic is the same one the file names
+/// use.
+fn format_the_time(seconds: u64) -> String {
+    const DAYS_IN_MONTH: [u64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let days = seconds / 86_400;
+    let rest = seconds % 86_400;
+    let (hour, minute, second) = (rest / 3600, (rest % 3600) / 60, rest % 60);
+    let mut year = 1970u64;
+    let mut day = days;
+    loop {
+        let length = if is_a_leap_year(year) { 366 } else { 365 };
+        if day < length {
+            break;
+        }
+        day -= length;
+        year += 1;
+    }
+    let mut month = 0;
+    let mut day = day + 1;
+    loop {
+        let mut length = DAYS_IN_MONTH[month];
+        if month == 1 && is_a_leap_year(year) {
+            length += 1;
+        }
+        if day <= length {
+            break;
+        }
+        day -= length;
+        month += 1;
+    }
+    format!(
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"
+    )
+}
+
+/// Whether a year has a day of its own in February.
+fn is_a_leap_year(year: u64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
 /// A short description of the session state, for the panel header.
 pub fn session_summary(session: Option<&AgentSession>) -> String {
     match session {
@@ -161,4 +233,23 @@ pub fn session_summary(session: Option<&AgentSession>) -> String {
         None => "未连接",
     }
     .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_is_written_in_the_shape_that_can_be_read() {
+        assert_eq!(format_the_time(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_the_time(1_700_000_000), "2023-11-14T22:13:20Z");
+    }
+
+    #[test]
+    fn a_leap_year_has_a_day_of_its_own_in_february() {
+        assert!(is_a_leap_year(2024));
+        assert!(!is_a_leap_year(2023));
+        assert!(is_a_leap_year(2000));
+        assert!(!is_a_leap_year(1900));
+    }
 }

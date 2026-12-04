@@ -6,7 +6,7 @@
 //! The text is read into a tree of [`Clause`]s, and the tree is then asked
 //! whether it holds, with the editor as it is now ([`ContextKeys`]).
 //!
-//! 两件事是分开的：
+//! Two things are kept apart:
 //!
 //! - **读**（[`parse_clause`]）只管把一句话读成一棵树。读不出来要说清是
 //!   哪一个字读不出来，好让人顺着那句话找到那个地方。
@@ -157,14 +157,15 @@ impl Clause {
         }
     }
 
-    /// 这条条件写成字，是什么样。
+    /// The condition as a line of text.
     ///
-    /// 读回去的字跟写进去的差不多：括号只在必要的时候出现。
+    /// The text that comes back is close to the text that went in: parentheses
+    /// show up only where they are needed.
     pub fn text(&self) -> String {
         self.text_with(0)
     }
 
-    /// 写成字，外面的条件有多紧。
+    /// The condition as text, with the tightness of the clause around it.
     fn text_with(&self, tightness: u8) -> String {
         match self {
             Clause::Always => String::new(),
@@ -198,9 +199,10 @@ impl Clause {
         }
     }
 
-    /// 这条条件有多紧：数字越小越松。
+    /// How tight the condition is: the smaller the number, the looser.
     ///
-    /// 或最松，与其次，取反最紧。用来决定要不要加括号。
+    /// Or is the loosest, and comes next, negation is the tightest. It decides
+    /// whether parentheses are needed.
     fn tightness(&self) -> u8 {
         match self {
             Clause::Always | Clause::Key(_) | Clause::Equal { .. } | Clause::NotEqual { .. } => 4,
@@ -211,10 +213,10 @@ impl Clause {
     }
 }
 
-/// 读一句 when 子句。
+/// Reads one when clause.
 ///
-/// 空的话是「什么条件都没有」：它总是可以。读不出来的时候说的是哪一个
-/// 字读不出来。
+/// An empty text is a clause with no condition at all: it is always allowed.
+/// A clause that cannot be read says which part of it cannot be read.
 pub fn parse_clause(text: &str) -> Result<Clause, String> {
     let tokens = lex(text)?;
     if tokens.is_empty() {
@@ -231,12 +233,12 @@ pub fn parse_clause(text: &str) -> Result<Clause, String> {
     Ok(clause)
 }
 
-/// 句子里的一个东西。
+/// One thing in the line of text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Token {
-    /// 一个字：上下文键，或者值。
+    /// One word: a context key, or a value.
     Word(String),
-    /// 引号里的话。
+    /// Text in quotes.
     Quoted(String),
     /// `!`
     Not,
@@ -254,7 +256,7 @@ enum Token {
     Close,
 }
 
-/// 一个字读成什么话。
+/// What a token says when it is read as words.
 fn describe(token: &Token) -> String {
     match token {
         Token::Word(word) => word.clone(),
@@ -269,12 +271,12 @@ fn describe(token: &Token) -> String {
     }
 }
 
-/// 一个字能不能是名字的一部分。
+/// Whether a character can be part of a name.
 fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_' || ch == '.' || ch == '-'
 }
 
-/// 把一句话切成一个个东西。
+/// Cuts a line of text into the things in it.
 fn lex(text: &str) -> Result<Vec<Token>, String> {
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
@@ -357,19 +359,19 @@ fn lex(text: &str) -> Result<Vec<Token>, String> {
     Ok(tokens)
 }
 
-/// 读树的人。
+/// The one that reads the tree.
 struct Parser {
     tokens: Vec<Token>,
     at: usize,
 }
 
 impl Parser {
-    /// 下一个东西，不拿走。
+    /// The next thing, without taking it.
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.at)
     }
 
-    /// 一条子句：或。
+    /// One clause: or.
     fn clause(&mut self) -> Result<Clause, String> {
         let mut left = self.and()?;
         while matches!(self.peek(), Some(Token::Or)) {
@@ -383,7 +385,7 @@ impl Parser {
         Ok(left)
     }
 
-    /// 与。
+    /// And.
     fn and(&mut self) -> Result<Clause, String> {
         let mut left = self.unary()?;
         while matches!(self.peek(), Some(Token::And)) {
@@ -397,7 +399,7 @@ impl Parser {
         Ok(left)
     }
 
-    /// 取反，或者一个条件本身。
+    /// Negation, or a condition by itself.
     fn unary(&mut self) -> Result<Clause, String> {
         if matches!(self.peek(), Some(Token::Not)) {
             self.at += 1;
@@ -410,7 +412,7 @@ impl Parser {
         self.primary()
     }
 
-    /// 一个条件本身：括号里的、比较的，或者一个键。
+    /// A condition by itself: one in parentheses, one comparison, or one key.
     fn primary(&mut self) -> Result<Clause, String> {
         match self.peek().cloned() {
             Some(Token::Open) => {
@@ -444,7 +446,7 @@ impl Parser {
         }
     }
 
-    /// 比较后面的值：一个字，或者引号里的话。
+    /// The value after a comparison: one word, or text in quotes.
     fn comparison_value(&mut self, operator: &str) -> Result<String, String> {
         match self.peek().cloned() {
             Some(Token::Word(word)) => {
