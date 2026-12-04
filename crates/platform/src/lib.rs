@@ -3040,6 +3040,7 @@ impl NativeApplication {
         };
         let known = self.extensions.clone();
         let id = id.to_owned();
+        let shown = id.clone();
         let (sender, result) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut said = format!("市场里没有扩展 {id}");
@@ -3060,8 +3061,8 @@ impl NativeApplication {
             }
             let _ = sender.send(Err(said));
         });
-        self.installing_extension = Some(InstallingExtension { id: id.clone(), result });
-        self.status = Some(format!("正在从市场装扩展 {id}…"));
+        self.installing_extension = Some(InstallingExtension { id: shown.clone(), result });
+        self.status = Some(format!("正在从市场装扩展 {shown}…"));
         true
     }
 
