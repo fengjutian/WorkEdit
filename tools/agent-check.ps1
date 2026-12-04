@@ -30,7 +30,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
+$exe = Join-Path $root 'target\debug\mobius-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $mock = Join-Path $root 'crates\agent-acp\tests\fixtures\mock-acp-agent.mjs'
 $work = Join-Path $logs 'agent'
@@ -147,7 +147,7 @@ $PANEL_TEXT_RGB = @(209, 219, 237)  # the text of the agent panel, codeweaver.te
 $DIRTY_RGB = @(77, 148, 245)        # the dot of a tab that has changes, focusBorder
 
 if (-not (Test-Path $exe)) {
-    throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is not built; run 'cargo build -p mobius-editor' first"
 }
 if (-not (Test-Path $mock)) {
     throw "the mock endpoint is missing: $mock"
@@ -189,7 +189,7 @@ $newest = $editorCrates | ForEach-Object {
     }
 } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
-    throw "the editor is older than its sources; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is older than its sources; run 'cargo build -p mobius-editor' first"
 }
 
 # The editor is started from a folder of its own, outside the workspace.
@@ -222,7 +222,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Ou
     [Text.UTF8Encoding]::new($false))
 
 New-Item -ItemType Directory -Force -Path $run | Out-Null
-$runExe = Join-Path $run 'codeweaver-editor.exe'
+$runExe = Join-Path $run 'mobius-editor.exe'
 Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
@@ -474,7 +474,7 @@ function Count-Bright($picture, [int]$left, [int]$top, [int]$width, [int]$height
 }
 
 function Start-Editor([string[]]$arguments) {
-    Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
     $process = Start-Process -FilePath $runExe -ArgumentList $arguments `
         -RedirectStandardOutput (Join-Path $logs 'agent-app-out.log') `

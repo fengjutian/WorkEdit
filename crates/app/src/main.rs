@@ -9,12 +9,12 @@ use codeweaver_platform::{dev_log_path, extension_host::HostProgram, HighlightPo
 /// CodeWeaver's editor.
 ///
 /// ```text
-/// codeweaver-editor [file] [--find <text>] [--lsp <program>] [--complete]
+/// mobius-editor [file] [--find <text>] [--lsp <program>] [--complete]
 ///                    [--highlight-limit <bytes>] [--highlight-lines <lines>]
 ///                    [--dap <program>] [--dap-arg <arg>]
 ///                    [--extension-host <program>] [--extension-host-arg <arg>]
 ///                    [--dev]
-/// codeweaver-editor --install-extension <URL>
+/// mobius-editor --install-extension <URL>
 /// ```
 ///
 /// With a path, the file is opened into the buffer; without one, the editor
@@ -48,7 +48,7 @@ fn main() -> Result<()> {
         args.next();
         let url = args.next().and_then(|arg| arg.into_string().ok());
         let Some(url) = url.filter(|_| args.next().is_none()) else {
-            anyhow::bail!("用法：codeweaver-editor --install-extension <URL>");
+            anyhow::bail!("用法：mobius-editor --install-extension <URL>");
         };
         let folder = codeweaver_extensions::user_folder()
             .ok_or_else(|| anyhow::anyhow!("无法确定用户扩展目录"))?;

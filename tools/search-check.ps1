@@ -32,7 +32,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
+$exe = Join-Path $root 'target\debug\mobius-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
 
@@ -159,7 +159,11 @@ $VK_C = 0x43
 $SIDEBAR_RGB = @(5, 5, 6)        # the ground of the side bar, sideBar.background
 $BODY_RGB = @(3, 3, 4)           # the ground of the document, editor.background
 $MIDDLE_RGB = @(115, 125, 145)   # the text in the middle of the status bar, codeweaver.text.faint
-$SEARCH_BOX_RGB = @(26, 31, 41)  # the ground of the box of the search, codeweaver.list.background
+# The ground of the box of the search. The box that is in the side bar is
+# drawn with the ground of a field of text (input.background), not with the
+# ground of a list: the two are within two of each other, so the colour of
+# the box is looked for without any room around it.
+$SEARCH_BOX_RGB = @(15, 18, 23)  # the ground of the box of the search, input.background
 
 # The places of the parts of the window, in the pixels of the window.
 #
@@ -182,7 +186,7 @@ $STATUS_LEFT = 36
 $STATUS_WIDTH = 664
 
 if (-not (Test-Path $exe)) {
-    throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is not built; run 'cargo build -p mobius-editor' first"
 }
 
 # The check drives the editor that is on disk, so that one has to be the one
@@ -195,7 +199,7 @@ $newest = $editorCrates | ForEach-Object {
     }
 } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
-    throw "the editor is older than its sources; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is older than its sources; run 'cargo build -p mobius-editor' first"
 }
 
 # The editor is started from a folder of its own, outside the workspace.
@@ -204,7 +208,7 @@ if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
 # with fewer rights than the programs it starts. The copy runs with the rights
 # a program normally has.
 New-Item -ItemType Directory -Force -Path $run | Out-Null
-$runExe = Join-Path $run 'codeweaver-editor.exe'
+$runExe = Join-Path $run 'mobius-editor.exe'
 Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
@@ -410,7 +414,7 @@ function Count-InkRows($picture, [int]$left, [int]$top, [int]$width, [int]$heigh
 }
 
 function Start-Editor([string[]]$arguments) {
-    Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
     $process = Start-Process -FilePath $runExe -ArgumentList $arguments `
         -RedirectStandardOutput (Join-Path $logs 'search-app-out.log') `
@@ -611,7 +615,7 @@ try {
         # own, and that colour is not in the side bar any more. The rows of
         # the side bar are not the evidence of it: the tree of the files is
         # in the side bar too, and it has rows of its own.
-        $boxBefore = Count-In $opened $sideLeft $sideTop $sideWidth (To-Screen $SEARCH_BOX_HEIGHT) $SEARCH_BOX_RGB 2
+        $boxBefore = Count-In $opened $sideLeft $sideTop $sideWidth (To-Screen $SEARCH_BOX_HEIGHT) $SEARCH_BOX_RGB 0
         $previous = Focus-Editor $handle
         Send-Key $VK_ESCAPE
         Start-Sleep -Seconds 2
@@ -619,7 +623,7 @@ try {
         $closed = Save-Window $handle $shotClosed
         Write-Host "saved $shotClosed"
         $closedRows = Count-InkRows $closed.Bitmap ($closed.Left + $sideLeft) ($closed.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
-        $boxAfter = Count-In $closed $sideLeft $sideTop $sideWidth (To-Screen $SEARCH_BOX_HEIGHT) $SEARCH_BOX_RGB 2
+        $boxAfter = Count-In $closed $sideLeft $sideTop $sideWidth (To-Screen $SEARCH_BOX_HEIGHT) $SEARCH_BOX_RGB 0
         Write-Host "rows of text in the side bar after the escape: $closedRows"
         Write-Host "pixels of the ground of the box of the search: $boxBefore before the escape, $boxAfter after"
         Check 'the escape key closes the search' `
@@ -756,7 +760,7 @@ try {
         if ($previous -ne [IntPtr]::Zero) {
             [Win32]::SetForegroundWindow($previous) | Out-Null
         }
-        Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+        Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     }
 }
 catch {

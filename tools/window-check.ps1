@@ -22,7 +22,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
+$exe = Join-Path $root 'target\debug\mobius-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 # The places of the parts of the window are read from the editor itself: the
 # editor writes its layout into a file, and the check reads the numbers from
@@ -169,7 +169,7 @@ function Write-Report($checks) {
 }
 
 if (-not (Test-Path $exe)) {
-    $missing = "the editor is not built; run 'cargo build -p codeweaver-editor' first"
+    $missing = "the editor is not built; run 'cargo build -p mobius-editor' first"
     Write-Output $missing
     Write-Report @(@{ name = 'the editor is built'; ok = $false; detail = $missing })
     exit 1
@@ -199,7 +199,7 @@ $newest = $editorCrates | ForEach-Object {
     }
 } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
-    throw "the editor is older than its sources; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is older than its sources; run 'cargo build -p mobius-editor' first"
 }
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 # The file the editor writes its layout into. The layout of this run is the
@@ -301,7 +301,7 @@ function Count-Color($picture, [int]$left, [int]$top, [int]$width, [int]$height,
 
 # Starts the editor and waits for its window.
 function Start-Editor([string[]]$arguments) {
-    Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
     $process = Start-Process -FilePath $exe -ArgumentList $arguments `
         -RedirectStandardOutput (Join-Path $logs 'app-out.log') `
@@ -625,7 +625,7 @@ try {
     )
 }
 finally {
-    Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 400
     # The cursor goes back where it was.
     [Win32]::SetCursorPos($cursor.X, $cursor.Y) | Out-Null

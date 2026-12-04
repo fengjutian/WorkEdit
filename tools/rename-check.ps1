@@ -30,7 +30,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
+$exe = Join-Path $root 'target\debug\mobius-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
 
@@ -147,7 +147,7 @@ $VK_F2 = 0x71
 $DIRTY_RGB = @(77, 148, 245)  # the dot of a tab that has changes, focusBorder
 
 if (-not (Test-Path $exe)) {
-    throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is not built; run 'cargo build -p mobius-editor' first"
 }
 
 # The language server of this machine.
@@ -183,7 +183,7 @@ $newest = $editorCrates | ForEach-Object {
     }
 } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
-    throw "the editor is older than its sources; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is older than its sources; run 'cargo build -p mobius-editor' first"
 }
 
 # The editor is started from a folder of its own, outside the workspace.
@@ -192,7 +192,7 @@ if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
 # with fewer rights than the programs it starts. The copy runs with the rights
 # a program normally has.
 New-Item -ItemType Directory -Force -Path $run | Out-Null
-$runExe = Join-Path $run 'codeweaver-editor.exe'
+$runExe = Join-Path $run 'mobius-editor.exe'
 Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
@@ -385,7 +385,7 @@ function Get-DotRect($shot) {
 }
 
 function Start-Editor([string[]]$arguments) {
-    Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
     $process = Start-Process -FilePath $runExe -ArgumentList $arguments `
         -RedirectStandardOutput (Join-Path $logs 'rename-app-out.log') `
@@ -638,7 +638,7 @@ try {
         if ($previous -ne [IntPtr]::Zero) {
             [Win32]::SetForegroundWindow($previous) | Out-Null
         }
-        Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+        Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     }
 }
 catch {

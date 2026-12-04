@@ -24,7 +24,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
+$exe = Join-Path $root 'target\debug\mobius-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $work = Join-Path $logs 'settings'
 $big = Join-Path $work 'big.rs'
@@ -117,7 +117,7 @@ $VK_RETURN = 0x0D
 $SIDEBAR_TITLE = 28
 
 if (-not (Test-Path $exe)) {
-    throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is not built; run 'cargo build -p mobius-editor' first"
 }
 
 # The check drives the editor that is on disk, so that one has to be the one
@@ -130,7 +130,7 @@ $newest = $editorCrates | ForEach-Object {
     }
 } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
-    throw "the editor is older than its sources; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is older than its sources; run 'cargo build -p mobius-editor' first"
 }
 
 # The editor is started from a folder of its own, outside the workspace.
@@ -167,7 +167,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Ou
 $settingsFile = Join-Path $appData 'CodeWeaver\settings.json'
 
 New-Item -ItemType Directory -Force -Path $run | Out-Null
-$runExe = Join-Path $run 'codeweaver-editor.exe'
+$runExe = Join-Path $run 'mobius-editor.exe'
 Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
@@ -394,7 +394,7 @@ function Colors-Differ($one, $other) {
 }
 
 function Start-Editor([string[]]$arguments) {
-    Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
     $process = Start-Process -FilePath $runExe -ArgumentList $arguments `
         -RedirectStandardOutput (Join-Path $logs 'settings-app-out.log') `
@@ -627,7 +627,7 @@ try {
         if ($previous -ne [IntPtr]::Zero) {
             [Win32]::SetForegroundWindow($previous) | Out-Null
         }
-        Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+        Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     }
 }
 catch {

@@ -36,7 +36,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
+$exe = Join-Path $root 'target\debug\mobius-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
 $project = Join-Path $run 'roots-project'
@@ -141,7 +141,7 @@ $VK_ESCAPE = 0x1B
 $VK_BACKSPACE = 0x08
 
 if (-not (Test-Path $exe)) {
-    throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is not built; run 'cargo build -p mobius-editor' first"
 }
 
 # The check drives the editor that is on disk, so that one has to be the one
@@ -154,12 +154,12 @@ $newest = $editorCrates | ForEach-Object {
     }
 } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
-    throw "the editor is older than its sources; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is older than its sources; run 'cargo build -p mobius-editor' first"
 }
 
 # The editor runs from a folder of its own, outside the workspace.
 New-Item -ItemType Directory -Force -Path $run | Out-Null
-$runExe = Join-Path $run 'codeweaver-editor.exe'
+$runExe = Join-Path $run 'mobius-editor.exe'
 Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
@@ -404,7 +404,7 @@ function Region($shot, [double]$x, [double]$y, [double]$width, [double]$height) 
 }
 
 function Start-Editor([string[]]$arguments) {
-    Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
     $process = Start-Process -FilePath $runExe -ArgumentList $arguments `
         -RedirectStandardOutput (Join-Path $logs 'roots-app-out.log') `
@@ -616,7 +616,7 @@ try {
         if ($failed -gt 0) { exit 1 }
     }
     finally {
-        Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+        Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     }
 }
 catch {

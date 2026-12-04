@@ -61,7 +61,7 @@ jobs:
           workspaces: './crates/platform -> target'
 
       - name: Build the editor
-        run: cargo build -p codeweaver-editor
+        run: cargo build -p mobius-editor
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}

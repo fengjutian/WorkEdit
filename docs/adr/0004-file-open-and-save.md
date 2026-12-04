@@ -63,7 +63,7 @@ git checkout、构建脚本）都可能改过它。静默覆盖别人的改动�
 ### 5. 打开文件的方式：命令行参数
 
 ```
-codeweaver-editor [file]
+mobius-editor [file]
 ```
 
 本阶段不做文件树、不做标签页、不做"打开"对话框——那些属于阶段 1 的

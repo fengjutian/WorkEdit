@@ -89,7 +89,7 @@ Write-Output ("Checks to run: {0} ({1})" -f $selected.Count, $Group)
 
 # The checks open the editor, so it has to be built. The build is skipped when
 # the binary is already there and the caller says so.
-$exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
+$exe = Join-Path $root 'target\debug\mobius-editor.exe'
 if (-not $SkipBuild) {
     Write-Output 'Building the editor...'
     $env:TEMP = Join-Path $root '.tmp-tests\regression'
@@ -97,7 +97,7 @@ if (-not $SkipBuild) {
     New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
     Push-Location $root
     try {
-        & cargo build -p codeweaver-editor
+        & cargo build -p mobius-editor
         if ($LASTEXITCODE -ne 0) {
             Write-Output 'The editor did not build, so no check can run.'
             exit 3
@@ -113,7 +113,7 @@ if (-not $SkipBuild) {
 # Closes the editor a check left behind, so the next check does not find the
 # window of the check before it.
 function Stop-StrayEditor {
-    Get-Process -Name 'codeweaver-editor' -ErrorAction SilentlyContinue |
+    Get-Process -Name 'mobius-editor' -ErrorAction SilentlyContinue |
         ForEach-Object {
             try { $_.Kill() } catch { }
         }

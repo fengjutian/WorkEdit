@@ -36,7 +36,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
+$exe = Join-Path $root 'target\debug\mobius-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
@@ -157,7 +157,7 @@ $ACTIVE_RGB = @(77, 148, 245)  # the bar of the tab that is in front, focusBorde
 $DIRTY_RGB = @(77, 148, 245)   # the dot of a tab that has changes, focusBorder
 
 if (-not (Test-Path $exe)) {
-    throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is not built; run 'cargo build -p mobius-editor' first"
 }
 # The check drives the editor that is on disk, so that one has to be the one
 # the sources describe. `cargo test` does not build it.
@@ -169,7 +169,7 @@ $newest = $editorCrates | ForEach-Object {
     }
 } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
-    throw "the editor is older than its sources; run 'cargo build -p codeweaver-editor' first"
+    throw "the editor is older than its sources; run 'cargo build -p mobius-editor' first"
 }
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
@@ -350,7 +350,7 @@ function Count-Bright($picture, [int]$left, [int]$top, [int]$width, [int]$height
 }
 
 function Start-Editor([string[]]$arguments) {
-    Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
     $process = Start-Process -FilePath $exe -ArgumentList $arguments `
         -RedirectStandardOutput (Join-Path $logs 'app-out.log') `
