@@ -13,8 +13,10 @@ use codeweaver_ui::TextMeasurer;
 use crate::commands::{CommandRegistry, Context};
 use crate::theme::Palette;
 
-const LEFT: f32 = 12.0;
-const GAP: f32 = 8.0;
+const LEFT: f32 = 8.0;
+const TITLE_PADDING: f32 = 8.0;
+const TITLE_FONT: f32 = 13.0;
+const TITLE_LINE_HEIGHT: f32 = 20.0;
 /// The height of one thing of a menu.
 const ITEM_HEIGHT: f32 = 26.0;
 /// The height of the line that separates two things.
@@ -178,24 +180,24 @@ pub const MENUS: [Menu; 7] = [
 ];
 
 /// The titles of the bar, with the place of each one.
-pub fn items(bar: Rect) -> Vec<(&'static str, Rect)> {
+pub fn items(bar: Rect, measurer: &mut dyn TextMeasurer) -> Vec<(&'static str, Rect)> {
     let mut x = bar.origin.x + LEFT;
     MENUS
         .iter()
         .map(|menu| {
-            let width = menu.title.chars().count() as f32 * 8.0 + 16.0;
+            let width = measurer.measure(menu.title, TITLE_FONT).width.ceil() + 2.0 * TITLE_PADDING;
             let rect = Rect::new(x, bar.origin.y, width, bar.size.height);
-            x += width + GAP;
+            x += width;
             (menu.title, rect)
         })
         .collect()
 }
 
 /// Which title of the bar is under that point.
-pub fn index_at(bar: Rect, point: Point) -> Option<usize> {
-    items(bar)
+pub fn index_at(bar: Rect, point: Point, measurer: &mut dyn TextMeasurer) -> Option<usize> {
+    items(bar, measurer)
         .into_iter()
-        .position(|(_, rect)| rect.contains(point))
+        .position(|(_, rect)| rect.contains(point) && point.x < rect.max_x())
 }
 
 /// One thing of the menu, as it is shown.
@@ -328,9 +330,9 @@ fn heights(menu: &MenuState) -> Vec<f32> {
 }
 
 /// The place the open menu is written.
-pub fn menu_rect(bar: Rect, menu: &MenuState, viewport: Rect) -> Rect {
+pub fn menu_rect(bar: Rect, menu: &MenuState, viewport: Rect, measurer: &mut dyn TextMeasurer) -> Rect {
     let height = heights(menu).iter().sum::<f32>() + PADDING * 2.0;
-    let title = items(bar)
+    let title = items(bar, measurer)
         .get(menu.index())
         .map(|(_, rect)| *rect)
         .unwrap_or(bar);
@@ -344,8 +346,8 @@ pub fn menu_rect(bar: Rect, menu: &MenuState, viewport: Rect) -> Rect {
 }
 
 /// What of the open menu is under that point.
-pub fn hit(bar: Rect, menu: &MenuState, point: Point, viewport: Rect) -> Hit {
-    let rect = menu_rect(bar, menu, viewport);
+pub fn hit(bar: Rect, menu: &MenuState, point: Point, viewport: Rect, measurer: &mut dyn TextMeasurer) -> Hit {
+    let rect = menu_rect(bar, menu, viewport, measurer);
     if !rect.contains(point) {
         return Hit::Outside;
     }
@@ -401,6 +403,7 @@ pub fn draw(
     viewport: Rect,
     bar: Rect,
     open: Option<usize>,
+    measurer: &mut dyn TextMeasurer,
     theme: &Palette,
 ) {
     scene.push_quad(bar, theme.window.title_bar_background, viewport);
@@ -409,7 +412,7 @@ pub fn draw(
         theme.window.title_bar_border,
         viewport,
     );
-    for (index, (label, rect)) in items(bar).into_iter().enumerate() {
+    for (index, (label, rect)) in items(bar, measurer).into_iter().enumerate() {
         if open == Some(index) {
             frame(
                 scene,
@@ -426,16 +429,16 @@ pub fn draw(
         scene.push_text(
             label.to_owned(),
             Rect::new(
-                rect.origin.x + 8.0,
-                rect.origin.y + 5.0,
-                rect.size.width - 8.0,
-                22.0,
+                rect.origin.x + TITLE_PADDING,
+                rect.origin.y + (rect.size.height - TITLE_LINE_HEIGHT) / 2.0,
+                rect.size.width - 2.0 * TITLE_PADDING,
+                TITLE_LINE_HEIGHT,
             ),
             TextStyle {
                 clip: viewport,
                 color: theme.window.title_bar_foreground,
-                font_size: 13.0,
-                line_height: 20.0,
+                font_size: TITLE_FONT,
+                line_height: TITLE_LINE_HEIGHT,
                 family: TextFamily::SansSerif,
             },
         );
@@ -478,7 +481,7 @@ pub fn draw_menu(
     measurer: &mut dyn TextMeasurer,
     theme: &Palette,
 ) {
-    let rect = menu_rect(bar, menu, viewport);
+    let rect = menu_rect(bar, menu, viewport, measurer);
     scene.push_overlay_quad(rect, theme.window.menu_background, viewport);
     // The menu has a line around it, the way VS Code's menu has.
     overlay_frame(scene, viewport, rect, theme.window.menu_border);
@@ -590,7 +593,7 @@ mod tests {
 
     #[test]
     fn the_bar_shows_the_titles_of_the_menus() {
-        let laid_out = items(bar());
+        let laid_out = items(bar(), &mut MonospaceMeasurer::new(8.0));
         assert_eq!(laid_out.len(), MENUS.len());
         for (index, (label, _)) in laid_out.iter().enumerate() {
             assert_eq!(*label, MENUS[index].title);
@@ -599,14 +602,19 @@ mod tests {
 
     #[test]
     fn the_titles_are_laid_out_left_to_right_and_can_be_hit() {
-        let laid_out = items(bar());
+        let laid_out = items(bar(), &mut MonospaceMeasurer::new(8.0));
         assert!(
             laid_out
                 .windows(2)
-                .all(|pair| pair[0].1.max_x() <= pair[1].1.origin.x)
+                .all(|pair| pair[0].1.max_x() == pair[1].1.origin.x)
         );
-        assert_eq!(index_at(bar(), Point { x: 20.0, y: 15.0 }), Some(0));
-        assert_eq!(index_at(bar(), Point { x: 790.0, y: 15.0 }), None);
+        let boundary = Point { x: laid_out[1].1.origin.x, y: 15.0 };
+        assert_eq!(
+            index_at(bar(), boundary, &mut MonospaceMeasurer::new(8.0)),
+            Some(1)
+        );
+        assert_eq!(index_at(bar(), Point { x: 20.0, y: 15.0 }, &mut MonospaceMeasurer::new(8.0)), Some(0));
+        assert_eq!(index_at(bar(), Point { x: 790.0, y: 15.0 }, &mut MonospaceMeasurer::new(8.0)), None);
     }
 
     #[test]
@@ -678,8 +686,8 @@ mod tests {
         let registry = default_registry();
         let context = Context::default();
         let menu = MenuState::open(1, &registry, &context);
-        let rect = menu_rect(bar(), &menu, viewport());
-        let title = items(bar()).get(1).expect("the title is there").1;
+        let rect = menu_rect(bar(), &menu, viewport(), &mut MonospaceMeasurer::new(8.0));
+        let title = items(bar(), &mut MonospaceMeasurer::new(8.0)).get(1).expect("the title is there").1;
         assert_eq!(rect.origin.x, title.origin.x);
         assert_eq!(rect.origin.y, bar().max_y());
     }
@@ -689,13 +697,13 @@ mod tests {
         let registry = default_registry();
         let context = Context::default();
         let menu = MenuState::open(1, &registry, &context);
-        let rect = menu_rect(bar(), &menu, viewport());
+        let rect = menu_rect(bar(), &menu, viewport(), &mut MonospaceMeasurer::new(8.0));
         // The first thing of the menu is under the top of the menu.
         let point = Point { x: rect.origin.x + 20.0, y: rect.origin.y + PADDING + 4.0 };
-        assert_eq!(hit(bar(), &menu, point, viewport()), Hit::Entry(0));
+        assert_eq!(hit(bar(), &menu, point, viewport(), &mut MonospaceMeasurer::new(8.0)), Hit::Entry(0));
         // A point that is not on the menu is not on the menu.
         let outside = Point { x: 700.0, y: 500.0 };
-        assert_eq!(hit(bar(), &menu, outside, viewport()), Hit::Outside);
+        assert_eq!(hit(bar(), &menu, outside, viewport(), &mut MonospaceMeasurer::new(8.0)), Hit::Outside);
     }
 
     #[test]
@@ -703,7 +711,7 @@ mod tests {
         let registry = default_registry();
         let context = Context::default();
         let menu = MenuState::open(1, &registry, &context);
-        let rect = menu_rect(bar(), &menu, viewport());
+        let rect = menu_rect(bar(), &menu, viewport(), &mut MonospaceMeasurer::new(8.0));
         // The edit menu has a line between the two groups of things.
         let separator = menu
             .items()
@@ -718,7 +726,7 @@ mod tests {
             y += if item.command.is_some() { ITEM_HEIGHT } else { SEPARATOR_HEIGHT };
         }
         let point = Point { x: rect.origin.x + 20.0, y: y + 1.0 };
-        assert_eq!(hit(bar(), &menu, point, viewport()), Hit::Separator);
+        assert_eq!(hit(bar(), &menu, point, viewport(), &mut MonospaceMeasurer::new(8.0)), Hit::Separator);
     }
 
     #[test]
@@ -747,7 +755,7 @@ mod tests {
         draw_menu(&mut scene, viewport(), bar(), &menu, &mut measurer, &theme());
 
         // The ground of the menu is drawn where the menu is.
-        let rect = menu_rect(bar(), &menu, viewport());
+        let rect = menu_rect(bar(), &menu, viewport(), &mut MonospaceMeasurer::new(8.0));
         assert!(
             scene.overlay_quads.iter().any(|quad| quad.bounds == rect),
             "the menu is drawn"

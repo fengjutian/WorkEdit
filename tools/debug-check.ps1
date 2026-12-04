@@ -674,12 +674,21 @@ try {
         # at the same place, and the stack is read again.
         $previous = Focus-Editor $handle
         Send-Key $VK_F10
-        Start-Sleep -Seconds 3
 
-        $steppedShot = Save-Window $handle $shotStepped
+        # The variables of the frame that is stopped in now are asked for
+        # again, and the adapter takes a moment to answer: the panel is
+        # looked at as often as the panel was looked at when the program
+        # stopped the first time, so that both are measured the same way.
+        $stepped = 0
+        for ($attempt = 1; $attempt -le 6; $attempt++) {
+            Start-Sleep -Seconds 3
+            $steppedShot = Save-Window $handle $shotStepped
+            $stepped = Count-In $steppedShot (To-Screen $variableX) (To-Screen $variableY) (To-Screen 500) (To-Screen 20) $VARIABLE_RGB 14
+            Write-Host "attempt ${attempt}: $stepped pixels of the variables after the step"
+            if ($stepped -gt 20) { break }
+            $steppedShot.Bitmap.Dispose()
+        }
         Write-Host "saved $shotStepped"
-        $stepped = Count-In $steppedShot (To-Screen $variableX) (To-Screen $variableY) (To-Screen 500) (To-Screen 20) $VARIABLE_RGB 14
-        Write-Host "pixels of the variables after the step: $stepped"
         Check 'the program stops again after a step' ($stepped -gt 20) "$stepped pixels of the variables"
 
         # Ctrl+Shift+E asks for an expression to be worked out, and what the

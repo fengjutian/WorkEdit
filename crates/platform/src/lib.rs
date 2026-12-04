@@ -538,6 +538,7 @@ pub struct NativeApplication {
     endpoint: Option<EndpointSettings>,
     /// Where the mouse is, in logical pixels.
     cursor: Option<Point>,
+    wheel_remainder: f32,
     window_focused: bool,
     sidebar_width: f32,
     agent_width: Option<f32>,
@@ -1471,6 +1472,7 @@ impl NativeApplication {
             status,
             endpoint: None,
             cursor: None,
+            wheel_remainder: 0.0,
             window_focused: true,
             sidebar_width: layout::SIDEBAR_WIDTH,
             agent_width: None,
@@ -6670,7 +6672,12 @@ impl NativeApplication {
             self.press_activity_bar(cursor, &layout);
             return;
         }
-        if let Some(index) = menu_bar::index_at(layout.menu_bar, cursor) {
+        if let Some(renderer) = self.renderer.as_mut()
+            && let Some(index) = menu_bar::index_at(
+                layout.menu_bar, cursor,
+                &mut RendererMeasurer::new(renderer, TextFamily::SansSerif),
+            )
+        {
             self.open_app_menu(index);
             return;
         }
@@ -7113,7 +7120,21 @@ impl NativeApplication {
     /// A positive delta means the wheel was turned away from the user, which
     /// shows the text above.
     fn scroll_body_by_wheel(&mut self, delta: f32) {
-        self.scroll_body(-(delta as isize));
+        let accumulated = self.wheel_remainder + delta;
+        let lines = accumulated.trunc();
+        self.wheel_remainder = accumulated - lines;
+        if lines != 0.0 {
+            self.scroll_body(-(lines as isize));
+        }
+    }
+
+    fn vertical_wheel_lines(&self, delta: MouseScrollDelta, scale_factor: f64) -> f32 {
+        match delta {
+            MouseScrollDelta::LineDelta(_, y) => y * 3.0,
+            MouseScrollDelta::PixelDelta(pixels) => {
+                (pixels.y / (scale_factor * f64::from(self.zoom.line_height()))) as f32
+            }
+        }
     }
 
     /// Handles the keys that drive the agent.
@@ -11999,7 +12020,14 @@ impl NativeApplication {
         let Some(menu) = self.app_menu.as_ref() else {
             return;
         };
-        match menu_bar::hit(layout.menu_bar, menu, cursor, viewport) {
+        let mut fallback = codeweaver_ui::MonospaceMeasurer::new(8.0);
+        let mut shaped = self.renderer.as_mut()
+            .map(|renderer| RendererMeasurer::new(renderer, TextFamily::SansSerif));
+        let measurer: &mut dyn codeweaver_ui::TextMeasurer = match shaped.as_mut() {
+            Some(shaped) => shaped,
+            None => &mut fallback,
+        };
+        match menu_bar::hit(layout.menu_bar, menu, cursor, viewport, measurer) {
             menu_bar::Hit::Entry(index) => {
                 let command = menu.items().get(index).and_then(|item| item.command);
                 self.app_menu = None;
@@ -12009,7 +12037,7 @@ impl NativeApplication {
             }
             menu_bar::Hit::Separator => {}
             menu_bar::Hit::Outside => {
-                match menu_bar::index_at(layout.menu_bar, cursor) {
+                match menu_bar::index_at(layout.menu_bar, cursor, measurer) {
                     Some(index) => self.open_app_menu(index),
                     None => self.app_menu = None,
                 }
@@ -14282,7 +14310,7 @@ impl ApplicationHandler for NativeApplication {
                     // The wheel with the control key held changes the size of
                     // the text instead of scrolling it.
                     let notches = match delta {
-                        MouseScrollDelta::LineDelta(lines, _) => lines,
+                        MouseScrollDelta::LineDelta(_, y) => y,
                         MouseScrollDelta::PixelDelta(pixels) => pixels.y as f32 / 40.0,
                     };
                     if notches != 0.0 {
@@ -14297,17 +14325,9 @@ impl ApplicationHandler for NativeApplication {
                     window.request_redraw();
                     return;
                 }
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(lines, _) => lines as isize,
-                    // The wheel that is turned sideways scrolls sideways; the
-                    // text is scrolled up and down, so the vertical part of
-                    // the movement is the one that counts.
-                    MouseScrollDelta::PixelDelta(pixels) => {
-                        (pixels.y / self.zoom.line_height() as f64) as isize
-                    }
-                };
-                if lines != 0 {
-                    self.scroll_body_by_wheel(lines as f32);
+                let lines = self.vertical_wheel_lines(delta, window.scale_factor());
+                if lines != 0.0 {
+                    self.scroll_body_by_wheel(lines);
                     window.request_redraw();
                 }
             }
@@ -15810,6 +15830,7 @@ fn build_scene(
         viewport,
         layout.menu_bar,
         chrome.app_menu.map(|menu| menu.index()),
+        &mut ui_measurer,
         theme,
     );
 
@@ -17348,65 +17369,52 @@ fn push_agent_panel(
 ) {
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
     let panel = layout.agent_panel;
-    let header_height = 76.0;
+    let header_height = sidebar::TITLE_HEIGHT;
     let composer_height = 104.0;
     let content = Rect::new(
         panel.origin.x + 16.0,
-        header_height + 16.0,
+        panel.origin.y + header_height + 16.0,
         (panel.size.width - 32.0).max(1.0),
         (panel.size.height - header_height - composer_height - 24.0).max(1.0),
     );
 
     scene.push_quad(panel, theme.window.side_bar_background, viewport);
     scene.push_quad(
-        Rect::new(panel.origin.x, 0.0, 1.0, panel.size.height),
+        Rect::new(panel.origin.x, panel.origin.y, 1.0, panel.size.height),
         theme.window.side_bar_border,
         viewport,
     );
 
-    // Keep the product name and connection state separate.  The previous
-    // single line became hard to scan and clipped quickly in a narrow panel.
+    let header = Rect::new(panel.origin.x, panel.origin.y, panel.size.width, header_height);
     scene.push_text(
-        "AI 助手".to_owned(),
+        "AI 对话".to_owned(),
         Rect::new(
             panel.origin.x + 16.0,
-            14.0,
+            header.origin.y + 6.0,
             (panel.size.width - 112.0).max(1.0),
-            24.0,
+            18.0,
         ),
         TextStyle {
-            clip: viewport,
+            clip: header,
             color: theme.window.text_strong,
-            font_size: 15.0,
-            line_height: 20.0,
-            family: TextFamily::SansSerif,
-        },
-    );
-    scene.push_text(
-        "CodeWeaver Agent".to_owned(),
-        Rect::new(panel.origin.x + 16.0, 38.0, (panel.size.width - 32.0).max(1.0), 20.0),
-        TextStyle {
-            clip: viewport,
-            color: theme.window.text_muted,
-            font_size: 11.0,
-            line_height: 18.0,
+            font_size: 12.0,
+            line_height: 16.0,
             family: TextFamily::SansSerif,
         },
     );
     let status = agent::session_summary(agent);
     let status_width = 64.0;
-    let status_box = Rect::new(panel.max_x() - status_width - 14.0, 15.0, status_width, 22.0);
-    scene.push_quad(status_box, theme.window.input_background, panel);
+    let status_box = Rect::new(panel.max_x() - status_width - 14.0, header.origin.y + 6.0, status_width, 18.0);
     scene.push_quad(
-        Rect::new(status_box.origin.x, status_box.origin.y, 2.0, status_box.size.height),
+        Rect::new(status_box.origin.x, status_box.origin.y + 6.0, 5.0, 5.0),
         if agent.is_some() { theme.window.success_foreground } else { theme.window.text_dim },
-        panel,
+        header,
     );
     scene.push_text(
         status,
-        Rect::new(status_box.origin.x + 9.0, status_box.origin.y + 2.0, status_box.size.width - 12.0, 18.0),
+        Rect::new(status_box.origin.x + 11.0, status_box.origin.y, status_box.size.width - 11.0, 18.0),
         TextStyle {
-            clip: status_box,
+            clip: header,
             color: if agent.is_some() { theme.window.text_soft } else { theme.window.text_muted },
             font_size: 10.5,
             line_height: 17.0,
@@ -17414,7 +17422,7 @@ fn push_agent_panel(
         },
     );
     scene.push_quad(
-        Rect::new(panel.origin.x, header_height - 1.0, panel.size.width, 1.0),
+        Rect::new(panel.origin.x, header.max_y() - 1.0, panel.size.width, 1.0),
         theme.window.side_bar_border,
         panel,
     );
@@ -17560,50 +17568,28 @@ fn push_agent_panel(
     } else {
         scroll_limit.set(0.0);
         scroll.set(None);
-        // A compact empty state explains the value of the panel and gives
-        // useful prompt ideas without pretending the examples are buttons.
-        let empty_top = content.origin.y + (content.size.height * 0.22).min(112.0);
+        let width = content.size.width.min(260.0);
+        let x = content.origin.x + (content.size.width - width) / 2.0;
+        let y = content.origin.y + ((content.size.height - 76.0) / 2.0).max(0.0);
         scene.push_text(
-            "✦".to_owned(),
-            Rect::new(content.origin.x, empty_top, content.size.width, 30.0),
-            TextStyle {
-                clip: content,
-                color: theme.window.accent_bright,
-                font_size: 22.0,
-                line_height: 26.0,
-                family: TextFamily::SansSerif,
-            },
-        );
-        scene.push_text(
-            "有什么可以帮你？".to_owned(),
-            Rect::new(content.origin.x, empty_top + 38.0, content.size.width, 26.0),
+            "开始新对话".to_owned(),
+            Rect::new(x, y, width, 28.0),
             TextStyle {
                 clip: content,
                 color: theme.window.text_strong,
-                font_size: 16.0,
-                line_height: 22.0,
+                font_size: 18.0,
+                line_height: 24.0,
                 family: TextFamily::SansSerif,
             },
         );
         scene.push_text(
-            "我可以结合当前项目回答问题、定位错误，\n也可以按你的要求修改代码。".to_owned(),
-            Rect::new(content.origin.x, empty_top + 70.0, content.size.width, 48.0),
+            "描述你想解决的问题，或指定要查看的文件。".to_owned(),
+            Rect::new(x, y + 34.0, width, 42.0),
             TextStyle {
                 clip: content,
                 color: theme.window.text_quiet,
                 font_size: 12.0,
                 line_height: 20.0,
-                family: TextFamily::SansSerif,
-            },
-        );
-        scene.push_text(
-            "试试这样问\n  解释当前文件的主要逻辑\n  帮我定位这个报错的原因\n  为选中的代码补充测试".to_owned(),
-            Rect::new(content.origin.x, empty_top + 136.0, content.size.width, 90.0),
-            TextStyle {
-                clip: content,
-                color: theme.window.text_muted,
-                font_size: 11.5,
-                line_height: 22.0,
                 family: TextFamily::SansSerif,
             },
         );
@@ -18105,9 +18091,12 @@ mod tests {
         let mut app = app_with_body("one\ntwo\nthree\nfour\n");
         // The wheel reports a negative delta when it is turned towards the
         // user.
-        app.scroll_body_by_wheel(-3.0);
+        let lines = app.vertical_wheel_lines(MouseScrollDelta::LineDelta(0.0, -1.0), 1.0);
+        app.scroll_body_by_wheel(lines);
         assert_eq!(app.view().view.first_line, 3);
-        app.scroll_body_by_wheel(2.0);
+        app.scroll_body_by_wheel(0.5);
+        assert_eq!(app.view().view.first_line, 3);
+        app.scroll_body_by_wheel(1.5);
         assert_eq!(app.view().view.first_line, 1);
     }
 
@@ -18260,7 +18249,7 @@ mod tests {
         // The first thing of the view menu is the command palette.
         app.open_app_menu(3);
         let menu = app.app_menu.as_ref().expect("the menu of the view is open");
-        let rect = menu_bar::menu_rect(layout.menu_bar, menu, viewport);
+        let rect = menu_bar::menu_rect(layout.menu_bar, menu, viewport, &mut MonospaceMeasurer::new(8.0));
         let point = Point { x: rect.origin.x + 20.0, y: rect.origin.y + 12.0 };
 
         app.press_app_menu(point, &layout, viewport);
@@ -21396,6 +21385,53 @@ mod tests {
         assert!(
             !app.panes[front_tab(&app.groups)].highlights.is_empty(),
             "the text is coloured"
+        );
+    }
+
+    /// The colour of a string has to reach the screen.
+    ///
+    /// A check that counts the pixels of a string counts them on the window:
+    /// if the string is not drawn in the colour of a string, the check finds
+    /// nothing and cannot say what went wrong. This is the place where that
+    /// is settled, without a window.
+    #[test]
+    fn the_string_of_the_file_is_drawn_in_the_colour_of_a_string() {
+        let directory = scratch_dir("string-colour");
+        let file = directory.join("file.rs");
+        fs::write(&file, "fn main() {\n    let name = \"greeting\";\n}\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file)).expect("the application starts");
+        app_with_layout(&mut app);
+        assert!(wait_for_syntax(&mut app), "the highlighter answers");
+
+        let string = app.theme.palette.text.string;
+        let pane = &app.panes[front_tab(&app.groups)];
+        let mut scene = FrameScene::default();
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        pane.view.draw(
+            &mut scene,
+            &pane.editor,
+            "",
+            Rect::new(0.0, 0.0, 1000.0, 200.0),
+            BodyOverlay {
+                find: FindOverlay {
+                    bar: None,
+                    matches: &[],
+                    current: None,
+                },
+                highlights: &pane.highlights,
+                marks: &[],
+                annotations: &[],
+                occurrences: &[],
+                bracket: None,
+            },
+            &mut measurer,
+            &app.theme.palette,
+        );
+
+        assert!(
+            scene.glyph_runs.iter().any(|run| run.color == string),
+            "the string is drawn in the colour of a string"
         );
     }
 

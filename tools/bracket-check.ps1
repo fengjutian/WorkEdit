@@ -106,7 +106,8 @@ $SWP_SHOWWINDOW = 0x0040
 
 # The virtual keys the check presses.
 $VK_DOWN = 0x28
-$VK_RIGHT = 0x27
+$VK_LEFT = 0x25
+$VK_END = 0x23
 $VK_HOME = 0x24
 
 # The colours the check looks for.
@@ -393,10 +394,14 @@ try {
             ($inkBefore -gt 50) `
             "$inkBefore pixels of ink in the body"
 
-        # The caret goes next to the bracket of the call: one line down, and
-        # then to the right until it stands behind the "(".
+        # The caret goes next to the bracket of the call: one line down, to
+        # the end of the line, and then one step back, so that it stands
+        # behind the ")" that closes the call. The steps are named and not
+        # counted: how wide a character is, is not something the check
+        # should have to know.
         Send-Key $VK_DOWN
-        for ($i = 0; $i -lt 24; $i++) { Send-Key $VK_RIGHT }
+        Send-Key $VK_END
+        Send-Key $VK_LEFT
         Start-Sleep -Seconds 2
         Focus-Editor $handle
         $matched = Save-Window $handle $shotMatched
