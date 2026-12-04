@@ -324,7 +324,10 @@ function Focus-Editor([IntPtr]$handle) {
     [Win32]::AttachThreadInput($mine, $other, $false) | Out-Null
     Start-Sleep -Milliseconds 400
     $now = [Win32]::GetForegroundWindow()
-    Write-Output "the editor has the focus: $($now -eq $handle)"
+    # The message goes to the host and not to the output: the output is what
+    # the caller takes as the result, and a message in it makes the result
+    # an array instead of the window that was in front.
+    Write-Host "the editor has the focus: $($now -eq $handle)"
     return $before
 }
 

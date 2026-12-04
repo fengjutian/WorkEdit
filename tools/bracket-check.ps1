@@ -161,6 +161,12 @@ Write-Output "the settings of the user: $(Join-Path $appData 'CodeWeaver\setting
 # The project of the check: a manifest of its own, and a file with a call in
 # it. The bracket of the call is far away from the one that opens it, so the
 # block of colour can be told apart from the text around it.
+#
+# The line of the call ends with the bracket that closes it. The check puts
+# the caret at the end of that line with the end key, and the caret is then
+# right behind the bracket. A key that is not delivered would leave the caret
+# somewhere else, and the check would say that the editor does not draw the
+# block of the bracket.
 if (Test-Path $project) { Remove-Item -Recurse -Force $project }
 New-Item -ItemType Directory -Force -Path $project | Out-Null
 [System.IO.File]::WriteAllText(
@@ -169,7 +175,7 @@ New-Item -ItemType Directory -Force -Path $project | Out-Null
     (New-Object System.Text.UTF8Encoding($false)))
 [System.IO.File]::WriteAllText(
     $source,
-    "fn main() {`n    let value = compute(first_argument, second_argument);`n}`n",
+    "fn main() {`n    let value = compute(`n        first_argument, second_argument)`n}`n",
     (New-Object System.Text.UTF8Encoding($false)))
 Write-Output "the file with the call: $source"
 
@@ -418,14 +424,13 @@ try {
             ($inkBefore -gt 50) `
             "$inkBefore pixels of ink in the body"
 
-        # The caret goes next to the bracket of the call: one line down, to
-        # the end of the line, and then one step back, so that it stands
-        # behind the ")" that closes the call. The steps are named and not
-        # counted: how wide a character is, is not something the check
-        # should have to know.
+        # The caret goes next to the bracket of the call: two lines down, to
+        # the line that ends with the bracket, and then to the end of it. The
+        # steps are named and not counted: how wide a character is, is not
+        # something the check should have to know.
+        Send-Key $VK_DOWN
         Send-Key $VK_DOWN
         Send-Key $VK_END
-        Send-Key $VK_LEFT
         Start-Sleep -Seconds 2
         Focus-Editor $handle
         $matched = Save-Window $handle $shotMatched

@@ -283,6 +283,17 @@ impl SymbolPanel {
             return false;
         };
         self.running = false;
+        // The index of the panel may know less than the symbols that are
+        // already there: the server knows the symbols of the file that is
+        // open, the index knows the ones of the whole project. An index that
+        // found nothing does not throw away the symbols that are already
+        // there: the person who wrote a name would see the list empty, and
+        // the symbol they are looking for would be gone.
+        if index.entries.is_empty() && !self.index.entries.is_empty() {
+            self.look_again();
+            self.status = "没有找到别的符号".to_owned();
+            return true;
+        }
         self.index = index;
         self.look_again();
         self.status = if self.index.truncated {

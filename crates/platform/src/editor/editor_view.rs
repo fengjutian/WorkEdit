@@ -599,6 +599,28 @@ impl EditorView {
         // the text that is there now, or they are about a text that is gone.
         let semantic = self.semantic_tokens_of(editor.buffer());
 
+        // The line the caret is on is a little lighter than the rest: the
+        // eye finds where it is without hunting for the caret.
+        //
+        // It is drawn **under** everything else. The selection of the text
+        // and the block of the bracket that matches are on the line of the
+        // caret, and a line that is painted over them hides both: the
+        // person who selects a word sees nothing, and the bracket that goes
+        // with the one next to the caret is not there either.
+        let caret_row = self.layout.row_of(self.position(editor.caret().0));
+        if let Some(line) = caret_row.and_then(|row| self.layout.lines.get(row)) {
+            scene.push_quad(
+                Rect::new(
+                    body.origin.x,
+                    body.origin.y + line.y,
+                    body.size.width,
+                    line_height,
+                ),
+                theme.window.editor_line_highlight_background,
+                clip,
+            );
+        }
+
         for (index, range) in find.matches.iter().enumerate() {
             let color = if Some(index) == find.current {
                 theme.window.editor_find_match_highlight_background
@@ -726,23 +748,6 @@ impl EditorView {
         }
 
         let caret = editor.caret().0;
-
-        // The line the caret is on is a little lighter than the rest: the
-        // eye finds where it is without hunting for the caret.
-        let caret_row = self.layout.row_of(self.position(caret));
-        if let Some(line) = caret_row.and_then(|row| self.layout.lines.get(row))
-        {
-            scene.push_quad(
-                Rect::new(
-                    body.origin.x,
-                    body.origin.y + line.y,
-                    body.size.width,
-                    line_height,
-                ),
-                theme.window.editor_line_highlight_background,
-                clip,
-            );
-        }
 
         // The indentation of every line is shown as a quiet line, one for
         // each step of four spaces: the eye counts them instead of counting
@@ -1427,6 +1432,42 @@ mod tests {
             .filter(|quad| quad.color == theme().window.editor_selection_background)
             .count();
         assert_eq!(selections, 2, "both selections must be drawn");
+    }
+
+    #[test]
+    fn the_selection_is_drawn_over_the_line_the_caret_is_on() {
+        // The line of the caret is a little lighter than the rest. When that
+        // line is painted over the selection, the selection of the text is
+        // not there any more: the person who selects a word sees nothing.
+        let (view, mut editor) = view_of("abc\ndef\n");
+        editor.select_range(TextOffset(0), TextOffset(2));
+
+        let mut scene = FrameScene::default();
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        view.draw(
+            &mut scene,
+            &editor,
+            "",
+            Rect::new(0.0, 0.0, 1000.0, 200.0),
+            no_overlay(&[]),
+            &mut measurer,
+            &theme(),
+        );
+
+        let lit = scene
+            .quads
+            .iter()
+            .position(|quad| quad.color == theme().window.editor_line_highlight_background);
+        let selection = scene
+            .quads
+            .iter()
+            .position(|quad| quad.color == theme().window.editor_selection_background);
+        assert!(lit.is_some(), "the line of the caret is lit");
+        assert!(selection.is_some(), "the selection is drawn");
+        assert!(
+            selection.unwrap() > lit.unwrap(),
+            "the selection is drawn over the line of the caret"
+        );
     }
 
     #[test]

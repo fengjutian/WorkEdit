@@ -345,6 +345,9 @@ function Get-WindowPlaces($layout, $shot) {
         # The status bar is at the bottom of the window.
         StatusTop = Get-Number $layout 'statusBarTop'
         StatusHeight = Get-Number $layout 'statusBarHeight'
+        # The width of the client area: the text of the bar at the bottom is
+        # measured over the whole of it.
+        ClientWidth = Get-Number $layout 'clientWidth'
     }
 }
 
