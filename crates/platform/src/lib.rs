@@ -5221,6 +5221,12 @@ impl NativeApplication {
             self.run_the_command_of_the_side_bar(&command);
             return;
         }
+        if self.sidebar.section == Section::Builtin(Activity::Search)
+            && let Some(search) = self.search.as_mut()
+            && search.press_sidebar_field(content, point)
+        {
+            return;
+        }
         let rows = self.sidebar_rows(content);
         let Some(row) = sidebar::hit(&rows, point) else {
             if content.contains(point) && self.sidebar.section == Section::Builtin(Activity::Files) {
@@ -9354,13 +9360,9 @@ impl NativeApplication {
                     None => panel,
                 };
                 let mut rows = Vec::new();
-                if let Some(search) = self.search.as_ref() {
+                if let Some(search) = self.search.as_ref().filter(|search| !search.needle().is_empty()) {
                     rows.push(sidebar::Row {
-                        title: if search.needle().is_empty() {
-                            "搜索…".to_owned()
-                        } else {
-                            format!("搜索：{}", search.needle())
-                        },
+                        title: format!("搜索：{}", search.needle()),
                         detail: search.status().to_owned(),
                         depth: 0,
                         directory: false,
@@ -9369,7 +9371,7 @@ impl NativeApplication {
                         rect: Rect::new(0.0, 0.0, 0.0, 0.0),
                     });
                 }
-                if self.search_hits.is_empty() && rows.is_empty() {
+                if self.search.is_none() && self.search_hits.is_empty() {
                     if self.the_roots_to_search().is_empty() {
                         let mut row = sidebar::Row::text("打开文件夹以搜索", "");
                         row.action = SideBarAction::RunCommand("workspace.openFolder".to_owned());
@@ -13949,6 +13951,15 @@ impl ApplicationHandler for NativeApplication {
         {
             self.ask_the_windows_to_be_drawn();
         }
+        // The highlighter works on a thread of its own too: the colours of
+        // the text and the bracket that goes with the one next to the caret
+        // are its answer. The window has to wake up to hear it: without
+        // this, the answer waits in its channel until something else asks
+        // for a picture, and the text stays plain until then.
+        if self.pump_syntax()
+        {
+            self.ask_the_windows_to_be_drawn();
+        }
         // The events are written to the file once in a while, so that a
         // person who is busy typing does not make the editor write to the
         // disk over and over.
@@ -18014,6 +18025,8 @@ mod tests {
     fn the_side_bar_of_the_search_leaves_room_for_the_boxes() {
         let mut app = app_with_search();
         let content = Rect::new(0.0, 28.0, 220.0, 600.0);
+        assert!(app.sidebar_rows(content).is_empty());
+        app.search.as_mut().unwrap().type_text("needle");
         let rows = app.sidebar_rows(content);
         assert!(!rows.is_empty(), "the side bar has something in it");
         // The box the text is looked for in stands at the top of the side bar,
@@ -18041,6 +18054,10 @@ mod tests {
         assert!(room > 40.0, "there are two boxes");
 
         let content = Rect::new(0.0, 28.0, 220.0, 600.0);
+        app.press_the_side_bar(Point { x: 24.0, y: content.origin.y + room - 14.0 }, content, &[]);
+        assert_eq!(app.search.as_ref().unwrap().focus(), search::SearchFocus::Replace);
+        app.press_the_side_bar(Point { x: 24.0, y: content.origin.y + 14.0 }, content, &[]);
+        app.search.as_mut().unwrap().type_text("needle");
         let rows = app.sidebar_rows(content);
         assert!(
             rows[0].rect.origin.y >= content.origin.y + room,

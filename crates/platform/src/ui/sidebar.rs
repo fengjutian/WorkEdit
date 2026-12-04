@@ -134,6 +134,7 @@ fn title_icon(command: &str) -> Option<icons::Icon> {
         "explorer.newFolder" => Some(icons::Icon::NewFolder),
         "explorer.refresh" => Some(icons::Icon::Refresh),
         "explorer.collapseAll" => Some(icons::Icon::CollapseAll),
+        "search.replaceInFiles" => Some(icons::Icon::Replace),
         MORE_COMMAND => Some(icons::Icon::Ellipsis),
         _ => None,
     }

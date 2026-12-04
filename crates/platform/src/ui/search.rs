@@ -14,7 +14,7 @@ use std::{
     sync::mpsc::{channel, Receiver},
 };
 
-use codeweaver_render::{FrameScene, Rect, Size, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Point, Rect, Size, TextFamily, TextStyle};
 use codeweaver_ui::TextMeasurer;
 use codeweaver_workspace::search::{search_worktree, SearchHit, SearchOptions, SearchResults};
 use codeweaver_workspace::worktree::Worktree;
@@ -600,12 +600,34 @@ pub fn draw_background(scene: &mut FrameScene, viewport: Rect, theme: &Palette) 
 ///
 /// The box the text is looked for in is always there; the box the replacement
 /// is written in is there when the panel replaces as well as finds.
+const SIDEBAR_FIELD_HEIGHT: f32 = 28.0;
+const SIDEBAR_FIELD_INSET: f32 = 8.0;
+
 pub fn sidebar_boxes_height(panel: &SearchPanel) -> f32 {
-    if panel.is_replacing() {
-        BOX_HEIGHT + BOX_GAP + BOX_HEIGHT
-    } else {
-        BOX_HEIGHT
+    2.0 * SIDEBAR_FIELD_INSET + SIDEBAR_FIELD_HEIGHT
+        + if panel.is_replacing() { BOX_GAP + SIDEBAR_FIELD_HEIGHT } else { 0.0 }
+}
+
+impl SearchPanel {
+    pub fn press_sidebar_field(&mut self, area: Rect, point: Point) -> bool {
+        let focus = sidebar_fields(self, area)
+            .find(|(_, _, bounds)| bounds.contains(point))
+            .map(|(focus, _, _)| focus);
+        let Some(focus) = focus else { return false; };
+        self.focus = focus;
+        true
     }
+}
+
+fn sidebar_fields(panel: &SearchPanel, area: Rect) -> impl Iterator<Item = (SearchFocus, &str, Rect)> {
+    let width = (area.size.width - 2.0 * SIDEBAR_FIELD_INSET).max(1.0);
+    let x = area.origin.x + SIDEBAR_FIELD_INSET;
+    let y = area.origin.y + SIDEBAR_FIELD_INSET;
+    [
+        (SearchFocus::Input, panel.needle(), Rect::new(x, y, width, SIDEBAR_FIELD_HEIGHT)),
+        (SearchFocus::Replace, panel.replacement(),
+            Rect::new(x, y + SIDEBAR_FIELD_HEIGHT + BOX_GAP, width, SIDEBAR_FIELD_HEIGHT)),
+    ].into_iter().take(if panel.is_replacing() { 2 } else { 1 })
 }
 
 /// Draws the boxes of the search at the top of the side bar.
@@ -622,33 +644,36 @@ pub fn draw_sidebar_boxes(
     measurer: &mut dyn TextMeasurer,
     theme: &Palette,
 ) {
-    let width = (area.size.width - 16.0).max(1.0);
-    let left = area.origin.x + 8.0;
-    draw_box(
-        scene,
-        viewport,
-        Rect::new(left, area.origin.y, width, BOX_HEIGHT),
-        BoxText {
-            label: &panel.field().title(),
-            text: panel.needle(),
-            focused: panel.focus() == SearchFocus::Input,
-        },
-        measurer,
-        theme,
-    );
-    if panel.is_replacing() {
-        draw_box(
-            scene,
-            viewport,
-            Rect::new(left, area.origin.y + BOX_HEIGHT + BOX_GAP, width, BOX_HEIGHT),
-            BoxText {
-                label: &panel.replace_field().title(),
-                text: panel.replacement(),
-                focused: panel.focus() == SearchFocus::Replace,
+    let Some(clip) = area.intersection(viewport) else { return; };
+    for (focus, text, bounds) in sidebar_fields(panel, area) {
+        let focused = panel.focus() == focus;
+        let border = if focused { theme.window.focus_border } else { theme.window.input_border };
+        scene.push_quad(bounds, border, clip);
+        scene.push_quad(Rect::new(
+            bounds.origin.x + 1.0, bounds.origin.y + 1.0,
+            (bounds.size.width - 2.0).max(0.0), bounds.size.height - 2.0,
+        ), theme.window.input_background, clip);
+        let field = Rect::new(bounds.origin.x + 8.0, bounds.origin.y + 5.0,
+            (bounds.size.width - 16.0).max(0.0), 18.0);
+        let Some(field_clip) = field.intersection(clip) else { continue; };
+        let placeholder = if focus == SearchFocus::Input { "搜索项目" } else { "替换为" };
+        let advance = measurer.measure(text, 13.0).width;
+        let offset = (advance + 1.0 - field.size.width).max(0.0);
+        scene.push_text(
+            if text.is_empty() { placeholder } else { text },
+            Rect::new(field.origin.x - offset, field.origin.y, field.size.width + offset, 18.0),
+            TextStyle {
+                clip: field_clip,
+                color: if text.is_empty() { theme.window.input_placeholder_foreground } else { theme.window.input_foreground },
+                font_size: 13.0,
+                line_height: 18.0,
+                family: TextFamily::SansSerif,
             },
-            measurer,
-            theme,
         );
+        if focused {
+            scene.push_quad(Rect::new(field.origin.x + advance - offset, field.origin.y, 1.0, 18.0),
+                theme.window.editor_cursor_foreground, field_clip);
+        }
     }
 }
 
@@ -1112,9 +1137,9 @@ mod tests {
         assert!(
             scene.quads
                 .iter()
-                .any(|quad| quad.bounds.origin.y == area.origin.y
-                    && quad.bounds.size.height == BOX_HEIGHT),
-            "the box stands at the top of the side bar"
+                .any(|quad| quad.bounds.origin.y == area.origin.y + SIDEBAR_FIELD_INSET
+                    && quad.bounds.size.height == SIDEBAR_FIELD_HEIGHT),
+            "the field is inset from the top of the side bar"
         );
         // The text that is looked for, and the text that replaces it, are
         // both written down.

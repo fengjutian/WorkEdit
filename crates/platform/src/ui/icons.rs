@@ -65,6 +65,7 @@ pub enum Icon {
     Refresh,
     CollapseAll,
     Ellipsis,
+    Replace,
 }
 
 impl Icon {
@@ -98,6 +99,7 @@ impl Icon {
             Icon::Refresh => '\u{eb37}',
             Icon::CollapseAll => '\u{eac5}',
             Icon::Ellipsis => '\u{ea7c}',
+            Icon::Replace => '\u{eb3d}',
         }
     }
 
@@ -127,6 +129,7 @@ impl Icon {
             Icon::Refresh => "refresh",
             Icon::CollapseAll => "collapse-all",
             Icon::Ellipsis => "ellipsis",
+            Icon::Replace => "replace",
         }
     }
 }
@@ -160,7 +163,7 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, rect: Rect, icon: Icon, colo
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 23] = [
+    const ALL: [Icon; 24] = [
         Icon::Files,
         Icon::Search,
         Icon::SourceControl,
@@ -184,6 +187,7 @@ mod tests {
         Icon::Refresh,
         Icon::CollapseAll,
         Icon::Ellipsis,
+        Icon::Replace,
     ];
 
     #[test]
