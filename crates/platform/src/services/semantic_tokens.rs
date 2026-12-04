@@ -211,18 +211,21 @@ mod tests {
     #[test]
     fn a_token_on_another_line_is_measured_from_the_start_of_that_line() {
         let buffer = Buffer::new("fn main() {\n    let x = 1;\n}\n");
-        // The second token is on the second line, four characters to the right.
+        // The second token is on the second line, four characters to the
+        // right: that is the `l` of `let`, which is twelve bytes into the
+        // document.
         let tokens = decode(&buffer, &legend(), &[0, 3, 4, 2, 0, 1, 4, 1, 3, 0]);
         assert_eq!(tokens.len(), 2);
-        assert_eq!(tokens[1].range, 20..21);
+        assert_eq!(tokens[1].range, 16..17);
         assert_eq!(tokens[1].kind, HighlightKind::Variable);
     }
 
     #[test]
     fn a_token_of_a_kind_the_editor_does_not_know_is_left_out() {
         let buffer = Buffer::new("let x = 1;\n");
-        // The kind is the fifth of the legend, which the editor does not know.
-        let tokens = decode(&buffer, &legend(), &[0, 4, 1, 4, 0]);
+        // The kind is the tenth of the legend, and the legend does not have
+        // a tenth kind.
+        let tokens = decode(&buffer, &legend(), &[0, 4, 1, 9, 0]);
         assert!(tokens.is_empty());
     }
 

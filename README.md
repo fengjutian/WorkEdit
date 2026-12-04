@@ -30,6 +30,11 @@ GPUI 的单向状态更新、帧调度和组件化思想，但不依赖 GPUI，�
 - 自动保存：`files.autoSave` 可以选 `afterDelay`（停手一会儿）、`onFocusChange`
   （键盘离开编辑器）或 `onWindowChange`（窗口失去焦点）；
 - 崩溃恢复：没保存的文件每 5 秒留一份备份，编辑器再次启动时放回编辑器；
+- 语言服务器的语义 token（`textDocument/semanticTokens/full`）、签名提示
+  （`textDocument/signatureHelp`）和代码透镜（`textDocument/codeLens`）；
+- 扩展市场：设置里写 `extensions.marketplaces`，安装框里写扩展的 id 就能装；
+- 窗口级回归：`tools/run-window-regression.ps1` 串行跑 `tools/` 下的检查，
+  GitHub Actions 里手动触发（`.github/workflows/window-regression.yml`）；
 - `app -> platform -> render` 的单向依赖边界。
 
 当前窗口是完整的工作台：文件树、标签页与分栏、查找替换、全局搜索、命令面板、
@@ -66,6 +71,7 @@ cargo run
 | `Ctrl+.` | 取消当前轮次 |
 | `Ctrl+Alt+A` | 允许待审批的工具调用 |
 | `Ctrl+Alt+N` | 拒绝待审批的工具调用 |
+| `Ctrl+Shift+Space` | 显示光标所在调用的签名提示 |
 
 会话的工作目录是**当前文件所在目录**，所以 Agent 拿到的是用户正在看的那个文件。
 
@@ -106,6 +112,38 @@ cargo run
 cargo run -p codeweaver-platform --example agent_end_to_end
 cargo run -p codeweaver-platform --example file_agent_check
 ```
+
+## 扩展市场
+
+扩展的清单与能用的能力冻结在 [`docs/EXTENSION_API.md`](docs/EXTENSION_API.md)，
+清单的形状在 [`schemas/extension.schema.json`](schemas/extension.schema.json)。
+
+市场是**一个索引文件**：本地路径或 HTTP(S) 地址都行，里面写着有哪些扩展
+可以装。在 `settings.json` 里写下来：
+
+```json
+{
+    "extensions.marketplaces": [
+        "https://example.org/mobius-extensions.json"
+    ]
+}
+```
+
+之后 `Ctrl+Alt+E` 打开安装框：写扩展的 **id**（比如 `publisher.name`）就从市场里装，
+写**文件夹或 zip 包的路径**就是本地安装。装好的扩展会记住自己是从哪个市场来的。
+
+## 窗口级回归
+
+`tools/` 下有 31 个检查，每个都在真窗口里做一件事。串行跑它们的是：
+
+```powershell
+powershell -File tools\run-window-regression.ps1                 # 27 个要桌面的检查
+powershell -File tools\run-window-regression.ps1 -Group external # 不抢桌面的那 4 个
+```
+
+**要桌面的检查会抢前台、注入按键、杀进程**，所以本地跑之前先想清楚；
+GitHub Actions 里有一个手动触发的工作流（`.github/workflows/window-regression.yml`）
+来跑这一组，报告落在 `.dev-logs/regression/`。
 
 ## 运行
 

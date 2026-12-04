@@ -145,7 +145,10 @@ foreach ($check in $selected) {
         continue
     }
     $watch.Stop()
+    # The exit code is only there once the process is really done.
+    $process.WaitForExit()
     $code = $process.ExitCode
+    if ($null -eq $code) { $code = -1 }
     $verdict = if ($code -eq 0) { 'passed' } else { 'failed' }
     $results += [pscustomobject]@{
         name = $name; group = $Group; result = $verdict

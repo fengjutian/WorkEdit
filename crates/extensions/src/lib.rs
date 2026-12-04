@@ -3,8 +3,14 @@
 //!
 //! This crate is the **bookkeeping** of the extension ecosystem, not the
 //! running of it: it reads `extension.json`, finds the folders that hold
-//! extensions, and remembers which ones the person switched off. Starting an
+//! extensions, and remembers which ones the person switched off and which
+//! market each one came from. It also reads a **market** — a list of
+//! extensions that may be installed — and installs from it. Starting an
 //! extension's program is a later step, and it is not in this crate.
+//!
+//! The rules that are **frozen** — the version of the API, the version
+//! ranges, the capabilities — are in [`compat`], and they are written down in
+//! `docs/EXTENSION_API.md`.
 //!
 //! Nothing here knows about a window: the files and folders are handed in, so
 //! that every rule can be read and tested without an editor.
