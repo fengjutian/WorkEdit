@@ -47,5 +47,5 @@ pub use registry::{
     parse as parse_registry,
 };
 pub use store::{
-    Loaded as LoadedStore, Store, read as read_store, user_path, write as write_store,
+    Loaded as LoadedStore, Store, forget_source, read as read_store, user_path, write as write_store,
 };

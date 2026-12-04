@@ -3136,9 +3136,18 @@ impl NativeApplication {
         match extension_host::remove_from(&installed, &folder) {
             Ok(()) => {
                 let place = installed.folder.display().to_string();
+                // The record of the market an extension came from belongs to
+                // the extension: when it is taken away, the record goes with
+                // it, or the market keeps a name that is not there any more.
+                let mut note = String::new();
+                if let Some(path) = self.extension_store_path.clone()
+                    && let Err(said) = extensions::forget_source(&path, id)
+                {
+                    note = format!("；但它的来源没有清掉：{said}");
+                }
                 self.reload_the_extensions();
                 self.status = Some(format!(
-                    "扩展 {id} 卸掉了：{place}{}",
+                    "扩展 {id} 卸掉了：{place}{}{note}",
                     self.extension_host_note()
                 ));
             }
@@ -22531,6 +22540,35 @@ mod tests {
         assert!(
             app.commands.get("my-tool.go").is_none(),
             "its command is gone with it"
+        );
+    }
+
+    #[test]
+    fn the_market_an_extension_came_from_is_forgotten_when_it_is_taken_away() {
+        let source = an_extension_to_install("forget-source");
+        let (mut app, _folder) = an_editor_with_its_own_extension_folder("extension-uninstall-source");
+        assert!(app.install_the_extension(&source.display().to_string()));
+        let store_path = app
+            .extension_store_path
+            .clone()
+            .expect("the switches have a place");
+
+        // The extension is written down as coming from a market.
+        let mut store = extensions::read_store(&store_path).store;
+        store.record_source("my-tool", "https://example.org/index.json");
+        extensions::write_store(&store_path, &store).expect("the store is written");
+
+        assert!(app.run_named_command("extension.uninstall"));
+        app.handle_extension_box_key(&named(NamedKey::Enter), None);
+        app.handle_extension_box_key(&named(NamedKey::Enter), None);
+        assert!(app.extensions.is_empty(), "the extension is gone");
+
+        let loaded = extensions::read_store(&store_path);
+        assert!(loaded.errors.is_empty(), "got {:?}", loaded.errors);
+        assert_eq!(
+            loaded.store.source_of("my-tool"),
+            None,
+            "the market of an extension that is not there any more is not left behind"
         );
     }
 

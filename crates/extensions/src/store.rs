@@ -76,6 +76,16 @@ impl Store {
         self.sources.get(id).map(String::as_str)
     }
 
+    /// Forgets the market an extension came from, and says whether that
+    /// changed anything.
+    ///
+    /// The record of a source belongs to the extension: when the extension is
+    /// taken away, the record of where it came from goes with it. A record
+    /// that is left behind names a market that has nothing in it any more.
+    pub fn forget_source(&mut self, id: &str) -> bool {
+        self.sources.remove(id).is_some()
+    }
+
     /// The markets the installed extensions came from.
     ///
     /// The same market twice is said once: the question is "which markets are
@@ -210,6 +220,28 @@ pub fn write(path: &Path, store: &Store) -> Result<(), String> {
     std::fs::write(path, text).map_err(|error| format!("{} 写不进去：{error}", path.display()))
 }
 
+/// Takes the market an extension came from out of the file of the user.
+///
+/// It says whether that changed anything: an extension that was never
+/// recorded, or was put there by hand, is left alone.
+///
+/// A file that cannot be read is **not** written over. The switches in it
+/// belong to the person, and a file that says something wrong is worth
+/// keeping as it is until the person has looked at it.
+pub fn forget_source(path: &Path, id: &str) -> Result<bool, String> {
+    let loaded = read(path);
+    if !loaded.errors.is_empty() {
+        return Err(loaded.errors.join("；"));
+    }
+    if !loaded.store.sources.contains_key(id) {
+        return Ok(false);
+    }
+    let mut store = loaded.store;
+    let forgotten = store.forget_source(id);
+    write(path, &store)?;
+    Ok(forgotten)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +296,70 @@ mod tests {
         assert!(store.enable("one"));
         assert!(!store.enable("one"));
         assert!(!store.is_disabled("one"));
+    }
+
+    #[test]
+    fn the_market_an_extension_came_from_is_forgotten() {
+        let folder = scratch_dir("extensions-store-forget");
+        let path = folder.join(FILE_NAME);
+        let mut store = Store::default();
+        store.disable("one");
+        store.record_source("one", "https://example.org/index.json");
+        store.record_source("two", "https://example.org/index.json");
+        write(&path, &store).expect("the file is written");
+
+        assert!(
+            forget_source(&path, "one").expect("the source is forgotten"),
+            "the record was there"
+        );
+        let loaded = read(&path);
+        assert!(loaded.errors.is_empty(), "got {:?}", loaded.errors);
+        assert_eq!(loaded.store.source_of("one"), None);
+        assert_eq!(
+            loaded.store.source_of("two"),
+            Some("https://example.org/index.json"),
+            "the other extension keeps its market"
+        );
+        assert!(
+            loaded.store.is_disabled("one"),
+            "the switch of the user is still there"
+        );
+    }
+
+    #[test]
+    fn an_extension_that_was_never_recorded_changes_nothing() {
+        let folder = scratch_dir("extensions-store-forget-missing");
+        let path = folder.join(FILE_NAME);
+        let mut store = Store::default();
+        store.record_source("two", "https://example.org/index.json");
+        write(&path, &store).expect("the file is written");
+        let before = std::fs::read_to_string(&path).expect("the file is there");
+
+        assert!(
+            !forget_source(&path, "one").expect("there is nothing to forget"),
+            "nothing changed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("the file is there"),
+            before,
+            "the file is the same"
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written_over() {
+        let folder = scratch_dir("extensions-store-forget-broken");
+        let path = folder.join(FILE_NAME);
+        std::fs::write(&path, "{ not json").expect("the file is written");
+
+        assert!(
+            forget_source(&path, "one").is_err(),
+            "the file is left as it is"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("the file is there"),
+            "{ not json",
+            "the text of the file is the same"
+        );
     }
 }
