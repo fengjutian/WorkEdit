@@ -58,6 +58,7 @@ function Get-Places($Layout) {
         GutterWidth = [double]$Layout.gutterWidth
         StatusBarTop = [double]$Layout.statusBarTop
         StatusBarHeight = [double]$Layout.statusBarHeight
+        BottomHeight = [double]$Layout.bottomHeight
         SidebarLeft = [double]$Layout.sidebar.x
         SidebarWidth = [double]$Layout.sidebarWidth
         ActivityBarWidth = [double]$Layout.activityBarWidth
@@ -78,4 +79,26 @@ function Get-Places($Layout) {
         $places.MinimapHeight = [double]$Layout.minimap.height
     }
     return $places
+}
+
+# The places of every column of the window, in the pixels of the window.
+#
+# A window that is split has a column of its own for every part: its own strip
+# of tabs, its own row that says where the file is, its own line numbers, its
+# own text. A check that clicks in the text of the second column has to know
+# where that column is, and it must not work it out from the first one.
+function Get-Columns($Layout) {
+    $columns = @()
+    foreach ($column in @($Layout.columns)) {
+        $columns += [pscustomobject]@{
+            index = $columns.Count
+            column = $column.column
+            tabBar = $column.tabBar
+            breadcrumbs = $column.breadcrumbs
+            gutter = $column.gutter
+            body = $column.body
+            minimap = $column.minimap
+        }
+    }
+    return $columns
 }

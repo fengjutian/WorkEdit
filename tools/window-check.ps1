@@ -24,6 +24,17 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong: the
+# menu bar is thirty pixels tall in the editor and was nothing at all in the
+# check, and the checks that measured the window by hand measured the wrong
+# part of it.
+#
+# The one number that is not in that file is the height of a line of the
+# text: twenty pixels at the usual size.
+$LINE_HEIGHT = 20.0
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme. The folder is
@@ -48,6 +59,7 @@ $findShot = Join-Path $logs 'window-check-find.png'
 $syntaxShot = Join-Path $logs 'window-check-syntax.png'
 $lspShot = Join-Path $logs 'window-check-lsp.png'
 $completionShot = Join-Path $logs 'window-check-completion.png'
+$report = Join-Path $logs 'window-check.json'
 # The language server of the check is not a real one: it says that the
 # first line of the file is wrong, so that the underline can be looked for
 # without waiting for a real server to think about the file.
@@ -123,14 +135,10 @@ $WM_LBUTTONDOWN = 0x0201
 $WM_LBUTTONUP = 0x0202
 $MK_LBUTTON = 0x0001
 
-# Where the body sits inside the client area, and how tall a line is.
-#
-# The body is where the text is: to the right of the bar of activities, the
-# tree of files and the line numbers, and below the strip of tabs and the row
-# that says where the file is. That is 48 + 220 + 16 + 56 and 34 + 24.
-$BODY_X = 340
-$BODY_Y = 58
-$LINE_HEIGHT = 22
+# Where the body sits inside the client area is read from the editor itself
+# once it is on the screen: the body is where the text is, to the right of
+# the bar of activities, the tree of files and the line numbers, and below
+# the strip of tabs and the row that says where the file is.
 
 # The colours the check looks for.
 #
@@ -147,11 +155,34 @@ $STRING_RGB = @(173, 209, 107)    # the text of a string, the string of the them
 $ERROR_RGB = @(191, 26, 26)       # the underline of a thing that is wrong, editorError.foreground
 $COMPLETION_RGB = @(46, 77, 133)  # the row of the list of completions that is picked, list.activeSelectionBackground
 
+# Writes down what the check looked at and what it found.
+function Write-Report($checks) {
+    New-Item -ItemType Directory -Force -Path $logs | Out-Null
+    $failed = @($checks | Where-Object { -not $_.ok })
+    @{
+        version = '0.2.0'
+        checks = $checks
+        passed = $checks.Count - $failed.Count
+        failed = $failed.Count
+    } | ConvertTo-Json -Depth 6 | Set-Content -Path $report -Encoding UTF8
+    Write-Host "the report is in $report"
+}
+
 if (-not (Test-Path $exe)) {
-    throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
+    $missing = "the editor is not built; run 'cargo build -p codeweaver-editor' first"
+    Write-Output $missing
+    Write-Report @(@{ name = 'the editor is built'; ok = $false; detail = $missing })
+    exit 1
 }
 if (-not (Test-Path $fakeServer)) {
-    throw "the language server of the check is not built; run 'cargo build -p codeweaver-lsp --bin fake-lsp-server' first"
+    # The check says what is missing, and it says it in the report as well: a
+    # check that stops without a word says nothing about the editor, and the
+    # person who reads the report cannot tell a fault of the editor from a
+    # program that was never built.
+    $missing = "the language server of the check is not built; run 'cargo build -p codeweaver-lsp --bin fake-lsp-server' first"
+    Write-Output $missing
+    Write-Report @(@{ name = 'the language server of the check is built'; ok = $false; detail = $missing })
+    exit 1
 }
 # The check drives the editor that is on disk, so that one has to be the one
 # the sources describe. `cargo test` does not build it: it only builds the
@@ -171,6 +202,10 @@ if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
     throw "the editor is older than its sources; run 'cargo build -p codeweaver-editor' first"
 }
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $logs 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 # The fixture is read as UTF-8 on purpose: PowerShell reads a script without
 # a byte order mark as ANSI, so the text must not travel through the script.
 Copy-Item -Path $fixture -Destination $sample -Force
@@ -330,8 +365,23 @@ try {
     # The first run: the editor on its own.
     $editor = Start-Editor @($sample)
     $handle = $editor.Handle
+    $places = Get-Places (Get-WindowLayout $layoutFile)
     try {
         Write-Output "editor window: $handle, scale $($script:Factor)"
+
+        # The find bar floats over the top right corner of the body of the
+        # editor, between the text and the map of the document. What it puts
+        # there is a thin line of colour under the top of the search field.
+        #
+        # The line is looked for in that corner and not in the whole body:
+        # the caret of the document is drawn in the same colour, and it is at
+        # the left of the body. A band that is too wide would find the caret
+        # and call it a find bar.
+        $findRight = if ($places.MinimapWidth -gt 0) { $places.MinimapLeft } else { $places.ClientWidth }
+        $findLeftX = [Math]::Max($places.TextLeft, $findRight - 500.0)
+        $findTopY = $places.TextTop
+        $findWidthX = $findRight - $findLeftX
+        $findHeightY = 40.0
 
         # Drag over the third line of the document: the selection should show
         # up. The line is far enough from the find bar, which sits in the
@@ -350,17 +400,17 @@ try {
             [Win32]::SetCursorPos(10, 10) | Out-Null
             Start-Sleep -Milliseconds 300
             $dragLine = 2
-            $x = [int](To-Physical $BODY_X)
-            $y = [int](To-Physical ($BODY_Y + $LINE_HEIGHT * $dragLine))
+            $x = [int](To-Physical $places.TextLeft)
+            $y = [int](To-Physical ($places.TextTop + $LINE_HEIGHT * $dragLine))
             Send-Mouse $handle $WM_MOUSEMOVE $x $y 0
             Start-Sleep -Milliseconds 200
             Send-Mouse $handle $WM_LBUTTONDOWN $x $y 0
             Start-Sleep -Milliseconds 200
             foreach ($dx in 40, 90, 140, 200) {
-                Send-Mouse $handle $WM_MOUSEMOVE ([int](To-Physical ($BODY_X + $dx))) $y $MK_LBUTTON
+                Send-Mouse $handle $WM_MOUSEMOVE ([int](To-Physical ($places.TextLeft + $dx))) $y $MK_LBUTTON
                 Start-Sleep -Milliseconds 150
             }
-            Send-Mouse $handle $WM_LBUTTONUP ([int](To-Physical ($BODY_X + 200))) $y 0
+            Send-Mouse $handle $WM_LBUTTONUP ([int](To-Physical ($places.TextLeft + 200))) $y 0
             Start-Sleep -Milliseconds 800
 
             $shot_result = Save-Window $handle $shot
@@ -383,17 +433,10 @@ try {
         }
         Write-Output 'the selection is drawn'
 
-        # The find bar sits in the top right corner of the body. What it puts
-        # there is a thin line of colour under the top of the search field.
-        #
-        # The line is looked for in a thin band, and not in the whole corner:
-        # the caret of the document is drawn in the same colour, and it sits
-        # in the corner too. A band that is too tall would find the caret and
-        # call it a find bar.
-        $findLeft = $left + [int](To-Physical 340)
-        $findTop = $top + [int](To-Physical 88)
-        $findWidth = [int](To-Physical 360)
-        $findHeight = [int](To-Physical 16)
+        $findLeft = $left + [int](To-Physical $findLeftX)
+        $findTop = $top + [int](To-Physical $findTopY)
+        $findWidth = [int](To-Physical $findWidthX)
+        $findHeight = [int](To-Physical $findHeightY)
         $accentBefore = Count-Color $picture $findLeft $findTop $findWidth $findHeight $ACCENT_RGB 14
         Write-Output "accent pixels where the find bar will be: $accentBefore"
         if ($accentBefore -gt 5) {
@@ -416,6 +459,7 @@ try {
     # The second run: the editor with a search already open.
     $editor = Start-Editor @($sample, '--find', 'fox')
     $handle = $editor.Handle
+    $places = Get-Places (Get-WindowLayout $layoutFile)
     try {
         $find_result = Save-Window $handle $findShot
         Write-Output "print window: $($find_result.Ok)"
@@ -424,10 +468,16 @@ try {
         $left = $find_result.Left
         $top = $find_result.Top
 
-        $findLeft = $left + [int](To-Physical 340)
-        $findTop = $top + [int](To-Physical 88)
-        $findWidth = [int](To-Physical 360)
-        $findHeight = [int](To-Physical 16)
+        $findRight = if ($places.MinimapWidth -gt 0) { $places.MinimapLeft } else { $places.ClientWidth }
+        $findLeftX = [Math]::Max($places.TextLeft, $findRight - 500.0)
+        $findTopY = $places.TextTop
+        $findWidthX = $findRight - $findLeftX
+        $findHeightY = 40.0
+
+        $findLeft = $left + [int](To-Physical $findLeftX)
+        $findTop = $top + [int](To-Physical $findTopY)
+        $findWidth = [int](To-Physical $findWidthX)
+        $findHeight = [int](To-Physical $findHeightY)
         $accent = Count-Color $findPicture $findLeft $findTop $findWidth $findHeight $ACCENT_RGB 14
         Write-Output "accent pixels in the find bar: $accent"
         if ($accent -lt 40) {
@@ -546,6 +596,18 @@ try {
         Stop-Process -Id $editor.Process.Id -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 400
     }
+
+    # Everything the check looked for was there. The report says what it
+    # looked at, so that a reader of the report does not have to read the log
+    # of the check to know what the check did.
+    Write-Report @(
+        @{ name = 'the selection is drawn'; ok = $true; detail = 'the drag over the third line of the document drew the selection' }
+        @{ name = 'the find bar is drawn'; ok = $true; detail = 'the find bar was drawn with a line of accent colour under its field' }
+        @{ name = 'the match is highlighted'; ok = $true; detail = 'the match of the search was highlighted in the document' }
+        @{ name = 'the keywords and the strings are highlighted'; ok = $true; detail = 'the keywords and the strings of the file were drawn in their own colours' }
+        @{ name = 'the diagnostics of the language server are shown'; ok = $true; detail = 'the thing the language server found wrong was underlined' }
+        @{ name = 'the list of completions is shown'; ok = $true; detail = 'the list of the completions was drawn under the caret' }
+    )
 }
 finally {
     Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force

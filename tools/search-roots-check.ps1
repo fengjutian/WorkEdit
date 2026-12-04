@@ -465,7 +465,7 @@ try {
         $panel = Save-Window $handle $shotPanel
         Write-Host "saved $shotPanel"
 
-        $rows = Count-InkRows $panel.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $rows = Count-InkRows $panel.Bitmap ($panel.Left + $sideLeft) ($panel.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $said = Count-In $panel $statusLeft $statusTop $statusWidth $statusHeight $MIDDLE_RGB 8
         Write-Host "rows of text in the side bar: $rows"
         Write-Host "pixels of the middle of the status bar: $said"
@@ -496,7 +496,7 @@ try {
         # The results are in the side bar, one row for every file and one
         # for every place in it. The files are told apart by the row of the
         # file that holds them.
-        $foundRows = Count-InkRows $found.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $foundRows = Count-InkRows $found.Bitmap ($found.Left + $sideLeft) ($found.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         Write-Host "rows of text in the side bar: $foundRows"
 
         $firstTop = $found.Top + $sideTop + (To-Screen ($ROW_HEIGHT * 1))

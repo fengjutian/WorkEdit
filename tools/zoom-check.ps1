@@ -120,15 +120,8 @@ $SWP_SHOWWINDOW = 0x0040
 $VK_CONTROL = 0x11
 $VK_EQUALS = 0xBB
 
-# The places of the parts of the window, in the pixels of the window.
-#
-# The line numbers are on the left of the text: the bar of activities (48), the
-# side bar (220), the gap (16) and the numbers (56). The text starts under the
-# strip of tabs (34) and the row that says where the file is (24).
-$GUTTER_LEFT = 284.0
-$GUTTER_WIDTH = 56.0
-$TEXT_LEFT = 340.0
-$TEXT_TOP = 58.0
+# How much of the text of the document is looked at: enough rows of it to
+# measure the distance between them.
 $TEXT_WIDTH = 300.0
 $TEXT_HEIGHT = 420.0
 
@@ -154,6 +147,11 @@ New-Item -ItemType Directory -Force -Path $run | Out-Null
 $runExe = Join-Path $run 'codeweaver-editor.exe'
 Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
+
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 
@@ -338,15 +336,15 @@ function Get-Bands($picture, [int]$left, [int]$top, [int]$width, [int]$height, [
 }
 
 # The rows of the text and the rows of the numbers, in one picture.
-function Measure-Text($shot) {
-    $textLeft = $shot.Left + (To-Screen $TEXT_LEFT)
-    $textTop = $shot.Top + (To-Screen $TEXT_TOP)
+function Measure-Text($shot, $places) {
+    $textLeft = $shot.Left + (To-Screen $places.TextLeft)
+    $textTop = $shot.Top + (To-Screen $places.TextTop)
     $textWidth = To-Screen $TEXT_WIDTH
     $textHeight = To-Screen $TEXT_HEIGHT
     $ground = Get-Ground $shot.Bitmap $textLeft $textTop $textWidth $textHeight
 
-    $gutterLeft = $shot.Left + (To-Screen $GUTTER_LEFT)
-    $gutterWidth = To-Screen $GUTTER_WIDTH
+    $gutterLeft = $shot.Left + (To-Screen $places.GutterLeft)
+    $gutterWidth = To-Screen $places.GutterWidth
 
     return @{
         Ground = $ground
@@ -355,10 +353,13 @@ function Measure-Text($shot) {
     }
 }
 
-# The distance between the tops of the first two rows of the text.
+# The distance between the rows of the text.
+#
+# The distance is measured over four rows and not over two: one pair of rows
+# can be off by a pixel, and four rows are not.
 function Get-Row-Distance($bands) {
-    if ($bands.Count -lt 2) { return 0 }
-    return $bands[1].Top - $bands[0].Top
+    if ($bands.Count -lt 4) { return 0 }
+    return ($bands[3].Top - $bands[0].Top) / 3.0
 }
 
 function Start-Editor([string[]]$arguments) {
@@ -431,17 +432,18 @@ try {
 
     $editor = Start-Editor @($source)
     $handle = $editor.Handle
+    $places = Get-Places (Get-WindowLayout $layoutFile)
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
         Focus-Editor $handle
 
         $small = Save-Window $handle $shotSmall
         Write-Host "saved $shotSmall"
-        $smallMeasure = Measure-Text $small
+        $smallMeasure = Measure-Text $small $places
         $smallDistance = Get-Row-Distance $smallMeasure.Text
         $smallRows = $smallMeasure.Text.Count
         Write-Host "the rows of the text are $smallDistance apart, $smallRows rows on the screen"
-        if ($smallRows -lt 3) {
+        if ($smallRows -lt 4) {
             throw "the text of the document is not on the screen ($smallRows rows), so the check has nothing to measure"
         }
 
@@ -455,7 +457,7 @@ try {
 
         $big = Save-Window $handle $shotBig
         Write-Host "saved $shotBig"
-        $bigMeasure = Measure-Text $big
+        $bigMeasure = Measure-Text $big $places
         $bigDistance = Get-Row-Distance $bigMeasure.Text
         $bigRows = $bigMeasure.Text.Count
         Write-Host "the rows of the text are $bigDistance apart, $bigRows rows on the screen"
@@ -480,14 +482,26 @@ try {
             "the second number is on the second row of the text"
 
         # The size is remembered in the file of the settings.
+        #
+        # The file says the size in pixels, the way VS Code writes it: a
+        # hundred and thirty percent of the fourteen pixels that is the usual
+        # size is eighteen and a fifth of a pixel.
         $written = ''
+        $size = $null
         if (Test-Path $settingsFile) {
             $written = [System.IO.File]::ReadAllText($settingsFile)
+            try {
+                $settings = $written | ConvertFrom-Json
+                $size = $settings.'editor.fontSize'
+            } catch {
+                $size = $null
+            }
         }
         Write-Host "the file of the settings: $written"
+        Write-Host "the size in the file of the settings: $size"
         Check 'the size is written into the file of the settings' `
-            ($written -match '"fontSize"\s*:\s*130') `
-            $written.Trim()
+            ($null -ne $size -and [Math]::Abs([double]$size - 18.2) -lt 0.2) `
+            "the file says editor.fontSize = $size, and 130 percent is 18.2 pixels"
 
         # The right of the status bar says the size.
         $statusLeft = $big.Left + $big.Width - (To-Screen 260)
@@ -504,10 +518,11 @@ try {
         Start-Sleep -Seconds 1
         $editor = Start-Editor @($source)
         $handle = $editor.Handle
+        $places = Get-Places (Get-WindowLayout $layoutFile)
         Focus-Editor $handle
         $again = Save-Window $handle $shotAgain
         Write-Host "saved $shotAgain"
-        $againMeasure = Measure-Text $again
+        $againMeasure = Measure-Text $again $places
         $againDistance = Get-Row-Distance $againMeasure.Text
         Write-Host "the rows of the text are $againDistance apart after the restart"
         Check 'the size is the same when the editor starts again' `

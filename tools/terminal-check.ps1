@@ -28,6 +28,12 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -130,26 +136,25 @@ $VK_T = 0x54
 # colour. The theme is the one the check writes into the settings of the
 # editor, so the colours do not depend on the theme of the person who runs
 # the check.
+#
+# The tolerance of a colour is small: the panel, the window, the map of the
+# file and the box of a text are all within six of each other, and a colour
+# that is looked for with a big tolerance is found in all of them.
 $PANEL_RGB = @(14, 16, 21)      # the ground of the panel of the terminal, panel.background
 $OUTPUT_RGB = @(173, 186, 207)  # what the shell said, codeweaver.text.quiet
-$TYPED_RGB = @(219, 227, 240)   # the line that is being typed, list.foreground
-$CARET_RGB = @(77, 148, 245)    # the caret of the terminal, focusBorder
 $BODY_RGB = @(224, 230, 240)    # the text of the document, editor.foreground
 
-# The places of the terminal, counted from the bottom of the window.
+# The places of the parts of the window, in the pixels of the window.
 #
-# The panel of a task is at the bottom of the window. The line that is being
-# typed is under the lines the task said, and the caret stands in it.
-$PANEL_HEIGHT = 200
-$PROMPT_FROM_BOTTOM = 26
-$OUTPUT_FROM_BOTTOM = 168
-
-# The place of the text of the document, so that what is typed into the
-# terminal can be told from what is typed into the document.
-$BODY_LEFT = 340
-$BODY_TOP = 58
-$BODY_WIDTH = 540
-$BODY_HEIGHT = 380
+# The panel of the terminal is at the bottom of the window, under the text of
+# the document and above the status bar. Its place is found in the picture:
+# the ground of the panel is not the ground of the document.
+#
+# The place of the text of the document is not written down here: the editor
+# says where it is, and the check reads it from the file the editor writes.
+# The width of the area of the document that is looked at is here.
+$BODY_WIDTH = 500
+$BODY_HEIGHT = 200
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -321,28 +326,64 @@ function Count-In($shot, [int]$left, [int]$top, [int]$width, [int]$height, [int[
     return Count-Color $shot.Bitmap ($shot.Left + $left) ($shot.Top + $top) $width $height $rgb $tolerance
 }
 
-# The pixels of the panel of the terminal that is at the bottom of the window.
-function Count-Panel($shot, [int[]]$rgb, [int]$tolerance) {
-    $top = $shot.Height - (To-Screen $PANEL_HEIGHT)
-    return Count-In $shot 0 $top $shot.Width (To-Screen $PANEL_HEIGHT) $rgb $tolerance
+# The top of the content of the panel of the terminal.
+#
+# The panel is drawn over the document, and the ground of the panel is not
+# the ground of the document: the content of the panel begins where its
+# ground begins.
+function Get-PanelTop($picture, [int]$left, [int]$bottom, [int]$limit, [int[]]$ground) {
+    for ($y = $bottom; $y -gt $bottom - $limit; $y--) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+        $pixel = $picture.GetPixel($left, $y)
+        if ([Math]::Abs($pixel.R - $ground[0]) -gt 2 -or
+            [Math]::Abs($pixel.G - $ground[1]) -gt 2 -or
+            [Math]::Abs($pixel.B - $ground[2]) -gt 2) {
+            return $y
+        }
+    }
+    return $bottom - $limit
 }
 
-# The pixels of the line that is being typed, at the bottom of the panel.
-function Count-Prompt($shot, [int[]]$rgb, [int]$tolerance) {
-    $top = $shot.Height - (To-Screen $PROMPT_FROM_BOTTOM)
-    return Count-In $shot 0 $top (To-Screen 400) (To-Screen 20) $rgb $tolerance
+# The content of the panel of the terminal: the place where the shell says
+# what it has to say.
+function Get-TerminalContent($shot) {
+    $statusTop = $shot.Top + (To-Screen ($places.ClientHeight - $places.StatusBarHeight))
+    $top = Get-PanelTop $shot.Bitmap ($shot.Left + 2) $statusTop (To-Screen 300) $PANEL_RGB
+    return @{
+        Left = $shot.Left
+        Top = $top
+        Width = $shot.Width
+        Height = $statusTop - $top
+    }
 }
 
-# The pixels of what the shell said, above the line that is being typed.
-function Count-Output($shot, [int[]]$rgb, [int]$tolerance) {
-    $top = $shot.Height - (To-Screen $OUTPUT_FROM_BOTTOM)
-    $height = (To-Screen $OUTPUT_FROM_BOTTOM) - (To-Screen $PROMPT_FROM_BOTTOM)
-    return Count-In $shot 0 $top $shot.Width $height $rgb $tolerance
+# Whether the terminal has the caret in it.
+#
+# The caret of the terminal is a block of two pixels wide and eighteen high,
+# and it is drawn with the colour of the quiet text. The shell says what it
+# has to say with the same colour, but a letter is never eighteen pixels
+# high.
+function Find-Caret($picture, [int]$left, [int]$top, [int]$width, [int]$height, [int[]]$rgb) {
+    for ($x = $left; $x -lt $left + $width; $x++) {
+        if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+        $run = 0
+        for ($y = $top; $y -lt $top + $height; $y++) {
+            if ($y -lt 0 -or $y -ge $picture.Height) { $run = 0; continue }
+            $pixel = $picture.GetPixel($x, $y)
+            if ($pixel.R -eq $rgb[0] -and $pixel.G -eq $rgb[1] -and $pixel.B -eq $rgb[2]) {
+                $run++
+                if ($run -ge 18) { return $true }
+            } else {
+                $run = 0
+            }
+        }
+    }
+    return $false
 }
 
 # The pixels of the text of the document.
 function Count-Body($shot, [int[]]$rgb, [int]$tolerance) {
-    return Count-In $shot (To-Screen $BODY_LEFT) (To-Screen $BODY_TOP) `
+    return Count-In $shot (To-Screen $places.TextLeft) (To-Screen $places.TextTop) `
         (To-Screen $BODY_WIDTH) (To-Screen $BODY_HEIGHT) $rgb $tolerance
 }
 
@@ -426,6 +467,12 @@ try {
     $previous = [IntPtr]::Zero
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
+
+        # The places of the parts of the window are the ones the editor says
+        # they are.
+        $layout = Get-WindowLayout $layoutFile
+        $places = Get-Places $layout
+
         $previous = Focus-Editor $handle
         Start-Sleep -Seconds 2
 
@@ -436,28 +483,41 @@ try {
 
         $openShot = Save-Window $handle $shotOpen
         Write-Host "saved $shotOpen"
-        $panel = Count-Panel $openShot $PANEL_RGB 6
-        Write-Host "pixels of the panel of the terminal: $panel"
-        Check 'the terminal is open' ($panel -gt 500) "$panel pixels of the panel"
 
-        $caret = Count-Prompt $openShot $CARET_RGB 8
-        Write-Host "pixels of the caret in the line: $caret"
-        Check 'the terminal has the keyboard' ($caret -gt 3) "$caret pixels of the caret"
+        # The content of the panel of the terminal, and the ground of it.
+        $content = Get-TerminalContent $openShot
+        Write-Host "the panel of the terminal starts at $($content.Top)"
+        $panel = Count-Color $openShot.Bitmap $content.Left $content.Top $content.Width $content.Height $PANEL_RGB 2
+        Write-Host "pixels of the ground of the panel of the terminal: $panel"
+        Check 'the terminal is open' ($panel -gt 50000) "$panel pixels of the ground of the panel"
 
-        # The text of the document, before anything is typed.
+        # The caret of the terminal: it is there when the terminal has the
+        # keyboard.
+        $caret = Find-Caret $openShot.Bitmap $content.Left ($content.Top + 30) 900 ($content.Height - 24) $OUTPUT_RGB
+        Write-Host "the terminal has a caret in it: $caret"
+        Check 'the terminal has the keyboard' $caret 'the terminal has a caret in it'
+
+        # The text of the document, before anything is typed, and the text of
+        # the panel of the terminal.
         $before = Count-Body $openShot $BODY_RGB 10
+        $quietBefore = Count-Color $openShot.Bitmap $content.Left $content.Top $content.Width $content.Height $OUTPUT_RGB 4
         Write-Host "pixels of the text of the document: $before"
+        Write-Host "pixels of the text in the panel of the terminal: $quietBefore"
 
-        # What is typed goes into the terminal.
+        # What is typed goes into the terminal. The terminal has no line of
+        # its own for it: the shell says the text back, and the text of the
+        # panel grows.
         $previous = Focus-Editor $handle
         Send-Text $command
         Start-Sleep -Seconds 2
 
         $typedShot = Save-Window $handle $shotTyped
         Write-Host "saved $shotTyped"
-        $typed = Count-Prompt $typedShot $TYPED_RGB 10
-        Write-Host "pixels of the command in the terminal: $typed"
-        Check 'what is typed goes into the terminal' ($typed -gt 20) "$typed pixels of the command"
+        $quietTyped = Count-Color $typedShot.Bitmap $content.Left $content.Top $content.Width $content.Height $OUTPUT_RGB 4
+        Write-Host "pixels of the text in the panel of the terminal: $quietTyped"
+        Check 'what is typed goes into the terminal' `
+            (($quietTyped - $quietBefore) -gt 20) `
+            "the panel of the terminal has $quietTyped pixels of text, it had $quietBefore"
 
         $after = Count-Body $typedShot $BODY_RGB 10
         Write-Host "pixels of the text of the document now: $after"
@@ -472,8 +532,9 @@ try {
         for ($attempt = 1; $attempt -le 6; $attempt++) {
             Start-Sleep -Seconds 3
             $shot = Save-Window $handle $shotRan
-            $output = Count-Output $shot $OUTPUT_RGB 12
-            Write-Host "attempt ${attempt}: $output pixels of what the shell said"
+            $quiet = Count-Color $shot.Bitmap $content.Left $content.Top $content.Width $content.Height $OUTPUT_RGB 4
+            $output = $quiet - $quietTyped
+            Write-Host "attempt ${attempt}: $output pixels of text that the shell said"
             if ($output -gt 20) {
                 break
             }
@@ -481,16 +542,17 @@ try {
         }
         Check 'what the shell said is in the panel' ($output -gt 20) "$output pixels of the output"
 
-        # Esc gives the keyboard back to the document: the caret is gone.
+        # Esc gives the keyboard back to the document: the caret of the
+        # terminal is gone.
         $previous = Focus-Editor $handle
         Send-Key $VK_ESCAPE
         Start-Sleep -Seconds 2
 
         $backShot = Save-Window $handle $shotBack
         Write-Host "saved $shotBack"
-        $gone = Count-Prompt $backShot $CARET_RGB 8
-        Write-Host "pixels of the caret after the escape key: $gone"
-        Check 'the escape key gives the keyboard back' ($gone -le 3) "$gone pixels of the caret"
+        $gone = Find-Caret $backShot.Bitmap $content.Left ($content.Top + 30) 900 ($content.Height - 24) $OUTPUT_RGB
+        Write-Host "the terminal has a caret in it after the escape key: $gone"
+        Check 'the escape key gives the keyboard back' (-not $gone) 'the terminal has no caret in it'
 
         # Ctrl+Shift+T takes the keyboard back.
         $previous = Focus-Editor $handle
@@ -499,9 +561,9 @@ try {
 
         $againShot = Save-Window $handle (Join-Path $logs 'terminal-again.png')
         Write-Host "saved $(Join-Path $logs 'terminal-again.png')"
-        $back = Count-Prompt $againShot $CARET_RGB 8
-        Write-Host "pixels of the caret after the terminal key: $back"
-        Check 'the terminal key takes the keyboard back' ($back -gt 3) "$back pixels of the caret"
+        $back = Find-Caret $againShot.Bitmap $content.Left ($content.Top + 30) 900 ($content.Height - 24) $OUTPUT_RGB
+        Write-Host "the terminal has a caret in it after the terminal key: $back"
+        Check 'the terminal key takes the keyboard back' $back 'the terminal has a caret in it'
 
         $result = @{
             checks = $script:checks
@@ -510,7 +572,8 @@ try {
             pixels = @{
                 panel = $panel
                 caret = $caret
-                typed = $typed
+                text_before = $quietBefore
+                text_after = $quietTyped
                 document_before = $before
                 document_after = $after
                 output = $output

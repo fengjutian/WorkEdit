@@ -502,7 +502,7 @@ try {
         $panel = Save-Window $handle $shotPanel
         Write-Host "saved $shotPanel"
 
-        $rows = Count-InkRows $panel.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $rows = Count-InkRows $panel.Bitmap ($panel.Left + $sideLeft) ($panel.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         Write-Host "rows of text in the side bar: $rows"
         Check 'the search opens in the side bar' ($rows -ge 1) "$rows rows of text in the side bar"
 
@@ -532,7 +532,7 @@ try {
 
         $found = Save-Window $handle $shotFound
         Write-Host "saved $shotFound"
-        $foundRows = Count-InkRows $found.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $foundRows = Count-InkRows $found.Bitmap ($found.Left + $sideLeft) ($found.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $foundResults = $foundRows - 1
         Write-Host "rows of results in the side bar: $foundResults"
         Check 'the places of the word are listed' ($foundResults -ge 4) "$foundResults rows of results in the side bar"
@@ -546,7 +546,7 @@ try {
 
         $caseShot = Save-Window $handle $shotCase
         Write-Host "saved $shotCase"
-        $caseRows = Count-InkRows $caseShot.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $caseRows = Count-InkRows $caseShot.Bitmap ($caseShot.Left + $sideLeft) ($caseShot.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $caseResults = $caseRows - 1
         Write-Host "rows of results after the rule of the case was turned on: $caseResults"
         Check 'the rule of the case can be turned on' `
@@ -562,7 +562,7 @@ try {
 
         $opened = Save-Window $handle $shotOpened
         Write-Host "saved $shotOpened"
-        $openedRows = Count-InkRows $opened.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $openedRows = Count-InkRows $opened.Bitmap ($opened.Left + $sideLeft) ($opened.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $openedResults = $openedRows - 1
         Write-Host "rows of results after the place was opened: $openedResults"
         Check 'the side bar still shows the results after the place is opened' `
@@ -584,7 +584,7 @@ try {
 
         $closed = Save-Window $handle $shotClosed
         Write-Host "saved $shotClosed"
-        $closedRows = Count-InkRows $closed.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $closedRows = Count-InkRows $closed.Bitmap ($closed.Left + $sideLeft) ($closed.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         Write-Host "rows of text in the side bar after the escape: $closedRows"
         Check 'the escape key closes the search' `
             ($closedRows -eq ($openedRows - 1)) `
@@ -603,7 +603,7 @@ try {
 
         $empty = Save-Window $handle $shotEmpty
         Write-Host "saved $shotEmpty"
-        $emptyRows = Count-InkRows $empty.Bitmap $sideLeft $sideTop $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $emptyRows = Count-InkRows $empty.Bitmap ($empty.Left + $sideLeft) ($empty.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $emptyResults = $emptyRows - 1
         Write-Host "rows of results for the word that is only in the build products: $emptyResults"
         Check 'the build products are not searched' ($emptyResults -le 0) "$emptyResults rows of results in the side bar"

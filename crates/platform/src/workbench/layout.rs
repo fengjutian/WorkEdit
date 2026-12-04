@@ -184,6 +184,9 @@ impl WindowLayout {
             "gutterWidth": GUTTER_WIDTH,
             "statusBarHeight": STATUS_BAR_HEIGHT,
             "gap": GAP,
+            // The room that is kept at the bottom for the panel of a task or
+            // of the debugger: the text of the document does not go under it.
+            "bottomHeight": self.bottom_height,
             "tabBarTop": self.menu_bar.max_y(),
             "textTop": text.map(|rect| rect.origin.y),
             "textLeft": text.map(|rect| rect.origin.x),
@@ -198,6 +201,7 @@ impl WindowLayout {
                 .iter()
                 .map(|column| {
                     json!({
+                        "column": rect(column.column),
                         "tabBar": rect(column.tab_bar),
                         "breadcrumbs": rect(column.breadcrumbs),
                         "gutter": rect(column.gutter),
@@ -514,6 +518,8 @@ mod tests {
         assert_eq!(numbers["textTop"], MENU_BAR_HEIGHT + TAB_BAR_HEIGHT + breadcrumbs::HEIGHT);
         assert_eq!(numbers["textLeft"], ACTIVITY_BAR_WIDTH + SIDEBAR_WIDTH + GAP + GUTTER_WIDTH);
         assert_eq!(numbers["statusBarTop"], 800.0 - STATUS_BAR_HEIGHT);
+        // The room at the bottom is kept for the panel of a task.
+        assert_eq!(numbers["bottomHeight"], 0.0);
         // The map of the document is on the right of the text.
         let minimap = numbers["minimap"].as_object().expect("there is a map");
         assert_eq!(minimap["width"], 90.0);

@@ -206,6 +206,13 @@ foreach ($check in $selected) {
                 }
             }
             $note = ("{0} of {1} things it looked at" -f $found.passed, ($found.passed + $found.failed))
+            # The things the check looked at decide the verdict, not only the
+            # exit code: a check that says "this one is wrong" and still
+            # leaves with the code 0 must not be counted as a pass.
+            if ($verdict -eq 'passed' -and [int]$found.failed -gt 0) {
+                $verdict = 'failed'
+                $note = ("{0} (the check said so, even though it left with the code 0)" -f $note)
+            }
         } catch {
             $note = 'the report of the check could not be read'
         }
