@@ -18664,6 +18664,21 @@ mod tests {
     }
 
     #[test]
+    fn a_system_key_does_not_pull_a_scrolled_view_back_to_the_caret() {
+        let mut app = app_with_body(&"line\n".repeat(40));
+        let previous_caret = app.editor().caret().0;
+        let previous_version = app.editor().buffer().version();
+        app.view_mut().view.first_line = 30;
+
+        // Print Screen and other unhandled system keys do not edit the
+        // buffer or move the caret, so their keyboard-event cleanup must
+        // leave a manually scrolled viewport where it is.
+        app.keep_changed_editor_input_visible(1.0, previous_caret, previous_version);
+
+        assert_eq!(app.view().view.first_line, 30);
+    }
+
+    #[test]
     fn adding_a_caret_below_gives_every_caret_a_neighbour() {
         let mut app = app_with_body("one\ntwo\nthree\n");
         let pane = app.pane_mut();
