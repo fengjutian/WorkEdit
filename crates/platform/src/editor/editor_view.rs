@@ -12,8 +12,8 @@ use codeweaver_render::{Color, FrameScene, Rect, Renderer, TextFamily, TextShape
 use codeweaver_syntax::{Highlight, HighlightKind};
 use codeweaver_text::{Buffer, TextOffset};
 use codeweaver_ui::{
-    InlineHint, LineMetrics, TextLayout, TextMeasurer, ViewState, VisualLine, VisualPosition, WrapAffinity,
-    selection_rects,
+    Decoration, InlineHint, LineMetrics, RowKind, TextLayout, TextMeasurer, ViewState, VisualLine,
+    VisualPosition, WrapAffinity, selection_rects,
 };
 
 use crate::code_lens::CodeLens;
@@ -98,6 +98,13 @@ pub struct BodyOverlay<'a> {
     pub marks: &'a [Mark],
     /// Diagnostic messages drawn after the source line.
     pub annotations: &'a [DiagnosticAnnotation],
+    /// The places of the document that hold the same word as the one at the
+    /// caret.
+    ///
+    /// The language server says which places those are. They are drawn under
+    /// the text, like the selection is, so that the word itself can still be
+    /// read.
+    pub occurrences: &'a [Range<usize>],
     /// The bracket that goes with the one next to the caret.
     pub bracket: Option<Range<usize>>,
 }
@@ -138,6 +145,8 @@ pub struct EditorView {
     code_lenses: Vec<CodeLens>,
     /// The version of the text the code lenses are about.
     code_lenses_version: Option<u64>,
+    /// How many times the lenses of the server have changed.
+    lenses_revision: u64,
 }
 
 /// The state the layout was built from.
@@ -147,6 +156,12 @@ pub struct EditorView {
 #[derive(Clone, Debug, PartialEq)]
 struct Built {
     hints_revision: u64,
+    /// How many times the lenses of the server have changed.
+    ///
+    /// The lenses take rows of the layout for themselves, so the layout has
+    /// to be built again when they change — even when the text of the
+    /// document has not moved at all.
+    lenses_revision: u64,
     version: u64,
     width: f32,
     height: f32,
@@ -182,8 +197,10 @@ impl EditorView {
             semantic_version: None,
             code_lenses: Vec::new(),
             code_lenses_version: None,
+            lenses_revision: 0,
             built: Built {
                 hints_revision: 0,
+                lenses_revision: 0,
                 version: u64::MAX,
                 width: 0.0,
                 height: 0.0,
@@ -238,7 +255,25 @@ impl EditorView {
         }
         self.code_lenses_version = Some(version);
         self.code_lenses = lenses;
+        // The lenses take rows of the layout for themselves, so the layout
+        // has to be built again when they change.
+        self.lenses_revision += 1;
         true
+    }
+
+    /// The lenses of the server as the rows that sit above the code.
+    ///
+    /// The lens of a line is drawn on a row of its own, above the line it
+    /// belongs to, the way VS Code draws it: the code below is pushed down
+    /// instead of the lens sitting at the end of the line.
+    fn decorations_of(&self, buffer: &Buffer) -> Vec<Decoration> {
+        self.code_lenses_of(buffer)
+            .iter()
+            .map(|lens| Decoration {
+                line: lens.line,
+                text: lens.text.clone(),
+            })
+            .collect()
     }
 
     /// The lenses that belong to the text that is there now.
@@ -270,6 +305,7 @@ impl EditorView {
     ) {
         let built = Built {
             hints_revision: self.hints_revision,
+            lenses_revision: self.lenses_revision,
             version: buffer.version(),
             width,
             height,
@@ -289,7 +325,10 @@ impl EditorView {
         let line_height = self.zoom.line_height();
         let lines = ((height / line_height).floor() as usize).max(1);
         let hints = if self.hints_version == Some(buffer.version()) { self.inline_hints.as_slice() } else { &[] };
-        self.layout = TextLayout::build_with_hints(
+        // The lenses of the server take rows of their own, above the lines
+        // they belong to.
+        let decorations = self.decorations_of(buffer);
+        self.layout = TextLayout::build_with_hints_and_decorations(
             buffer,
             self.view.first_line,
             lines,
@@ -298,6 +337,7 @@ impl EditorView {
             line_height,
             &hidden_lines(&self.folded),
             hints,
+            &decorations,
             measurer,
         );
         self.built = built;
@@ -517,6 +557,9 @@ impl EditorView {
         self.layout
             .lines
             .iter()
+            // The row of a code lens is not a row of the line: the line
+            // itself is the one below it.
+            .filter(|row| row.kind == RowKind::Text)
             .find(|row| buffer.line_of_offset(row.range.start) == line)
             .map(|row| row.y)
     }
@@ -571,6 +614,24 @@ impl EditorView {
                         rect.height,
                     ),
                     color,
+                    clip,
+                );
+            }
+        }
+
+        // The places that hold the same word as the one at the caret are lit
+        // up under the text: the person is looking for the word, and the word
+        // is still there to be read.
+        for range in overlay.occurrences {
+            for rect in selection_rects(&self.layout, range.start..range.end) {
+                scene.push_quad(
+                    Rect::new(
+                        body.origin.x + rect.x,
+                        body.origin.y + rect.y,
+                        rect.width,
+                        rect.height,
+                    ),
+                    theme.window.editor_word_highlight_background,
                     clip,
                 );
             }
@@ -709,6 +770,11 @@ impl EditorView {
         }
 
         for (row, line) in self.layout.lines.iter().enumerate() {
+            // A row that holds a lens is not a row of the document: it is
+            // drawn on its own further down.
+            if line.kind != RowKind::Text {
+                continue;
+            }
             let y = body.origin.y + line.y;
             // A line that runs under the floating part stops at its edge.
             let line_clip = match find.bar {
@@ -735,41 +801,31 @@ impl EditorView {
             );
         }
 
-        // The lenses of the server are drawn at the end of the line they
-        // belong to. VS Code puts them on a line of their own above the code;
-        // the editor draws them at the right of the line instead, so the text
-        // of the document does not have to move to make room for them.
-        let lenses = self.code_lenses_of(editor.buffer());
-        if !lenses.is_empty() {
-            let font_size = (self.zoom.font_size() - 1.0).max(9.0);
-            for lens in lenses {
-                let Some(y) = self.y_of_line(editor.buffer(), lens.line) else { continue };
-                let width = measurer.measure(&lens.text, font_size).width;
-                let x = body.max_x() - width - 8.0;
-                // A lens that does not fit in the room the code leaves is not
-                // drawn: a lens over the code is worse than no lens at all.
-                let used = self
-                    .layout
-                    .lines
-                    .iter()
-                    .find(|row| editor.buffer().line_of_offset(row.range.start) == lens.line)
-                    .and_then(|row| row.boundaries.last().copied())
-                    .unwrap_or(0.0);
-                if used > x - body.origin.x {
-                    continue;
-                }
-                scene.push_text(
-                    lens.text.clone(),
-                    Rect::new(x, body.origin.y + y, width + 1.0, line_height),
-                    TextStyle {
-                        clip,
-                        color: theme.window.code_lens_foreground,
-                        font_size,
-                        line_height,
-                        family: TextFamily::SansSerif,
-                    },
-                );
+        // The lenses of the server are drawn on a row of their own, above the
+        // line they belong to. VS Code draws them that way, and so does the
+        // editor now: the layout gives each of them a row and pushes the
+        // code below it down, so that a long lens never has to sit on top of
+        // the code of the person.
+        let lens_font_size = (self.zoom.font_size() - 1.0).max(9.0);
+        for row in self.layout.lines.iter().filter(|row| row.kind == RowKind::Decoration) {
+            let width = measurer.measure(&row.text, lens_font_size).width;
+            if width <= 0.0 {
+                continue;
             }
+            // The lens sits at the left of the body, above the line it
+            // belongs to, where the code of the document begins.
+            let x = body.origin.x;
+            scene.push_text(
+                row.text.clone(),
+                Rect::new(x, body.origin.y + row.y, width + 1.0, line_height),
+                TextStyle {
+                    clip,
+                    color: theme.window.code_lens_foreground,
+                    font_size: lens_font_size,
+                    line_height,
+                    family: TextFamily::SansSerif,
+                },
+            );
         }
 
         for selection in editor.selections() {
@@ -1129,6 +1185,7 @@ mod tests {
             highlights,
             marks: &[],
             annotations: &[],
+            occurrences: &[],
             bracket: None,
         }
     }
@@ -1139,6 +1196,87 @@ mod tests {
         view.press(&mut editor, 25.0, 0.0, false);
         assert_eq!(editor.caret().0, 3);
         assert!(editor.selection().range(editor.buffer()).is_empty());
+    }
+
+    /// A view of a document with a lens above its second line.
+    fn view_with_a_lens() -> (EditorView, Editor) {
+        let editor = Editor::new("one\ntwo\nthree\n");
+        let mut view = EditorView::new();
+        view.set_code_lenses(
+            editor.version(),
+            vec![CodeLens {
+                line: 1,
+                text: "3 references".to_owned(),
+            }],
+        );
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        view.layout(editor.buffer(), 1000.0, 200.0, &mut measurer);
+        (view, editor)
+    }
+
+    #[test]
+    fn a_lens_takes_a_row_above_the_line_it_belongs_to() {
+        let (view, editor) = view_with_a_lens();
+        let kinds: Vec<RowKind> = view
+            .visual_lines()
+            .iter()
+            .map(|row| row.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                RowKind::Text,
+                RowKind::Decoration,
+                RowKind::Text,
+                RowKind::Text,
+                RowKind::Text
+            ],
+            "the lens has a row of its own, above the second line"
+        );
+        // The line below the lens is pushed down: the second line of the
+        // document is on the third row now.
+        let second = view
+            .visual_lines()
+            .iter()
+            .find(|row| row.kind == RowKind::Text && row.text == "two")
+            .expect("the line is on the screen");
+        assert_eq!(second.y, 40.0);
+        assert_eq!(view.y_of_line(editor.buffer(), 1), Some(40.0));
+    }
+
+    #[test]
+    fn the_caret_does_not_come_to_rest_on_a_lens() {
+        let (mut view, mut editor) = view_with_a_lens();
+        // The row of the lens is the second one: a click on it goes to the
+        // line the lens belongs to.
+        view.press(&mut editor, 5.0, 20.0, false);
+        assert_eq!(editor.caret().0, 4);
+        // The caret is on the row of the text, not on the row of the lens.
+        assert_eq!(view.point_of(editor.caret().0), Some((0.0, 40.0)));
+    }
+
+    #[test]
+    fn the_lens_is_drawn_on_its_own_row() {
+        let (view, editor) = view_with_a_lens();
+        let mut scene = FrameScene::default();
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        let body = Rect::new(0.0, 0.0, 1000.0, 200.0);
+        view.draw(
+            &mut scene,
+            &editor,
+            "",
+            body,
+            no_overlay(&[]),
+            &mut measurer,
+            &theme(),
+        );
+        let lens = scene
+            .glyph_runs
+            .iter()
+            .find(|run| run.text.contains("3 references"))
+            .expect("the lens is drawn");
+        // The lens sits on the row above the line it belongs to.
+        assert_eq!(lens.bounds.origin.y, 20.0);
     }
 
     #[test]

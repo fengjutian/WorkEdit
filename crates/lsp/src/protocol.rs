@@ -286,6 +286,216 @@ pub struct Location {
     pub range: Range,
 }
 
+/// What kind of thing a symbol is.
+///
+/// The numbers are the ones the protocol uses. A kind this editor does not
+/// know is [`SymbolKind::Other`]: the name of the symbol is still worth
+/// showing even when the kind is not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "u8", into = "u8")]
+pub enum SymbolKind {
+    File,
+    Module,
+    Namespace,
+    Package,
+    Class,
+    Method,
+    Property,
+    Field,
+    Constructor,
+    Enum,
+    Interface,
+    Function,
+    Variable,
+    Constant,
+    String,
+    Number,
+    Boolean,
+    Array,
+    Object,
+    Key,
+    Null,
+    EnumMember,
+    Struct,
+    Event,
+    Operator,
+    TypeParameter,
+    /// A kind this editor does not know.
+    Other,
+}
+
+impl From<u8> for SymbolKind {
+    fn from(value: u8) -> Self {
+        match value {
+            1 => SymbolKind::File,
+            2 => SymbolKind::Module,
+            3 => SymbolKind::Namespace,
+            4 => SymbolKind::Package,
+            5 => SymbolKind::Class,
+            6 => SymbolKind::Method,
+            7 => SymbolKind::Property,
+            8 => SymbolKind::Field,
+            9 => SymbolKind::Constructor,
+            10 => SymbolKind::Enum,
+            11 => SymbolKind::Interface,
+            12 => SymbolKind::Function,
+            13 => SymbolKind::Variable,
+            14 => SymbolKind::Constant,
+            15 => SymbolKind::String,
+            16 => SymbolKind::Number,
+            17 => SymbolKind::Boolean,
+            18 => SymbolKind::Array,
+            19 => SymbolKind::Object,
+            20 => SymbolKind::Key,
+            21 => SymbolKind::Null,
+            22 => SymbolKind::EnumMember,
+            23 => SymbolKind::Struct,
+            24 => SymbolKind::Event,
+            25 => SymbolKind::Operator,
+            26 => SymbolKind::TypeParameter,
+            _ => SymbolKind::Other,
+        }
+    }
+}
+
+impl Default for SymbolKind {
+    fn default() -> Self {
+        SymbolKind::Other
+    }
+}
+
+impl From<SymbolKind> for u8 {
+    fn from(kind: SymbolKind) -> Self {
+        match kind {
+            SymbolKind::File => 1,
+            SymbolKind::Module => 2,
+            SymbolKind::Namespace => 3,
+            SymbolKind::Package => 4,
+            SymbolKind::Class => 5,
+            SymbolKind::Method => 6,
+            SymbolKind::Property => 7,
+            SymbolKind::Field => 8,
+            SymbolKind::Constructor => 9,
+            SymbolKind::Enum => 10,
+            SymbolKind::Interface => 11,
+            SymbolKind::Function => 12,
+            SymbolKind::Variable => 13,
+            SymbolKind::Constant => 14,
+            SymbolKind::String => 15,
+            SymbolKind::Number => 16,
+            SymbolKind::Boolean => 17,
+            SymbolKind::Array => 18,
+            SymbolKind::Object => 19,
+            SymbolKind::Key => 20,
+            SymbolKind::Null => 21,
+            SymbolKind::EnumMember => 22,
+            SymbolKind::Struct => 23,
+            SymbolKind::Event => 24,
+            SymbolKind::Operator => 25,
+            SymbolKind::TypeParameter => 26,
+            // The protocol has no kind for "the editor does not know": the
+            // number is only used when the editor sends a symbol back, and it
+            // never does.
+            SymbolKind::Other => 0,
+        }
+    }
+}
+
+/// Why a place in a document is lit up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "u8", into = "u8")]
+pub enum DocumentHighlightKind {
+    /// The place the word is written.
+    Text,
+    /// The place the word is read.
+    Read,
+    /// The place the word is written and it is the word itself.
+    Write,
+    /// A kind this editor does not know.
+    Other,
+}
+
+impl Default for DocumentHighlightKind {
+    fn default() -> Self {
+        DocumentHighlightKind::Other
+    }
+}
+
+impl From<u8> for DocumentHighlightKind {
+    fn from(value: u8) -> Self {
+        match value {
+            1 => DocumentHighlightKind::Text,
+            2 => DocumentHighlightKind::Read,
+            3 => DocumentHighlightKind::Write,
+            _ => DocumentHighlightKind::Other,
+        }
+    }
+}
+
+impl From<DocumentHighlightKind> for u8 {
+    fn from(kind: DocumentHighlightKind) -> Self {
+        match kind {
+            DocumentHighlightKind::Text => 1,
+            DocumentHighlightKind::Read => 2,
+            DocumentHighlightKind::Write => 3,
+            DocumentHighlightKind::Other => 0,
+        }
+    }
+}
+
+/// A symbol in a document: a function, a class, a type.
+///
+/// The symbols are a **tree**: a class has the methods it has, and those
+/// methods are its children.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentSymbol {
+    /// The name of the symbol.
+    pub name: String,
+    /// What the symbol looks like, in the words of the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// What kind of thing the symbol is.
+    #[serde(default)]
+    pub kind: SymbolKind,
+    /// The whole place of the symbol.
+    pub range: Range,
+    /// The place of the name of the symbol.
+    #[serde(rename = "selectionRange")]
+    pub selection_range: Range,
+    /// The symbols inside this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<DocumentSymbol>,
+}
+
+/// A symbol of the workspace, with the place it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SymbolInformation {
+    /// The name of the symbol.
+    pub name: String,
+    /// What kind of thing the symbol is.
+    #[serde(default)]
+    pub kind: SymbolKind,
+    /// Where the symbol is.
+    pub location: Location,
+    /// The symbol this one is inside of.
+    #[serde(
+        default,
+        rename = "containerName",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub container_name: Option<String>,
+}
+
+/// A place in a document that is lit up.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentHighlight {
+    /// The place that is lit up.
+    pub range: Range,
+    /// Why it is lit up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DocumentHighlightKind>,
+}
+
 /// A document the server knows about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextDocumentIdentifier {
@@ -803,6 +1013,152 @@ pub fn read_code_lenses(value: serde_json::Value) -> Result<Vec<CodeLens>, Strin
     Ok(lenses)
 }
 
+/// The answer of a request that asks for places is a list of places.
+///
+/// A server that has nothing to say answers with nothing at all, and that is
+/// an answer and not a failure. A server that has exactly one place may
+/// answer with that place alone instead of a list of one.
+pub fn read_locations(value: serde_json::Value) -> Result<Vec<Location>, String> {
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    if let Some(entries) = value.as_array() {
+        let mut places = Vec::with_capacity(entries.len());
+        for entry in entries {
+            places.push(read_location(entry)?);
+        }
+        return Ok(places);
+    }
+    Ok(vec![read_location(&value)?])
+}
+
+/// Reads one place.
+fn read_location(value: &serde_json::Value) -> Result<Location, String> {
+    let Some(object) = value.as_object() else {
+        return Err("the server answered with a place that could not be read".to_owned());
+    };
+    // A link points at a thing with two ranges: the whole of it and the name
+    // of it. The name is the place a person wants to land on.
+    if let Some(uri) = object.get("targetUri").and_then(|uri| uri.as_str()) {
+        let Some(range) = object
+            .get("targetSelectionRange")
+            .or_else(|| object.get("targetRange"))
+        else {
+            return Err("the server answered with a link that has no place".to_owned());
+        };
+        let range: Range = serde_json::from_value(range.clone()).map_err(|error| {
+            format!("the server answered with a link that has no place: {error}")
+        })?;
+        return Ok(Location {
+            uri: uri.to_owned(),
+            range,
+        });
+    }
+    let Some(uri) = object.get("uri").and_then(|uri| uri.as_str()) else {
+        return Err("the server answered with a place that has no file".to_owned());
+    };
+    let Some(range) = object.get("range") else {
+        return Err("the server answered with a place that has no range".to_owned());
+    };
+    let range: Range = serde_json::from_value(range.clone())
+        .map_err(|error| format!("the server answered with a place that has no range: {error}"))?;
+    Ok(Location {
+        uri: uri.to_owned(),
+        range,
+    })
+}
+
+/// The answer of a request that asks for the symbols of a document.
+///
+/// The symbols are a tree: a class has the methods it has.
+pub fn read_document_symbols(value: serde_json::Value) -> Result<Vec<DocumentSymbol>, String> {
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(entries) = value.as_array() else {
+        return Err("the server answered with symbols that could not be read".to_owned());
+    };
+    let mut symbols = Vec::with_capacity(entries.len());
+    for entry in entries {
+        symbols.push(read_document_symbol(entry)?);
+    }
+    Ok(symbols)
+}
+
+/// Reads one symbol of a document.
+///
+/// A server may answer with the flat shape instead of the tree: the place of
+/// the symbol is then the place of its name, and it has no children.
+fn read_document_symbol(value: &serde_json::Value) -> Result<DocumentSymbol, String> {
+    let Some(object) = value.as_object() else {
+        return Err("the server answered with a symbol that could not be read".to_owned());
+    };
+    if let Some(location) = object.get("location") {
+        let location: Location = serde_json::from_value(location.clone()).map_err(|error| {
+            format!("the server answered with a symbol that has no place: {error}")
+        })?;
+        let name = object
+            .get("name")
+            .and_then(|name| name.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let kind = object
+            .get("kind")
+            .and_then(|kind| kind.as_u64())
+            .unwrap_or_default();
+        return Ok(DocumentSymbol {
+            name,
+            detail: None,
+            kind: SymbolKind::from(kind as u8),
+            range: location.range.clone(),
+            selection_range: location.range,
+            children: Vec::new(),
+        });
+    }
+    serde_json::from_value(value.clone()).map_err(|error| {
+        format!("the server answered with a symbol that could not be read: {error}")
+    })
+}
+
+/// The answer of a request that asks for the symbols of the workspace.
+pub fn read_workspace_symbols(value: serde_json::Value) -> Result<Vec<SymbolInformation>, String> {
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(entries) = value.as_array() else {
+        return Err("the server answered with symbols that could not be read".to_owned());
+    };
+    let mut symbols = Vec::with_capacity(entries.len());
+    for entry in entries {
+        symbols.push(serde_json::from_value(entry.clone()).map_err(|error| {
+            format!("the server answered with a symbol that could not be read: {error}")
+        })?);
+    }
+    Ok(symbols)
+}
+
+/// The answer of a request that asks which places of a document hold the same
+/// word.
+pub fn read_document_highlights(
+    value: serde_json::Value,
+) -> Result<Vec<DocumentHighlight>, String> {
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(entries) = value.as_array() else {
+        return Err("the server answered with places that could not be read".to_owned());
+    };
+    let mut highlights = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let highlight: DocumentHighlight =
+            serde_json::from_value(entry.clone()).map_err(|error| {
+                format!("the server answered with places that could not be read: {error}")
+            })?;
+        highlights.push(highlight);
+    }
+    Ok(highlights)
+}
+
 /// Reads one lens.
 fn read_code_lens(value: &serde_json::Value) -> Result<CodeLens, String> {
     let Some(object) = value.as_object() else {
@@ -886,7 +1242,8 @@ pub struct ServerCapabilities {
     pub inlay_hint_provider: Option<serde_json::Value>,
     /// Whether the server can complete code.
     #[serde(default, rename = "completionProvider")]
-    pub completion_provider: Option<serde_json::Value>,    /// How the server wants to be told about changes to a document.
+    pub completion_provider: Option<serde_json::Value>,
+    /// How the server wants to be told about changes to a document.
     #[serde(
         default,
         rename = "textDocumentSync",
@@ -912,9 +1269,67 @@ pub struct ServerCapabilities {
     /// What the server says about the lenses it offers.
     #[serde(default, rename = "codeLensProvider")]
     pub code_lens_provider: Option<serde_json::Value>,
+    /// What the server says about the symbols of a document.
+    #[serde(default, rename = "documentSymbolProvider")]
+    pub document_symbol_provider: Option<serde_json::Value>,
+    /// What the server says about the symbols of the workspace.
+    #[serde(default, rename = "workspaceSymbolProvider")]
+    pub workspace_symbol_provider: Option<serde_json::Value>,
+    /// What the server says about where a thing is defined.
+    #[serde(default, rename = "definitionProvider")]
+    pub definition_provider: Option<serde_json::Value>,
+    /// What the server says about where the type of a thing is defined.
+    #[serde(default, rename = "typeDefinitionProvider")]
+    pub type_definition_provider: Option<serde_json::Value>,
+    /// What the server says about where a thing is implemented.
+    #[serde(default, rename = "implementationProvider")]
+    pub implementation_provider: Option<serde_json::Value>,
+    /// What the server says about where a thing is used.
+    #[serde(default, rename = "referencesProvider")]
+    pub references_provider: Option<serde_json::Value>,
+    /// What the server says about the places in a document that are the same
+    /// word.
+    #[serde(default, rename = "documentHighlightProvider")]
+    pub document_highlight_provider: Option<serde_json::Value>,
 }
 
 impl ServerCapabilities {
+    /// Whether the server can list the symbols of a document.
+    pub fn supports_document_symbols(&self) -> bool {
+        self.document_symbol_provider.is_some()
+    }
+
+    /// Whether the server can look for symbols in the workspace.
+    pub fn supports_workspace_symbols(&self) -> bool {
+        self.workspace_symbol_provider.is_some()
+    }
+
+    /// Whether the server can say where a thing is defined.
+    pub fn supports_definitions(&self) -> bool {
+        self.definition_provider.is_some()
+    }
+
+    /// Whether the server can say where the type of a thing is defined.
+    pub fn supports_type_definitions(&self) -> bool {
+        self.type_definition_provider.is_some()
+    }
+
+    /// Whether the server can say where a thing is implemented.
+    pub fn supports_implementations(&self) -> bool {
+        self.implementation_provider.is_some()
+    }
+
+    /// Whether the server can say where a thing is used.
+    pub fn supports_references(&self) -> bool {
+        self.references_provider.is_some()
+    }
+
+    /// Whether the server can say which places of a document hold the same
+    /// word.
+    pub fn supports_document_highlights(&self) -> bool {
+        self.document_highlight_provider.is_some()
+    }
+
     /// The legend of the semantic tokens the server paints with.
     ///
     /// A server that paints tokens says so in one of two ways: `true` —

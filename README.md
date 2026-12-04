@@ -34,6 +34,11 @@ GPUI 的单向状态更新、帧调度和组件化思想，但不依赖 GPUI，�
 - 崩溃恢复：没保存的文件每 5 秒留一份备份，编辑器再次启动时放回编辑器；
 - 语言服务器的语义 token（`textDocument/semanticTokens/full`）、签名提示
   （`textDocument/signatureHelp`）和代码透镜（`textDocument/codeLens`）；
+- 语言服务器说的「地方」：转到定义、转到类型定义、转到实现、查找所有引用，
+  四条共用一条通道，答案自己带着「回答的是哪一问」；
+- 光标下的词在文档里的其他位置（`textDocument/documentHighlight`）会被点亮；
+- 文档大纲（`textDocument/documentSymbol`）和工作区符号搜索（`workspace/symbol`）；
+  服务器能说的时候用服务器说的，不能说的时候编辑器自己建索引；
 - 扩展市场：设置里写 `extensions.marketplaces`，安装框里写扩展的 id 就能装；
 - 全局搜索住在侧边栏里：查找框和替换框都在侧边栏顶上，结果按文件分组，
   替换框在 `Ctrl+Shift+H` 打开——之前它在侧边栏里是看不见的；
@@ -128,6 +133,44 @@ cargo run
 cargo run -p codeweaver-platform --example agent_end_to_end
 cargo run -p codeweaver-platform --example file_agent_check
 ```
+
+## 语言服务器说的「地方」
+
+编辑器问语言服务器「这个东西在哪里」，问法有四种，答案都是**一串地方**：
+
+| 按键 | 问的是 | 协议里的方法 |
+|---|---|---|
+| `F12` | 这东西是在哪儿做的 | `textDocument/definition` |
+| `Ctrl+F12` | 这东西的**类型**是在哪儿做的 | `textDocument/typeDefinition` |
+| `Ctrl+Shift+F12` | 这东西是在哪儿**被做出来**的 | `textDocument/implementation` |
+| `Shift+F12` | 这东西在哪儿**被用过** | `textDocument/references` |
+
+「转到」的三种会打开那个文件并把光标停在那儿；「查找所有引用」把每一处列到
+侧边栏的搜索结果里，点一下就跳过去。
+
+**服务器没说它能做，就不问。** 能力表里没有这一项时按 `F12` 只会得到一句
+「语言服务器请求失败」，不会白等一个永远不会回来的回答。
+
+四条问答共用一条通道，**答案自己带着「回答的是哪一问」**：问答是分开问的，
+晚回来的答案不会串到别的问题上去。
+
+## 光标下的词
+
+光标停在一个词上时，编辑器会问服务器这个文档里还有哪些地方写着同一个词
+（`textDocument/documentHighlight`），那些地方会被点亮。换了词就再问一次；
+服务器说它不做这件事，就一个也不问。
+
+## 文档大纲
+
+`Ctrl+Alt+T` 打开当前文档的大纲：服务器说的符号树（`textDocument/documentSymbol`）
+按层缩进列出来，回车跳到那儿。服务器没有这一项能力时，编辑器会说明白，
+不会拿自己猜的东西冒充大纲。
+
+## 工作区符号
+
+`Ctrl+Shift+O` 在工作区里找符号。**服务器能找的时候找的是服务器**
+（`workspace/symbol`）：在框里写的名字会送到服务器，服务器把找到的符号列出来。
+服务器不会找的时候，编辑器用自己的索引来列——那条路一直都在，没有被拿掉。
 
 ## 扩展市场
 

@@ -7,8 +7,11 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use codeweaver_lsp::protocol::{CompletionItem, Position, Range, TextChange};
-use codeweaver_lsp::{Client, LspEvent, ServerConfig};
+use codeweaver_lsp::protocol::{
+    CompletionItem, DocumentHighlight, DocumentHighlightKind, DocumentSymbol, Location, Position,
+    Range, SymbolInformation, SymbolKind, TextChange,
+};
+use codeweaver_lsp::{Client, LspEvent, PlaceQuery, ServerConfig};
 
 /// Starts the fake server.
 fn client() -> Client {
@@ -415,4 +418,216 @@ fn a_server_that_can_do_none_of_it_is_not_asked() {
             .is_err()
     );
     assert!(client.request_code_lens("file:///tmp/main.rs").is_err());
+    // The seven navigation things as well: a server that does not say it can
+    // do them is not troubled with them.
+    assert!(!client.supports_document_symbols());
+    assert!(!client.supports_workspace_symbols());
+    assert!(!client.supports_definitions());
+    assert!(!client.supports_type_definitions());
+    assert!(!client.supports_implementations());
+    assert!(!client.supports_references());
+    assert!(!client.supports_document_highlights());
+    assert!(
+        client
+            .request_document_symbol("file:///tmp/main.rs")
+            .is_err()
+    );
+    assert!(client.request_workspace_symbol("alpha").is_err());
+    assert!(
+        client
+            .request_definition("file:///tmp/main.rs", Position::new(0, 0))
+            .is_err()
+    );
+    assert!(
+        client
+            .request_type_definition("file:///tmp/main.rs", Position::new(0, 0))
+            .is_err()
+    );
+    assert!(
+        client
+            .request_implementation("file:///tmp/main.rs", Position::new(0, 0))
+            .is_err()
+    );
+    assert!(
+        client
+            .request_references("file:///tmp/main.rs", Position::new(0, 0), true)
+            .is_err()
+    );
+    assert!(
+        client
+            .request_document_highlight("file:///tmp/main.rs", Position::new(0, 0))
+            .is_err()
+    );
+}
+
+/// The symbols of a document, once they arrive.
+fn document_symbols(client: &Client) -> Vec<DocumentSymbol> {
+    let answer = wait_for(|| {
+        let mut answers = client.drain_document_symbols();
+        (!answers.is_empty()).then(|| answers.remove(0))
+    });
+    answer.expect("the server answered")
+}
+
+/// The symbols of the workspace, once they arrive.
+fn workspace_symbols(client: &Client) -> Vec<SymbolInformation> {
+    let answer = wait_for(|| {
+        let mut answers = client.drain_workspace_symbols();
+        (!answers.is_empty()).then(|| answers.remove(0))
+    });
+    answer.expect("the server answered")
+}
+
+/// The places of one question, once they arrive.
+fn places(client: &Client, wanted: PlaceQuery) -> Vec<Location> {
+    let answer = wait_for(|| {
+        let mut answers = client.drain_places();
+        (!answers.is_empty()).then(|| answers.remove(0))
+    });
+    let (query, result) = answer;
+    assert_eq!(
+        query, wanted,
+        "the answer is about the question that was asked"
+    );
+    result.expect("the server answered")
+}
+
+/// The places that hold the same word, once they arrive.
+fn highlights(client: &Client) -> Vec<DocumentHighlight> {
+    let answer = wait_for(|| {
+        let mut answers = client.drain_highlights();
+        (!answers.is_empty()).then(|| answers.remove(0))
+    });
+    answer.expect("the server answered")
+}
+
+#[test]
+fn the_symbols_of_a_document_arrive() {
+    let client = client();
+    client
+        .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
+        .expect("the document opens");
+
+    client
+        .request_document_symbol("file:///tmp/main.rs")
+        .expect("the request goes through");
+
+    let symbols = document_symbols(&client);
+    assert_eq!(symbols.len(), 2, "the server named two symbols");
+    assert_eq!(symbols[0].name, "alpha");
+    assert_eq!(symbols[0].kind, SymbolKind::Function);
+    assert_eq!(symbols[0].detail.as_deref(), Some("fn alpha()"));
+    // The class has a method of its own: the symbols are a tree.
+    assert_eq!(symbols[1].name, "Beta");
+    assert_eq!(symbols[1].kind, SymbolKind::Class);
+    assert_eq!(symbols[1].children.len(), 1, "the class has a method");
+    assert_eq!(symbols[1].children[0].name, "beta");
+    assert_eq!(symbols[1].children[0].kind, SymbolKind::Function);
+}
+
+#[test]
+fn the_symbols_of_the_workspace_arrive() {
+    let client = client();
+    client
+        .request_workspace_symbol("alpha")
+        .expect("the request goes through");
+
+    let symbols = workspace_symbols(&client);
+    assert_eq!(symbols.len(), 2, "the server named two symbols");
+    assert_eq!(symbols[0].name, "alpha");
+    assert_eq!(symbols[0].kind, SymbolKind::Function);
+    assert_eq!(symbols[0].container_name.as_deref(), Some("root"));
+    assert_eq!(symbols[1].name, "Beta");
+    assert_eq!(symbols[1].kind, SymbolKind::Class);
+    assert_eq!(symbols[1].location.uri, "file:///tmp/main.rs");
+}
+
+#[test]
+fn the_place_a_thing_is_made_at_arrives() {
+    let client = client();
+    client
+        .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
+        .expect("the document opens");
+
+    client
+        .request_definition("file:///tmp/main.rs", Position::new(0, 0))
+        .expect("the request goes through");
+
+    let found = places(&client, PlaceQuery::Definition);
+    assert_eq!(found.len(), 1, "the server pointed at one place");
+    assert_eq!(found[0].uri, "file:///tmp/main.rs");
+    assert_eq!(found[0].range.start.line, 1);
+}
+
+#[test]
+fn the_place_the_type_of_a_thing_is_made_at_arrives() {
+    let client = client();
+    client
+        .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
+        .expect("the document opens");
+
+    client
+        .request_type_definition("file:///tmp/main.rs", Position::new(0, 0))
+        .expect("the request goes through");
+
+    let found = places(&client, PlaceQuery::TypeDefinition);
+    assert_eq!(found.len(), 1, "the server pointed at one place");
+    // The type is written somewhere else than the name itself.
+    assert_eq!(found[0].range.start.line, 2);
+}
+
+#[test]
+fn the_place_a_thing_is_carried_out_at_arrives() {
+    let client = client();
+    client
+        .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
+        .expect("the document opens");
+
+    client
+        .request_implementation("file:///tmp/main.rs", Position::new(0, 0))
+        .expect("the request goes through");
+
+    let found = places(&client, PlaceQuery::Implementation);
+    assert_eq!(found.len(), 1, "the server pointed at one place");
+    // The body is written somewhere else than the name and its type.
+    assert_eq!(found[0].range.start.line, 3);
+}
+
+#[test]
+fn the_places_a_thing_is_used_at_arrive() {
+    let client = client();
+    client
+        .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
+        .expect("the document opens");
+
+    client
+        .request_references("file:///tmp/main.rs", Position::new(0, 0), true)
+        .expect("the request goes through");
+
+    let found = places(&client, PlaceQuery::References);
+    assert_eq!(found.len(), 2, "the thing is used in two places");
+    assert_eq!(found[0].range.start.line, 1);
+    assert_eq!(found[1].range.start.line, 4);
+    assert_eq!(
+        found[0].uri, found[1].uri,
+        "both places are in the same file"
+    );
+}
+
+#[test]
+fn the_places_that_hold_the_same_word_arrive() {
+    let client = client();
+    client
+        .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
+        .expect("the document opens");
+
+    client
+        .request_document_highlight("file:///tmp/main.rs", Position::new(0, 0))
+        .expect("the request goes through");
+
+    let found = highlights(&client);
+    assert_eq!(found.len(), 2, "the word is in two places");
+    assert_eq!(found[0].range.start.line, 1);
+    assert_eq!(found[1].range.start.line, 4);
+    assert_eq!(found[0].kind, Some(DocumentHighlightKind::Text));
 }

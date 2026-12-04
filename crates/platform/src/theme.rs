@@ -160,6 +160,13 @@ pub struct Window {
     pub editor_find_match_highlight_background: Color,
     pub editor_bracket_match_background: Color,
     pub editor_bracket_match_border: Color,
+    /// The places of the document that hold the same word as the one at the
+    /// caret.
+    ///
+    /// The language server says which places those are. The color is soft on
+    /// purpose: the word is still there to be read, and the color only says
+    /// that the same word is somewhere else.
+    pub editor_word_highlight_background: Color,
     /// The dot that stands for the text that is folded away.
     pub editor_folded_foreground: Color,
     pub editor_error_foreground: Color,
@@ -766,6 +773,12 @@ impl Window {
                 "editorBracketMatch.border",
                 "editorBracketMatch.background",
                 rgb(26, 115, 107),
+            ),
+            editor_word_highlight_background: slot(
+                colors,
+                "editor.symbolHighlightBackground",
+                "editor.wordHighlightBackground",
+                rgb(52, 58, 70),
             ),
             editor_folded_foreground: slot(
                 colors,

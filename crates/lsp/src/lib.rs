@@ -36,7 +36,8 @@ use serde_json::{Value, json};
 use crate::{
     framing::{FrameReader, serialize},
     protocol::{
-        CodeAction, CodeLens, CompletionItem, CompletionList, Diagnostic, Position, Range,
+        CodeAction, CodeLens, CompletionItem, CompletionList, Diagnostic, DocumentHighlight,
+    DocumentSymbol, Location, Position, Range, SymbolInformation,
         SemanticTokens, SemanticTokensLegend, ServerCommand, SignatureHelp, TextChange,
         TextDocumentIdentifier, TextDocumentItem, TextDocumentSyncKind, TextEdit,
         VersionedTextDocumentIdentifier, WorkspaceEdit,
@@ -124,6 +125,17 @@ enum Pending {
     /// The answer of a request that asks for more about one item of a
     /// completion list.
     ResolvedItem(Sender<Result<CompletionItem, LspError>>),
+    /// The symbols of a document.
+    DocumentSymbols(Sender<Result<Vec<DocumentSymbol>, LspError>>),
+    /// The symbols of the workspace.
+    WorkspaceSymbols(Sender<Result<Vec<SymbolInformation>, LspError>>),
+    /// The places the server points at.
+    ///
+    /// The question is carried with the answer: the four questions have the
+    /// same shape and are not the same question.
+    Places(PlaceQuery, Sender<(PlaceQuery, Result<Vec<Location>, LspError>)>),
+    /// The places of a document that hold the same word.
+    Highlights(Sender<Result<Vec<DocumentHighlight>, LspError>>),
 }
 
 /// The document that was opened before the handshake was done.
@@ -135,6 +147,22 @@ struct Waiting {
     language_id: String,
     version: i64,
     text: String,
+}
+
+/// What the editor asked for when it asked for places.
+///
+/// The four questions have the same answer — a list of places — but they are
+/// not the same question: where a thing is made is not where it is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceQuery {
+    /// Where the thing under the caret is made.
+    Definition,
+    /// Where the type of the thing under the caret is made.
+    TypeDefinition,
+    /// Where the thing under the caret is carried out.
+    Implementation,
+    /// Where the thing under the caret is used.
+    References,
 }
 
 /// What the server says it can do.
@@ -164,6 +192,21 @@ pub struct Abilities {
     pub code_lens: bool,
     /// Whether the server can say more about an item of a completion list.
     pub completion_resolve: bool,
+    /// Whether the server can list the symbols of a document.
+    pub document_symbols: bool,
+    /// Whether the server can look for symbols in the workspace.
+    pub workspace_symbols: bool,
+    /// Whether the server can say where a thing is made.
+    pub definitions: bool,
+    /// Whether the server can say where the type of a thing is made.
+    pub type_definitions: bool,
+    /// Whether the server can say where a thing is carried out.
+    pub implementations: bool,
+    /// Whether the server can say where a thing is used.
+    pub references: bool,
+    /// Whether the server can say which places of a document hold the same
+    /// word.
+    pub document_highlights: bool,
 }
 
 impl Abilities {
@@ -193,6 +236,42 @@ impl Abilities {
         self.completion_resolve
     }
 
+    /// Whether the server can list the symbols of a document.
+    pub fn supports_document_symbols(&self) -> bool {
+        self.document_symbols
+    }
+
+    /// Whether the server can look for symbols in the workspace.
+    pub fn supports_workspace_symbols(&self) -> bool {
+        self.workspace_symbols
+    }
+
+    /// Whether the server can say where a thing is made.
+    pub fn supports_definitions(&self) -> bool {
+        self.definitions
+    }
+
+    /// Whether the server can say where the type of a thing is made.
+    pub fn supports_type_definitions(&self) -> bool {
+        self.type_definitions
+    }
+
+    /// Whether the server can say where a thing is carried out.
+    pub fn supports_implementations(&self) -> bool {
+        self.implementations
+    }
+
+    /// Whether the server can say where a thing is used.
+    pub fn supports_references(&self) -> bool {
+        self.references
+    }
+
+    /// Whether the server can say which places of a document hold the same
+    /// word.
+    pub fn supports_document_highlights(&self) -> bool {
+        self.document_highlights
+    }
+
     /// The legend of the semantic tokens the server paints with.
     pub fn semantic_tokens_legend(&self) -> Option<&SemanticTokensLegend> {
         self.semantic_tokens.as_ref()
@@ -210,6 +289,13 @@ impl Default for Abilities {
             signature_help: false,
             code_lens: false,
             completion_resolve: false,
+            document_symbols: false,
+            workspace_symbols: false,
+            definitions: false,
+            type_definitions: false,
+            implementations: false,
+            references: false,
+            document_highlights: false,
         }
     }
 }
@@ -257,6 +343,18 @@ pub struct Client {
     /// Where the answers of the requests that ask for more about one item of
     /// a completion list go.
     resolved_item_sender: Sender<Result<CompletionItem, LspError>>,
+    document_symbols: Receiver<Result<Vec<DocumentSymbol>, LspError>>,
+    /// Where the answers of the document symbol requests go.
+    document_symbol_sender: Sender<Result<Vec<DocumentSymbol>, LspError>>,
+    workspace_symbols: Receiver<Result<Vec<SymbolInformation>, LspError>>,
+    /// Where the answers of the workspace symbol requests go.
+    workspace_symbol_sender: Sender<Result<Vec<SymbolInformation>, LspError>>,
+    places: Receiver<(PlaceQuery, Result<Vec<Location>, LspError>)>,
+    /// Where the answers of the requests that ask for places go.
+    place_sender: Sender<(PlaceQuery, Result<Vec<Location>, LspError>)>,
+    highlights: Receiver<Result<Vec<DocumentHighlight>, LspError>>,
+    /// Where the answers of the document highlight requests go.
+    highlight_sender: Sender<Result<Vec<DocumentHighlight>, LspError>>,
     running: Arc<AtomicBool>,
     /// Whether the handshake is done.
     ready: Arc<AtomicBool>,
@@ -307,6 +405,10 @@ impl Client {
         let (signature_help_sender, signature_helps) = channel();
         let (code_lens_sender, code_lenses) = channel();
         let (resolved_item_sender, resolved_items) = channel();
+        let (document_symbol_sender, document_symbols) = channel();
+        let (workspace_symbol_sender, workspace_symbols) = channel();
+        let (place_sender, places) = channel();
+        let (highlight_sender, highlights) = channel();
         let client_completions = completion_sender.clone();
         let client_responses = response_sender.clone();
         let client_formattings = formatting_sender.clone();
@@ -319,6 +421,10 @@ impl Client {
         let client_signature_helps = signature_help_sender.clone();
         let client_code_lenses = code_lens_sender.clone();
         let client_resolved_items = resolved_item_sender.clone();
+        let client_document_symbols = document_symbol_sender.clone();
+        let client_workspace_symbols = workspace_symbol_sender.clone();
+        let client_places = place_sender.clone();
+        let client_highlights = highlight_sender.clone();
         let pending: Arc<Mutex<HashMap<i64, Pending>>> = Arc::new(Mutex::new(HashMap::new()));
         let next_id = Arc::new(Mutex::new(1));
         let running = Arc::new(AtomicBool::new(true));
@@ -390,6 +496,14 @@ impl Client {
             code_lens_sender: client_code_lenses,
             resolved_items,
             resolved_item_sender: client_resolved_items,
+            document_symbols,
+            document_symbol_sender: client_document_symbols,
+            workspace_symbols,
+            workspace_symbol_sender: client_workspace_symbols,
+            places,
+            place_sender: client_places,
+            highlights,
+            highlight_sender: client_highlights,
             running,
             ready,
             abilities,
@@ -948,6 +1062,253 @@ impl Client {
         Ok(id)
     }
 
+    /// Asks the server for the symbols of a document.
+    ///
+    /// The symbols are a tree: a class has the methods it has. The answer
+    /// arrives later: it is in [`Client::drain_document_symbols`].
+    pub fn request_document_symbol(&self, uri: &str) -> Result<i64, LspError> {
+        if !self.supports_document_symbols() {
+            return Err(LspError::Protocol(
+                "the server does not list the symbols of a document".to_owned(),
+            ));
+        }
+        let id = self.next_id();
+        self.pending
+            .lock()
+            .expect("the pending lock is not poisoned")
+            .insert(
+                id,
+                Pending::DocumentSymbols(self.document_symbol_sender.clone()),
+            );
+
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "textDocument/documentSymbol",
+            "params": {
+                "textDocument": TextDocumentIdentifier { uri: uri.to_owned() },
+            },
+        });
+        if let Err(error) = self.write(&message) {
+            self.pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    /// Asks the server for the symbols of the workspace.
+    ///
+    /// The answer arrives later: it is in [`Client::drain_workspace_symbols`].
+    pub fn request_workspace_symbol(&self, query: &str) -> Result<i64, LspError> {
+        if !self.supports_workspace_symbols() {
+            return Err(LspError::Protocol(
+                "the server does not look for symbols in the workspace".to_owned(),
+            ));
+        }
+        let id = self.next_id();
+        self.pending
+            .lock()
+            .expect("the pending lock is not poisoned")
+            .insert(
+                id,
+                Pending::WorkspaceSymbols(self.workspace_symbol_sender.clone()),
+            );
+
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "workspace/symbol",
+            "params": { "query": query },
+        });
+        if let Err(error) = self.write(&message) {
+            self.pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    /// Asks the server where the thing under the caret is made.
+    ///
+    /// The answer arrives later: it is in [`Client::drain_places`].
+    pub fn request_definition(&self, uri: &str, position: Position) -> Result<i64, LspError> {
+        if !self.supports_definitions() {
+            return Err(LspError::Protocol(
+                "the server does not say where a thing is made".to_owned(),
+            ));
+        }
+        self.request_places(
+            PlaceQuery::Definition,
+            "textDocument/definition",
+            uri,
+            position,
+        )
+    }
+
+    /// Asks the server where the type of the thing under the caret is made.
+    pub fn request_type_definition(
+        &self,
+        uri: &str,
+        position: Position,
+    ) -> Result<i64, LspError> {
+        if !self.supports_type_definitions() {
+            return Err(LspError::Protocol(
+                "the server does not say where the type of a thing is made".to_owned(),
+            ));
+        }
+        self.request_places(
+            PlaceQuery::TypeDefinition,
+            "textDocument/typeDefinition",
+            uri,
+            position,
+        )
+    }
+
+    /// Asks the server where the thing under the caret is carried out.
+    pub fn request_implementation(
+        &self,
+        uri: &str,
+        position: Position,
+    ) -> Result<i64, LspError> {
+        if !self.supports_implementations() {
+            return Err(LspError::Protocol(
+                "the server does not say where a thing is carried out".to_owned(),
+            ));
+        }
+        self.request_places(
+            PlaceQuery::Implementation,
+            "textDocument/implementation",
+            uri,
+            position,
+        )
+    }
+
+    /// Asks the server where the thing under the caret is used.
+    ///
+    /// `include_declaration` says whether the place the thing is made is one
+    /// of the answers: a person who wants the uses does not want the place it
+    /// was made.
+    pub fn request_references(
+        &self,
+        uri: &str,
+        position: Position,
+        include_declaration: bool,
+    ) -> Result<i64, LspError> {
+        if !self.supports_references() {
+            return Err(LspError::Protocol(
+                "the server does not say where a thing is used".to_owned(),
+            ));
+        }
+        let id = self.next_id();
+        self.pending
+            .lock()
+            .expect("the pending lock is not poisoned")
+            .insert(
+                id,
+                Pending::Places(PlaceQuery::References, self.place_sender.clone()),
+            );
+
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "textDocument/references",
+            "params": {
+                "textDocument": TextDocumentIdentifier { uri: uri.to_owned() },
+                "position": position,
+                "context": { "includeDeclaration": include_declaration },
+            },
+        });
+        if let Err(error) = self.write(&message) {
+            self.pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    /// Asks the server which places of a document hold the same word.
+    ///
+    /// The answer arrives later: it is in [`Client::drain_highlights`].
+    pub fn request_document_highlight(
+        &self,
+        uri: &str,
+        position: Position,
+    ) -> Result<i64, LspError> {
+        if !self.supports_document_highlights() {
+            return Err(LspError::Protocol(
+                "the server does not say which places hold the same word".to_owned(),
+            ));
+        }
+        let id = self.next_id();
+        self.pending
+            .lock()
+            .expect("the pending lock is not poisoned")
+            .insert(id, Pending::Highlights(self.highlight_sender.clone()));
+
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "textDocument/documentHighlight",
+            "params": {
+                "textDocument": TextDocumentIdentifier { uri: uri.to_owned() },
+                "position": position,
+            },
+        });
+        if let Err(error) = self.write(&message) {
+            self.pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    /// Asks the server about the places of things.
+    ///
+    /// The four questions have the same shape, so they share one way in.
+    fn request_places(
+        &self,
+        query: PlaceQuery,
+        method: &str,
+        uri: &str,
+        position: Position,
+    ) -> Result<i64, LspError> {
+        let id = self.next_id();
+        self.pending
+            .lock()
+            .expect("the pending lock is not poisoned")
+            .insert(
+                id,
+                Pending::Places(query, self.place_sender.clone()),
+            );
+
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": {
+                "textDocument": TextDocumentIdentifier { uri: uri.to_owned() },
+                "position": position,
+            },
+        });
+        if let Err(error) = self.write(&message) {
+            self.pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
+            return Err(error);
+        }
+        Ok(id)
+    }
+
     /// Returns every event that arrived since the last call.
     pub fn drain_events(&self) -> Vec<LspEvent> {
         self.events.try_iter().collect()
@@ -992,6 +1353,32 @@ impl Client {
     /// the last call.
     pub fn drain_prepare_renames(&self) -> Vec<Result<Option<Range>, LspError>> {
         self.prepare_renames.try_iter().collect()
+    }
+
+    /// Returns the answers of the document symbol requests that arrived since
+    /// the last call.
+    pub fn drain_document_symbols(&self) -> Vec<Result<Vec<DocumentSymbol>, LspError>> {
+        self.document_symbols.try_iter().collect()
+    }
+
+    /// Returns the answers of the workspace symbol requests that arrived since
+    /// the last call.
+    pub fn drain_workspace_symbols(&self) -> Vec<Result<Vec<SymbolInformation>, LspError>> {
+        self.workspace_symbols.try_iter().collect()
+    }
+
+    /// Returns the answers of the requests that ask for places.
+    ///
+    /// The question is carried with the answer: where a thing is made is not
+    /// where it is used.
+    pub fn drain_places(&self) -> Vec<(PlaceQuery, Result<Vec<Location>, LspError>)> {
+        self.places.try_iter().collect()
+    }
+
+    /// Returns the answers of the document highlight requests that arrived
+    /// since the last call.
+    pub fn drain_highlights(&self) -> Vec<Result<Vec<DocumentHighlight>, LspError>> {
+        self.highlights.try_iter().collect()
     }
 
     /// The characters the server wants to hear about when a character is typed.
@@ -1087,6 +1474,56 @@ impl Client {
         self.abilities
             .get()
             .is_some_and(|abilities| abilities.supports_completion_resolve())
+    }
+
+    /// Whether the server can list the symbols of a document.
+    pub fn supports_document_symbols(&self) -> bool {
+        self.abilities
+            .get()
+            .is_some_and(|abilities| abilities.supports_document_symbols())
+    }
+
+    /// Whether the server can look for symbols in the workspace.
+    pub fn supports_workspace_symbols(&self) -> bool {
+        self.abilities
+            .get()
+            .is_some_and(|abilities| abilities.supports_workspace_symbols())
+    }
+
+    /// Whether the server can say where a thing is made.
+    pub fn supports_definitions(&self) -> bool {
+        self.abilities
+            .get()
+            .is_some_and(|abilities| abilities.supports_definitions())
+    }
+
+    /// Whether the server can say where the type of a thing is made.
+    pub fn supports_type_definitions(&self) -> bool {
+        self.abilities
+            .get()
+            .is_some_and(|abilities| abilities.supports_type_definitions())
+    }
+
+    /// Whether the server can say where a thing is carried out.
+    pub fn supports_implementations(&self) -> bool {
+        self.abilities
+            .get()
+            .is_some_and(|abilities| abilities.supports_implementations())
+    }
+
+    /// Whether the server can say where a thing is used.
+    pub fn supports_references(&self) -> bool {
+        self.abilities
+            .get()
+            .is_some_and(|abilities| abilities.supports_references())
+    }
+
+    /// Whether the server can say which places of a document hold the same
+    /// word.
+    pub fn supports_document_highlights(&self) -> bool {
+        self.abilities
+            .get()
+            .is_some_and(|abilities| abilities.supports_document_highlights())
     }
 
     /// The next id of a request.
@@ -1196,6 +1633,13 @@ fn handshake(
             signature_help: capabilities.supports_signature_help(),
             code_lens: capabilities.supports_code_lens(),
             completion_resolve: capabilities.supports_completion_resolve(),
+            document_symbols: capabilities.supports_document_symbols(),
+            workspace_symbols: capabilities.supports_workspace_symbols(),
+            definitions: capabilities.supports_definitions(),
+            type_definitions: capabilities.supports_type_definitions(),
+            implementations: capabilities.supports_implementations(),
+            references: capabilities.supports_references(),
+            document_highlights: capabilities.supports_document_highlights(),
             sync_kind: capabilities.text_document_sync,
             inlay_hints: matches!(
                 capabilities.inlay_hint_provider,
@@ -1320,6 +1764,18 @@ fn read_loop(
             Pending::ResolvedItem(sender) => {
                 let _ = sender.send(Err(LspError::Closed));
             }
+            Pending::DocumentSymbols(sender) => {
+                let _ = sender.send(Err(LspError::Closed));
+            }
+            Pending::WorkspaceSymbols(sender) => {
+                let _ = sender.send(Err(LspError::Closed));
+            }
+            Pending::Places(query, sender) => {
+                let _ = sender.send((query, Err(LspError::Closed)));
+            }
+            Pending::Highlights(sender) => {
+                let _ = sender.send(Err(LspError::Closed));
+            }
             Pending::Completion(_) => {}
         }
     }
@@ -1434,6 +1890,29 @@ fn dispatch(
                     let _ = sender.send(outcome.and_then(|value| {
                         serde_json::from_value(value)
                             .map_err(|error| LspError::Protocol(error.to_string()))
+                    }));
+                }
+                Pending::DocumentSymbols(sender) => {
+                    let _ = sender.send(outcome.and_then(|value| {
+                        crate::protocol::read_document_symbols(value).map_err(LspError::Protocol)
+                    }));
+                }
+                Pending::WorkspaceSymbols(sender) => {
+                    let _ = sender.send(outcome.and_then(|value| {
+                        crate::protocol::read_workspace_symbols(value).map_err(LspError::Protocol)
+                    }));
+                }
+                Pending::Places(query, sender) => {
+                    let _ = sender.send((
+                        query,
+                        outcome.and_then(|value| {
+                            crate::protocol::read_locations(value).map_err(LspError::Protocol)
+                        }),
+                    ));
+                }
+                Pending::Highlights(sender) => {
+                    let _ = sender.send(outcome.and_then(|value| {
+                        crate::protocol::read_document_highlights(value).map_err(LspError::Protocol)
                     }));
                 }
                 Pending::Answer(sender) => {

@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 
 use codeweaver_lsp::{
     ServerConfig, positions,
-    protocol::{Diagnostic, DiagnosticSeverity, Position, Range, TextChange, TextEdit},
+    protocol::{
+        Diagnostic, DiagnosticSeverity, DocumentHighlight, Position, Range, TextChange, TextEdit,
+    },
 };
-use codeweaver_syntax::Language;
+use codeweaver_syntax::{Language, SymbolKind};
 use codeweaver_text::{Buffer, BufferChange, TextOffset};
 
 use crate::editor_view::{DiagnosticAnnotation, Mark, MarkSeverity};
@@ -221,6 +223,69 @@ pub fn annotations_for(buffer: &Buffer, diagnostics: &[Diagnostic]) -> Vec<Diagn
             message: diagnostic.message.clone(),
         })
     }).collect()
+}
+
+/// The places the server lit up, as ranges of the buffer.
+///
+/// The places the server gives are in its own units, so they are worked out
+/// against the text that is there now. A place that is not in the document
+/// is left out: the answer is about another text.
+pub fn highlights_for(buffer: &Buffer, highlights: &[DocumentHighlight]) -> Vec<TextRange<usize>> {
+    highlights
+        .iter()
+        .filter_map(|highlight| {
+            let start = positions::offset_at(buffer, highlight.range.start)?;
+            let end = positions::offset_at(buffer, highlight.range.end)?;
+            Some(start..end)
+        })
+        .collect()
+}
+
+/// The word the caret is in, as a range of the buffer.
+///
+/// The word is the run of letters, digits and underscores around the caret.
+/// A caret that is not in a word has no word: there is nothing to ask about.
+pub fn the_word_at(buffer: &Buffer, caret: usize) -> Option<TextRange<usize>> {
+    let line = buffer.line_of_offset(caret);
+    let text = buffer.line_text(line);
+    let start = buffer.line_range(line).start.0;
+    let column = caret.saturating_sub(start).min(text.len());
+    let bytes = text.as_bytes();
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut from = column;
+    while from > 0 && is_word(bytes[from - 1]) {
+        from -= 1;
+    }
+    let mut to = column;
+    while to < bytes.len() && is_word(bytes[to]) {
+        to += 1;
+    }
+    if from == to {
+        return None;
+    }
+    Some(start + from..start + to)
+}
+
+/// What a symbol of the protocol is, in the editor's own words.
+///
+/// The protocol knows more kinds than the editor does: a kind that is not
+/// here is a variable, which is the least that can be said about a name that
+/// is written somewhere.
+pub fn symbol_kind_of(kind: codeweaver_lsp::protocol::SymbolKind) -> SymbolKind {
+    use codeweaver_lsp::protocol::SymbolKind as Kind;
+    match kind {
+        Kind::File | Kind::Module | Kind::Namespace | Kind::Package => SymbolKind::Module,
+        Kind::Class => SymbolKind::Class,
+        Kind::Method | Kind::Constructor | Kind::Event => SymbolKind::Method,
+        Kind::Enum => SymbolKind::Enum,
+        Kind::EnumMember => SymbolKind::Variant,
+        Kind::Interface => SymbolKind::Interface,
+        Kind::Struct => SymbolKind::Struct,
+        Kind::Function => SymbolKind::Function,
+        Kind::Constant => SymbolKind::Constant,
+        Kind::TypeParameter => SymbolKind::Type,
+        _ => SymbolKind::Variable,
+    }
 }
 
 /// The edits of a formatting answer, as ranges of the buffer.

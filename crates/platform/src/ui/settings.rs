@@ -31,6 +31,7 @@ const CATEGORY_TITLES: &[(&str, &str)] = &[
     ("search", "搜索"),
     ("files", "文件"),
     ("debug", "调试"),
+    ("telemetry", "遥测"),
 ];
 
 /// The name of the setting that says how big the text is.
@@ -55,6 +56,18 @@ pub const AUTO_SAVE_DELAY: &str = crate::auto_save::DELAY;
 /// The name of the setting that says when the work that is not saved is
 /// kept.
 pub const HOT_EXIT: &str = crate::hot_exit::SETTING;
+/// The name of the setting that says how much is written down about how the
+/// editor is used.
+pub const TELEMETRY_LEVEL: &str = crate::telemetry::Level::SETTING;
+/// The name of the setting that says how big a file may be to be treated
+/// like the others.
+pub const LARGE_FILE_MB: &str = crate::large_file::MAX_MEMORY_FOR_LARGE_FILES_MB;
+/// The name of the setting that says how many lines a file may have to be
+/// treated like the others.
+pub const LARGE_FILE_LINES: &str = crate::large_file::MAX_MEMORY_FOR_LARGE_FILES_LINES;
+/// The name of the setting that says whether the editor treats the big files
+/// differently at all.
+pub const LARGE_FILE_OPTIMIZATIONS: &str = crate::large_file::LARGE_FILE_OPTIMIZATIONS;
 
 /// Where the changes of the settings go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,6 +274,16 @@ pub struct Values {
     pub auto_save_delay: f64,
     /// When the work that is not saved is kept.
     pub hot_exit: String,
+    /// How much is written down about how the editor is used.
+    pub telemetry_level: String,
+    /// How big a file may be, in megabytes, before the editor treats it
+    /// differently from the others.
+    pub large_file_mb: f64,
+    /// How many lines a file may have before the editor treats it
+    /// differently from the others.
+    pub large_file_lines: f64,
+    /// Whether the editor treats the big files differently at all.
+    pub large_file_optimizations: bool,
 }
 
 /// The settings the editor has.///
@@ -392,6 +415,66 @@ pub fn catalog(values: &Values) -> Vec<Setting> {
                 value: values.hot_exit.clone(),
             },
             default: Value::Text(crate::hot_exit::Mode::OnExit.id().to_owned()),
+        },
+        Setting {
+            id: TELEMETRY_LEVEL,
+            title: "遥测级别",
+            description: "编辑器把自己用得怎么样写下来。关掉就什么都不写；写下来的东西只留在本机，不会自己发出去。",
+            category: "telemetry",
+            control: Control::Choice {
+                options: vec![
+                    Choice {
+                        value: crate::telemetry::Level::Off.id().to_owned(),
+                        title: "关闭".to_owned(),
+                    },
+                    Choice {
+                        value: crate::telemetry::Level::Error.id().to_owned(),
+                        title: "只写错误".to_owned(),
+                    },
+                    Choice {
+                        value: crate::telemetry::Level::All.id().to_owned(),
+                        title: "写全部".to_owned(),
+                    },
+                ],
+                value: values.telemetry_level.clone(),
+            },
+            default: Value::Text(crate::telemetry::Level::Off.id().to_owned()),
+        },
+        Setting {
+            id: LARGE_FILE_OPTIMIZATIONS,
+            title: "大文件优化",
+            description: "太大的文件不再交给语言服务器，也不再能改：编辑器跟不上这么大的文件。",
+            category: "files",
+            control: Control::Toggle {
+                value: values.large_file_optimizations,
+            },
+            default: Value::Flag(true),
+        },
+        Setting {
+            id: LARGE_FILE_MB,
+            title: "大文件的大小上限",
+            description: "超过这个大小的文件不再交给语言服务器，也不再能改，单位是 MB。",
+            category: "files",
+            control: Control::Number {
+                value: values.large_file_mb,
+                min: 1.0,
+                max: 4096.0,
+                step: 1.0,
+            },
+            default: Value::Number((crate::large_file::DEFAULT_MAX_BYTES / (1024 * 1024)) as f64),
+        },
+        Setting {
+            id: LARGE_FILE_LINES,
+            title: "大文件的行数上限",
+            description: "超过这个行数的文件不再交给语言服务器，也不再能改。",
+            category: "files",
+            control: Control::Number {
+                value: values.large_file_lines,
+                min: 1_000.0,
+                max: 2_000_000.0,
+                step: 10_000.0,
+            },
+            default: Value::Number(crate::large_file::DEFAULT_MAX_LINES as f64),
         },
     ]
 }
@@ -1343,6 +1426,10 @@ mod tests {
             auto_save: "off".to_owned(),
             auto_save_delay: 1000.0,
             hot_exit: "onExit".to_owned(),
+            telemetry_level: "off".to_owned(),
+            large_file_mb: 50.0,
+            large_file_lines: 200_000.0,
+            large_file_optimizations: true,
         }
     }
 
@@ -1437,16 +1524,17 @@ mod tests {
     fn the_kinds_of_settings_are_the_ones_that_have_settings() {
         let page = Page::new(catalog(&values()));
         let categories = page.categories();
-        assert_eq!(categories.len(), 3);
+        assert_eq!(categories.len(), 4);
         assert_eq!(categories[0], ("general", "常规"));
         assert_eq!(categories[1], ("text", "文本编辑器"));
         assert_eq!(categories[2], ("files", "文件"));
+        assert_eq!(categories[3], ("telemetry", "遥测"));
     }
 
     #[test]
     fn writing_in_the_search_box_narrows_the_list_down() {
         let mut page = Page::new(catalog(&values()));
-        assert_eq!(page.visible().len(), 9);
+        assert_eq!(page.visible().len(), 10);
         page.type_text("字号");
         let visible = page.visible();
         assert_eq!(visible.len(), 1);
@@ -1490,7 +1578,7 @@ mod tests {
         page.move_selection(-1);
         assert_eq!(page.selected_index(), Some(0));
         page.move_selection(9);
-        assert_eq!(page.selected_index(), Some(8));
+        assert_eq!(page.selected_index(), Some(9));
     }
 
     #[test]
@@ -1549,7 +1637,7 @@ mod tests {
         let mut page = Page::new(catalog(&values()));
         page.type_text("字号");
         page.clear_search();
-        assert_eq!(page.visible().len(), 9);
+        assert_eq!(page.visible().len(), 10);
     }
 
     #[test]
@@ -1562,7 +1650,7 @@ mod tests {
         assert!(layout.list.contains(Point { x: 600.0, y: 100.0 }));
         // The search box is above the tree, not inside it.
         assert!(layout.search.max_y() <= layout.tree.origin.y);
-        assert_eq!(page.categories().len(), 3, "the tree has the kinds of settings");
+        assert_eq!(page.categories().len(), 4, "the tree has the kinds of settings");
     }
 
     #[test]

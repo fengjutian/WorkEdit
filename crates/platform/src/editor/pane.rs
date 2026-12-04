@@ -99,6 +99,19 @@ pub struct EditorPane {
     /// A box is the same columns of several lines. It belongs to the file:
     /// the box of one file is not the box of another.
     pub column: Option<ColumnSelection>,
+    /// The places of the document that hold the same word as the one at the
+    /// caret.
+    ///
+    /// The language server says which places those are. They belong to the
+    /// file: two columns show two files, and each of them lights up its own
+    /// word.
+    pub occurrences: Vec<Range<usize>>,
+    /// Whether the file is too big to be edited.
+    ///
+    /// A file that is too big for the editor to work on is opened read-only:
+    /// the person can read it and search in it, but the editor does not let
+    /// them change a file that it cannot really keep up with.
+    pub read_only: bool,
 }
 
 impl EditorPane {
@@ -125,6 +138,8 @@ impl EditorPane {
             foldables: Vec::new(),
             crumbs: Vec::new(),
             column: None,
+            occurrences: Vec::new(),
+            read_only: false,
         }
     }
 
@@ -155,6 +170,8 @@ impl EditorPane {
             foldables: Vec::new(),
             crumbs: Vec::new(),
             column: None,
+            occurrences: Vec::new(),
+            read_only: false,
         }
     }
 

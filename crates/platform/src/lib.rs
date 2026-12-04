@@ -31,8 +31,10 @@
 #[path = "editor/gutter.rs"] mod gutter;
 #[path = "config/hot_exit.rs"] mod hot_exit;
 #[path = "ui/icons.rs"] mod icons;
+#[path = "i18n.rs"] mod i18n;
 #[path = "workbench/input.rs"] mod input;
 #[path = "config/keybindings.rs"] mod keybindings;
+#[path = "config/when.rs"] mod when;
 #[path = "services/launch.rs"] mod launch;
 #[path = "workbench/layout.rs"] mod layout;
 #[path = "services/lsp.rs"] mod lsp;
@@ -57,7 +59,10 @@
 #[path = "ui/status_bar.rs"] mod status_bar;
 #[path = "ui/symbol_panel.rs"] mod symbol_panel;
 #[path = "services/task.rs"] mod task;
+#[path = "services/telemetry.rs"] mod telemetry;
 #[path = "services/terminal.rs"] mod terminal;
+#[path = "services/large_file.rs"] mod large_file;
+#[path = "services/workspace_undo.rs"] mod workspace_undo;
 #[path = "ui/tab_menu.rs"] mod tab_menu;
 mod theme;
 #[cfg(test)]
@@ -139,7 +144,41 @@ enum ExplorerEdit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NavigationRequest {
     Definition,
+    TypeDefinition,
+    Implementation,
     References,
+}
+
+impl NavigationRequest {
+    /// The question, in the words of the protocol.
+    fn query(&self) -> codeweaver_lsp::PlaceQuery {
+        match self {
+            NavigationRequest::Definition => codeweaver_lsp::PlaceQuery::Definition,
+            NavigationRequest::TypeDefinition => codeweaver_lsp::PlaceQuery::TypeDefinition,
+            NavigationRequest::Implementation => codeweaver_lsp::PlaceQuery::Implementation,
+            NavigationRequest::References => codeweaver_lsp::PlaceQuery::References,
+        }
+    }
+
+    /// What the request is called, in the words of the person.
+    fn name(&self) -> &'static str {
+        match self {
+            NavigationRequest::Definition => "转到定义",
+            NavigationRequest::TypeDefinition => "转到类型定义",
+            NavigationRequest::Implementation => "转到实现",
+            NavigationRequest::References => "查找引用",
+        }
+    }
+
+    /// What is said when the answer came back.
+    fn arrived(&self) -> &'static str {
+        match self {
+            NavigationRequest::Definition => "已转到定义",
+            NavigationRequest::TypeDefinition => "已转到类型定义",
+            NavigationRequest::Implementation => "已转到实现",
+            NavigationRequest::References => "已找到引用",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,7 +192,7 @@ use shortcuts::Page as ShortcutsPage;
 use user_settings::UserSettings;
 use sidebar::{Action as SideBarAction, Row as SideBarRow};
 use status_bar::StatusBar;
-use symbol_panel::{SymbolCommand, SymbolPanel};
+use symbol_panel::{PlaceStyle, Source, SymbolCommand, SymbolPanel};
 use task::{Task, TaskOutput, TaskPanel, TaskState};
 use tab_menu::{Action as TabMenuAction, TabMenu};
 use workspace_box::{RootBox, RootItem};
@@ -389,6 +428,22 @@ pub struct NativeApplication {
     hover_pending: bool,
     /// The hover text shown beside the caret.
     hover: Option<String>,
+    /// The question about the word at the caret that is on its way.
+    ///
+    /// The document and the word are kept, so that the answer can be matched
+    /// to the question it belongs to.
+    highlight_request: Option<(String, Range<usize>)>,
+    /// The question about the word at the caret that was asked last.
+    ///
+    /// The same question is not asked twice: the answer would be the same
+    /// answer.
+    highlight_asked: Option<(String, Range<usize>)>,
+    /// The document whose symbols are being asked for.
+    outline_request: Option<String>,
+    /// The name that was asked about in the workspace, and that is on its way.
+    workspace_symbol_request: Option<String>,
+    /// The name that was asked about in the workspace last.
+    workspace_symbol_asked: Option<String>,
     /// Places left behind by definition, reference, problem, and symbol jumps.
     navigation_back: Vec<NavigationPlace>,
     /// Places that can be revisited after going back.
@@ -671,7 +726,27 @@ pub struct NativeApplication {
     /// When the work that is not saved was written the last time.
     hot_exit_written_at: Option<Instant>,
     /// When the work that is not saved is kept.
+    /// The hot exit mode.
     hot_exit_mode: hot_exit::Mode,
+    /// What the editor tells about how it is used.
+    ///
+    /// The level comes from the setting `telemetry.telemetryLevel`, and it is
+    /// off until the person asks for it. Nothing leaves the machine by
+    /// itself: the events are written to a file of the user.
+    telemetry: telemetry::Telemetry,
+    /// How the editor treats the files that are too big to be treated like
+    /// the others.
+    ///
+    /// The policy says how big a file may be, and what is turned off for a
+    /// file that is too big: the language server, the heavy features, and
+    /// the editing itself.
+    large_file_policy: large_file::LargeFilePolicy,
+    /// When the events were written to the file the last time.
+    ///
+    /// The events are not written on every frame: the window asks for them
+    /// once in a while, so that a person who is busy typing does not make
+    /// the editor write to the disk over and over.
+    telemetry_written_at: Option<Instant>,
     /// The formatting request that is on its way, and the version of the
     /// text it is about.
     ///
@@ -1043,6 +1118,28 @@ impl NativeApplication {
         // be said out loud.
         let mut workspace_file_to_open = None;
 
+        // The size of the text the person chose is remembered in a file of the
+        // user, next to the file of the keys.
+        //
+        // The settings are read **before** the file is opened: how big a file
+        // may be is one of them, and a file that is too big is opened
+        // differently from the others.
+        let settings_path = zoom::user_path();
+        let user_settings = UserSettings::read(settings_path.clone());
+        let zoom = zoom::from_settings(&user_settings);
+        let settings_errors = user_settings.errors().to_vec();
+        // How the editor treats the files that are too big to be treated like
+        // the others.
+        let large_file_policy = large_file::LargeFilePolicy::from_json(&{
+            let mut values = serde_json::Map::new();
+            for key in user_settings.keys() {
+                if let Some(value) = user_settings.get(key) {
+                    values.insert(key.to_owned(), value.clone());
+                }
+            }
+            serde_json::Value::Object(values)
+        });
+
         // The repository the file belongs to is found before the file is
         // opened: the branch it is on is said in the state line from the
         // start, and not only after the panel of the changes was opened.
@@ -1064,9 +1161,22 @@ impl NativeApplication {
                 let tab = tabs.open(path.clone(), shell::title_of(&path));
                 let mut pane = EditorPane::opened(tab, opened, language);
                 let text = pane.editor.text();
+                let bytes = text.len() as u64;
+                let lines = pane.editor.buffer().line_count();
 
                 // The language of the file also decides which language server runs.
-                if let Some(language) = language
+                //
+                // A file that is too big is not handed to the server: the
+                // server would walk the whole of it, and the editor would
+                // spend all its memory on a file that is too big to be read
+                // anyway.
+                let classification = large_file_policy.classify_file(bytes, lines);
+                // A file that is too big is opened read-only, so that the
+                // editor does not walk a file it cannot keep up with.
+                pane.read_only = large_file_policy.is_read_only(&classification);
+                if !large_file_policy.allows_language_server(&classification) {
+                    // The file is too big: the server is not started for it.
+                } else if let Some(language) = language
                     && let Some(config) = server_config.clone().or_else(|| lsp::server_for(language))
                 {
                     let root = lsp::workspace_root(&path);
@@ -1109,8 +1219,6 @@ impl NativeApplication {
         let mut commands = commands::default_registry();
         // The size of the text the person chose is remembered in a file of the
         // user, next to the file of the keys.
-        let settings_path = zoom::user_path();
-        let user_settings = UserSettings::read(settings_path.clone());
         let zoom = zoom::from_settings(&user_settings);
         let settings_errors = user_settings.errors().to_vec();
         // The way the files are saved.
@@ -1133,6 +1241,10 @@ impl NativeApplication {
         // Whether the work that is not saved is kept, so that a crash does
         // not throw it away.
         let hot_exit_mode = hot_exit::Mode::parse(user_settings.text(hot_exit::SETTING));
+        // What the editor tells about how it is used. The level comes from
+        // the setting, and it is off until the person asks for it.
+        let mut telemetry = telemetry::Telemetry::from_settings(Some(&user_settings));
+        telemetry.set_destination(telemetry::Destination::for_user());
         // The keys in the file of the user and the file of the project are
         // put over the ones the editor was built with, before anything is
         // read from the registry: what the editor starts with is what the
@@ -1213,6 +1325,11 @@ impl NativeApplication {
             navigation_request: None,
             hover_pending: false,
             hover: None,
+            highlight_request: None,
+            highlight_asked: None,
+            outline_request: None,
+            workspace_symbol_request: None,
+            workspace_symbol_asked: None,
             navigation_back: Vec::new(),
             navigation_forward: Vec::new(),
             server_generation: 1,
@@ -1305,6 +1422,9 @@ impl NativeApplication {
             hot_exit_folder: None,
             hot_exit_written_at: None,
             hot_exit_mode,
+            telemetry,
+            large_file_policy,
+            telemetry_written_at: None,
             formatting: None,
             on_type_formatting: None,
             on_type_off: false,
@@ -1552,6 +1672,25 @@ impl NativeApplication {
         self.panes[front_tab(&self.groups)].document.as_mut()
     }
 
+    /// Whether the file that is in front may be changed.
+    ///
+    /// A file that is too big for the editor to keep up with is opened
+    /// read-only: it can be read and searched in, but not changed.
+    fn the_front_file_is_read_only(&self) -> bool {
+        self.panes[front_tab(&self.groups)].read_only
+    }
+
+    /// Refuses a change to a file that is read-only, and says why.
+    ///
+    /// Returns whether the change was refused.
+    fn refuse_the_change_to_a_read_only_file(&mut self) -> bool {
+        if !self.the_front_file_is_read_only() {
+            return false;
+        }
+        self.status = Some("这个文件太大，只能看，不能改".to_owned());
+        true
+    }
+
     /// Opens a file in a tab.
     ///
     /// A file that is already open is not opened twice: the tab that is
@@ -1570,6 +1709,19 @@ impl NativeApplication {
         if self.pinned_paths.contains(path) {
             self.pinned_tabs.insert(tab);
         }
+        // What kind of file was opened is written down when the person allows
+        // it. **The name of the file is not**: the name says which project the
+        // person works on, and that is not something the editor writes down
+        // on its own.
+        self.telemetry.record(
+            telemetry::Event::new("file.opened", telemetry::Kind::Usage).with(
+                "kind",
+                path.extension()
+                    .and_then(|extension| extension.to_str())
+                    .unwrap_or("none")
+                    .to_owned(),
+            ),
+        );
         let index = self.tabs
             .index_of(tab)
             .expect("the tab was just opened, so it is in the list");
@@ -1591,7 +1743,20 @@ impl NativeApplication {
             }
         };
         let language = Language::from_path(opened.path());
-        let pane = EditorPane::opened(tab, opened, language);
+        let mut pane = EditorPane::opened(tab, opened, language);
+        // A file that is too big is opened read-only, and the language server
+        // is not started for it: the server would walk the whole of it.
+        let classification = self.large_file_policy.classify_file(
+            pane.editor.buffer().len().0 as u64,
+            pane.editor.buffer().line_count(),
+        );
+        pane.read_only = self.large_file_policy.is_read_only(&classification);
+        if !self.large_file_policy.allows_language_server(&classification) {
+            self.status = Some(format!(
+                "{} 太大，只读打开：语言服务器没有接管它",
+                path.display()
+            ));
+        }
         // The file is watched, so a change behind the editor's back is
         // noticed instead of being overwritten.
         if let Some(document) = pane.document.as_ref() {
@@ -2311,6 +2476,10 @@ impl NativeApplication {
             Err(error) => {
                 self.status = Some(format!("保存失败：{error}"));
                 eprintln!("could not save the document: {error}");
+                // The mistake is written down when the person allows it. The
+                // name of the file is not: what went wrong is enough.
+                self.telemetry
+                    .record_error("file.save_failed");
                 // The file changed behind the editor's back: the user is
                 // asked what to do with it.
                 if let codeweaver_workspace::WorkspaceError::ChangedOnDisk { path } = &error {
@@ -4243,6 +4412,10 @@ impl NativeApplication {
             auto_save: self.auto_save_mode.id().to_owned(),
             auto_save_delay: self.auto_save_delay.as_millis() as f64,
             hot_exit: self.hot_exit_mode.id().to_owned(),
+            telemetry_level: self.telemetry.level().id().to_owned(),
+            large_file_mb: (self.large_file_policy.max_bytes / (1024 * 1024)) as f64,
+            large_file_lines: self.large_file_policy.max_lines as f64,
+            large_file_optimizations: self.large_file_policy.enabled(),
         }
     }
 
@@ -4509,6 +4682,19 @@ impl NativeApplication {
                     self.hot_exit_mode = hot_exit::Mode::parse(Some(text));
                 }
             }
+            settings::TELEMETRY_LEVEL => {
+                if let SettingValue::Text(text) = value {
+                    // The level takes effect at once: a person who turns the
+                    // telemetry off does not want the rest of the session to
+                    // be written down.
+                    if let Some(level) = telemetry::Level::from_name(text) {
+                        self.telemetry.set_level(level);
+                    }
+                }
+            }
+            settings::LARGE_FILE_OPTIMIZATIONS => {}
+            settings::LARGE_FILE_MB => {}
+            settings::LARGE_FILE_LINES => {}
             _ => {}
         }
         // The page says what the setting is now, so that the person sees the
@@ -4532,6 +4718,25 @@ impl NativeApplication {
             self.status = Some(format!("{id}：{now}"));
         }
         self.write_the_setting(id, value);
+        // The file of the settings is written again, so the sizes at which
+        // the editor gives up on a file are read out of it once more.
+        self.apply_the_large_file_policy();
+    }
+
+    /// Works out how big a file may be, and puts it in force.
+    ///
+    /// The sizes come from the file of the settings of the user. A file that
+    /// is too big is opened read-only, and the language server is not started
+    /// for it.
+    fn apply_the_large_file_policy(&mut self) {
+        let mut values = serde_json::Map::new();
+        for key in self.user_settings.keys() {
+            if let Some(value) = self.user_settings.get(key) {
+                values.insert(key.to_owned(), value.clone());
+            }
+        }
+        self.large_file_policy =
+            large_file::LargeFilePolicy::from_json(&serde_json::Value::Object(values));
     }
 
     /// Writes a setting into the file of the user.
@@ -5691,6 +5896,24 @@ impl NativeApplication {
             Some(server) => server.drain_responses(),
             None => Vec::new(),
         };
+        // The four questions about a place share one channel: the answer
+        // carries the question it answers.
+        let places = match self.server.as_ref() {
+            Some(server) => server.drain_places(),
+            None => Vec::new(),
+        };
+        let highlights = match self.server.as_ref() {
+            Some(server) => server.drain_highlights(),
+            None => Vec::new(),
+        };
+        let document_symbols = match self.server.as_ref() {
+            Some(server) => server.drain_document_symbols(),
+            None => Vec::new(),
+        };
+        let workspace_symbols = match self.server.as_ref() {
+            Some(server) => server.drain_workspace_symbols(),
+            None => Vec::new(),
+        };
         let mut changed = hints_changed || semantic_changed || lenses_changed || signature_changed;
         for event in events {
             match event {
@@ -5777,9 +6000,31 @@ impl NativeApplication {
         for answer in locations {
             if self.hover_pending {
                 self.receive_hover_answer(answer);
-            } else {
-                self.receive_navigation_answer(answer);
             }
+            changed = true;
+        }
+        for (query, answer) in places {
+            self.receive_navigation_answer(query, answer);
+            changed = true;
+        }
+        for answer in highlights {
+            if self.receive_the_highlights(answer) {
+                changed = true;
+            }
+        }
+        for answer in document_symbols {
+            if self.receive_the_document_symbols(answer) {
+                changed = true;
+            }
+        }
+        for answer in workspace_symbols {
+            if self.receive_the_workspace_symbols(answer) {
+                changed = true;
+            }
+        }
+        // The word at the caret is looked at again: the caret may have moved
+        // while the answer was on its way.
+        if self.ask_about_the_word_at_the_caret() {
             changed = true;
         }
 
@@ -6957,24 +7202,204 @@ impl NativeApplication {
             self.status = Some("没有语言服务器，无法导航".to_owned());
             return;
         };
-        let (method, params) = match request {
-            NavigationRequest::Definition => (
-                "textDocument/definition",
-                serde_json::json!({ "textDocument": { "uri": uri }, "position": position }),
-            ),
-            NavigationRequest::References => (
-                "textDocument/references",
-                serde_json::json!({
-                    "textDocument": { "uri": uri },
-                    "position": position,
-                    "context": { "includeDeclaration": true }
-                }),
-            ),
+        // The server is only asked about what it said it can do. A question
+        // it cannot answer comes back as a refusal, and the person is left
+        // looking at a message that says nothing.
+        let answer = match request {
+            NavigationRequest::Definition => server.request_definition(&uri, position),
+            NavigationRequest::TypeDefinition => server.request_type_definition(&uri, position),
+            NavigationRequest::Implementation => server.request_implementation(&uri, position),
+            NavigationRequest::References => server.request_references(&uri, position, true),
         };
-        match server.request(method, params) {
-            Ok(()) => self.navigation_request = Some(request),
+        match answer {
+            Ok(_) => {
+                self.navigation_request = Some(request);
+                self.status = Some(format!("正在{}…", request.name()));
+            }
             Err(error) => self.status = Some(format!("语言服务器请求失败：{error}")),
         }
+    }
+
+    /// Asks the server which places of the document hold the same word as
+    /// the one at the caret.
+    ///
+    /// The question is asked again only when the word changed: asking about
+    /// the same word twice would give the same answer twice.
+    fn ask_about_the_word_at_the_caret(&mut self) -> bool {
+        let Some(server) = self.server.as_ref() else { return false; };
+        if !server.supports_document_highlights() {
+            return false;
+        }
+        let Some(uri) = self.uri_of_the_open_file() else { return false; };
+        let word = {
+            let pane = &self.panes[front_tab(&self.groups)];
+            lsp::the_word_at(pane.editor.buffer(), pane.editor.caret().0)
+        };
+        let Some(word) = word else {
+            // There is no word at the caret, so there is nothing to light up.
+            self.highlight_asked = None;
+            self.highlight_request = None;
+            let pane = &mut self.panes[front_tab(&self.groups)];
+            if pane.occurrences.is_empty() {
+                return false;
+            }
+            pane.occurrences.clear();
+            return true;
+        };
+        if self.highlight_asked.as_ref() == Some(&(uri.clone(), word.clone())) {
+            // The word was already asked about.
+            return false;
+        }
+        if self.highlight_request.is_some() {
+            // A question is on its way. The caret is looked at again when the
+            // answer comes.
+            return false;
+        }
+        let position = {
+            let pane = &self.panes[front_tab(&self.groups)];
+            lsp::position_of(pane.editor.buffer(), word.start)
+        };
+        let answer = server.request_document_highlight(&uri, position);
+        if answer.is_ok() {
+            self.highlight_asked = Some((uri.clone(), word.clone()));
+            self.highlight_request = Some((uri, word));
+        }
+        false
+    }
+
+    /// Puts the places the server lit up into the document.
+    fn receive_the_highlights(
+        &mut self,
+        answer: Result<Vec<codeweaver_lsp::protocol::DocumentHighlight>, codeweaver_lsp::LspError>,
+    ) -> bool {
+        let Some((uri, word)) = self.highlight_request.take() else { return false; };
+        let Ok(highlights) = answer else { return false; };
+        let pane = &mut self.panes[front_tab(&self.groups)];
+        if pane.document_uri.as_deref() != Some(uri.as_str()) {
+            return false;
+        }
+        // The answer is about the word the caret was on then. The caret may
+        // have moved since, and the answer would be about a word that is not
+        // the one the person is looking at.
+        if lsp::the_word_at(pane.editor.buffer(), pane.editor.caret().0) != Some(word) {
+            return false;
+        }
+        pane.occurrences = lsp::highlights_for(pane.editor.buffer(), &highlights);
+        true
+    }
+
+    /// Asks the server for the symbols of the open document.
+    fn request_the_outline(&mut self) {
+        let Some(uri) = self.uri_of_the_open_file() else {
+            self.status = Some("没有打开的文件".to_owned());
+            return;
+        };
+        let Some(server) = self.server.as_ref() else {
+            self.status = Some("没有语言服务器，看不到大纲".to_owned());
+            return;
+        };
+        if !server.supports_document_symbols() {
+            self.status = Some("这个语言服务器不说文档里有哪些符号".to_owned());
+            return;
+        }
+        let answer = server.request_document_symbol(&uri);
+        match answer {
+            Ok(_) => {
+                self.outline_request = Some(uri);
+                self.status = Some("正在找文档的大纲…".to_owned());
+            }
+            Err(error) => self.status = Some(format!("语言服务器请求失败：{error}")),
+        }
+    }
+
+    /// Shows the symbols of the open document.
+    fn receive_the_document_symbols(
+        &mut self,
+        answer: Result<Vec<codeweaver_lsp::protocol::DocumentSymbol>, codeweaver_lsp::LspError>,
+    ) -> bool {
+        let Some(uri) = self.outline_request.take() else { return false; };
+        let Ok(symbols) = answer else {
+            self.status = Some("语言服务器没有说出文档的大纲".to_owned());
+            return false;
+        };
+        let Some(path) = codeweaver_lsp::protocol::uri_to_path(&uri) else { return false; };
+        let entries = outline_entries(&path, &symbols);
+        let count = entries.len();
+        self.take_the_keyboard_from_the_terminal();
+        self.symbol_panel = Some(SymbolPanel::with_symbols(
+            Vec::new(),
+            entries,
+            "大纲",
+            Source::Outline,
+            PlaceStyle::Line,
+        ));
+        self.status = Some(format!("文档里有 {count} 个符号"));
+        true
+    }
+
+    /// Asks the server for the symbols of the workspace that match a name.
+    fn request_the_workspace_symbols(&mut self, query: &str) {
+        let Some(server) = self.server.as_ref() else { return; };
+        if !server.supports_workspace_symbols() {
+            return;
+        }
+        if self.workspace_symbol_request.is_some() {
+            // One question is on its way. The name that was typed since then
+            // is asked about when the answer comes.
+            return;
+        }
+        let answer = server.request_workspace_symbol(query);
+        match answer {
+            Ok(_) => {
+                self.workspace_symbol_request = Some(query.to_owned());
+                self.workspace_symbol_asked = Some(query.to_owned());
+            }
+            Err(error) => self.status = Some(format!("语言服务器请求失败：{error}")),
+        }
+    }
+
+    /// Puts the symbols of the workspace into the panel.
+    fn receive_the_workspace_symbols(
+        &mut self,
+        answer: Result<Vec<codeweaver_lsp::protocol::SymbolInformation>, codeweaver_lsp::LspError>,
+    ) -> bool {
+        let Some(query) = self.workspace_symbol_request.take() else { return false; };
+        let Ok(symbols) = answer else {
+            self.status = Some("语言服务器没有回答".to_owned());
+            return false;
+        };
+        // The answer belongs to the name that was asked about. A name that
+        // was typed since then means that another answer is on its way.
+        if self.workspace_symbol_asked.as_deref() != Some(query.as_str()) {
+            return false;
+        }
+        let entries: Vec<SymbolEntry> = symbols
+            .into_iter()
+            .filter_map(|symbol| {
+                let path = codeweaver_lsp::protocol::uri_to_path(&symbol.location.uri)?;
+                Some(SymbolEntry {
+                    path,
+                    name: match symbol.container_name.as_ref() {
+                        Some(container) => format!("{} · {}", symbol.name, container),
+                        None => symbol.name.clone(),
+                    },
+                    kind: lsp::symbol_kind_of(symbol.kind),
+                    line: symbol.location.range.start.line as usize + 1,
+                    column: symbol.location.range.start.character as usize + 1,
+                    depth: 0,
+                })
+            })
+            .collect();
+        let Some(panel) = self.symbol_panel.as_mut() else { return false; };
+        panel.set_symbols(entries);
+        // The name that is in the box may have grown while the answer was on
+        // its way. The answer is about the old name, so the new one is asked
+        // about now.
+        let typed = panel.text().trim().to_owned();
+        if !typed.is_empty() && typed != query {
+            self.request_the_workspace_symbols(&typed);
+        }
+        true
     }
 
     fn request_hover(&mut self) {
@@ -7041,31 +7466,41 @@ impl NativeApplication {
         }
     }
 
-    fn receive_navigation_answer(&mut self, answer: serde_json::Value) {
+    fn receive_navigation_answer(
+        &mut self,
+        query: codeweaver_lsp::PlaceQuery,
+        answer: Result<Vec<codeweaver_lsp::protocol::Location>, codeweaver_lsp::LspError>,
+    ) {
         let Some(request) = self.navigation_request.take() else { return; };
-        let values: Vec<serde_json::Value> = match answer {
-            serde_json::Value::Null => Vec::new(),
-            serde_json::Value::Array(values) => values,
-            value => vec![value],
+        // The answer carries the question it answers. An answer to another
+        // question is about another place, and it is left alone.
+        if request.query() != query {
+            return;
+        }
+        let locations = match answer {
+            Ok(locations) => locations,
+            Err(error) => {
+                self.status = Some(format!("语言服务器没有回答：{error}"));
+                return;
+            }
         };
-        let locations: Vec<codeweaver_lsp::protocol::Location> = values.into_iter()
-            .filter_map(|value| serde_json::from_value(value).ok())
-            .collect();
         if locations.is_empty() {
             self.status = Some(match request {
                 NavigationRequest::Definition => "没有找到定义".to_owned(),
+                NavigationRequest::TypeDefinition => "没有找到类型定义".to_owned(),
+                NavigationRequest::Implementation => "没有找到实现".to_owned(),
                 NavigationRequest::References => "没有找到引用".to_owned(),
             });
             return;
         }
-        if request == NavigationRequest::Definition {
+        if request != NavigationRequest::References {
             let location = &locations[0];
             if let Some(path) = codeweaver_lsp::protocol::uri_to_path(&location.uri) {
                 self.jump_to_place(NavigationPlace {
                     path: path.clone(),
                     line: location.range.start.line as usize + 1,
                 }, true);
-                self.status = Some(format!("已转到定义：{}", path.display()));
+                self.status = Some(format!("{}：{}", request.arrived(), path.display()));
             }
             return;
         }
@@ -9267,6 +9702,8 @@ impl NativeApplication {
         self.window_made_at = Some(Instant::now());
         self.window = Some(window.clone());
         self.renderer = Some(renderer);
+        // The window that opened is written down when the person allows it.
+        self.telemetry.record_usage("window.opened");
 
         // The window is painted while it is out of sight, and it is shown
         // when the painting is done. A window that is on the screen before
@@ -9280,6 +9717,31 @@ impl NativeApplication {
         window.set_visible(true);
         window.request_redraw();
         Ok(())
+    }
+
+    /// Writes the events to the file, once in a while.
+    ///
+    /// The window asks for this on every frame, so the events are only
+    /// written when there are some and when the last time was a moment ago.
+    /// A recorder that is turned off has no events to write and does
+    /// nothing at all.
+    fn write_the_telemetry(&mut self) {
+        if !self.telemetry.is_enabled() || self.telemetry.pending().is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .telemetry_written_at
+            .is_some_and(|written| now.duration_since(written) < Duration::from_secs(30))
+        {
+            return;
+        }
+        self.telemetry_written_at = Some(now);
+        if let Err(error) = self.telemetry.flush() {
+            // The events that cannot be written are not worth interrupting the
+            // person for: the editor is still working.
+            self.note(&format!("遥测写不进去：{error}"));
+        }
     }
 
     /// Opens the panel that shows what git knows about the files.
@@ -11575,6 +12037,10 @@ impl NativeApplication {
             });
             return false;
         }
+        // The command that ran is written down when the person allows it.
+        self.telemetry.record(
+            telemetry::Event::new("command.run", telemetry::Kind::Usage).with("command", id),
+        );
         match id {
             "workbench.commandPalette" => {
                 // The command of the panel opens the panel again.
@@ -11652,7 +12118,10 @@ impl NativeApplication {
             "editor.rename" => self.open_rename_box(),
             "editor.codeAction" => self.request_code_action(),
             "editor.gotoDefinition" => self.request_navigation(NavigationRequest::Definition),
+            "editor.gotoTypeDefinition" => self.request_navigation(NavigationRequest::TypeDefinition),
+            "editor.gotoImplementation" => self.request_navigation(NavigationRequest::Implementation),
             "editor.findReferences" => self.request_navigation(NavigationRequest::References),
+            "editor.showOutline" => self.request_the_outline(),
             "editor.showHover" => self.request_hover(),
             "editor.signatureHelp" => self.request_signature_help(),
             "navigation.back" => self.navigate_back(),
@@ -12143,6 +12612,14 @@ impl NativeApplication {
         // The panel says how many symbols there are and how many of them
         // pass the filter: that is what the person is looking at.
         self.status = Some(panel.status().to_owned());
+        // When the server is the one that looks for the symbols, the name
+        // that was typed is the question it is asked.
+        if panel.asks_the_server() {
+            let query = panel.text().trim().to_owned();
+            if !query.is_empty() {
+                self.request_the_workspace_symbols(&query);
+            }
+        }
         self.symbol_panel = Some(panel);
         true
     }
@@ -12163,7 +12640,18 @@ impl NativeApplication {
             String::new()
         };
         self.take_the_keyboard_from_the_terminal();
-        self.symbol_panel = Some(SymbolPanel::new(roots));
+        // The server may know the symbols of the project better than the
+        // index does: it knows what the code says, not only what it looks
+        // like.
+        let from_the_server = self
+            .server
+            .as_ref()
+            .is_some_and(|server| server.supports_workspace_symbols());
+        self.symbol_panel = Some(if from_the_server {
+            SymbolPanel::from_the_server(roots.clone())
+        } else {
+            SymbolPanel::new(roots)
+        });
         self.status = Some(format!(
             "{where_}写要找的符号的名字，↑↓ 挑一个，回车打开；{}",
             symbol_panel::HINT
@@ -12864,6 +13352,10 @@ impl ApplicationHandler for NativeApplication {
         {
             window.request_redraw();
         }
+        // The events are written to the file once in a while, so that a
+        // person who is busy typing does not make the editor write to the
+        // disk over and over.
+        self.write_the_telemetry();
         if self.pump_task()
             && let Some(window) = self.window.as_ref()
         {
@@ -13466,6 +13958,16 @@ impl ApplicationHandler for NativeApplication {
                 // The layout is measured from the text on screen, so it has
                 // to be current before the caret is moved.
                 self.rebuild_layout(scale_factor);
+                // A file that is too big for the editor to keep up with is
+                // read-only: it can be read and searched in, but it is not
+                // changed. The keys that move the caret still work.
+                if self.the_front_file_is_read_only()
+                    && the_key_changes_the_text(&event.logical_key)
+                {
+                    self.refuse_the_change_to_a_read_only_file();
+                    window.request_redraw();
+                    return;
+                }
                 if !matches!(event.logical_key.as_ref(), Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)) {
                     self.panes[front_tab(&self.groups)].view.reset_caret_positions();
                 }
@@ -13955,6 +14457,23 @@ fn key_name<T: AsRef<str>>(key: &Key<T>) -> Option<String> {
     Some(name.to_owned())
 }
 
+/// Whether the key changes the text of the document.
+///
+/// The keys that only move the caret do not change anything, so they still
+/// work in a file that is read-only: a person has to be able to look around
+/// in a file they cannot change.
+fn the_key_changes_the_text<T: AsRef<str>>(key: &Key<T>) -> bool {
+    match key {
+        Key::Named(NamedKey::Backspace)
+        | Key::Named(NamedKey::Delete)
+        | Key::Named(NamedKey::Enter) => true,
+        // A letter is typed into the document. The undo and the redo are
+        // letters with a modifier, and they change the text as well.
+        Key::Character(_) => true,
+        _ => false,
+    }
+}
+
 /// The key that was pressed, written the way the commands write it.
 ///
 /// `Ctrl+Shift+P` is `ctrl+shift+p`. A modifier on its own is not a key: it
@@ -13976,6 +14495,42 @@ fn keybinding_text<T: AsRef<str>>(modifiers: ModifiersState, key: &Key<T>) -> Op
     }
     text.push_str(&base);
     Some(text)
+}
+
+/// The symbols of a document, as the entries of the symbol panel.
+///
+/// The symbols come as a tree: a class has the methods it has. The panel
+/// shows a list, so the tree is walked and the depth of every symbol is
+/// kept with it.
+fn outline_entries(
+    path: &Path,
+    symbols: &[codeweaver_lsp::protocol::DocumentSymbol],
+) -> Vec<SymbolEntry> {
+    let mut entries = Vec::new();
+    for symbol in symbols {
+        push_outline_entry(&mut entries, path, symbol, 0);
+    }
+    entries
+}
+
+/// Puts a symbol, and the symbols inside it, into the list.
+fn push_outline_entry(
+    entries: &mut Vec<SymbolEntry>,
+    path: &Path,
+    symbol: &codeweaver_lsp::protocol::DocumentSymbol,
+    depth: usize,
+) {
+    entries.push(SymbolEntry {
+        path: path.to_path_buf(),
+        name: symbol.name.clone(),
+        kind: lsp::symbol_kind_of(symbol.kind),
+        line: symbol.selection_range.start.line as usize + 1,
+        column: symbol.selection_range.start.character as usize + 1,
+        depth,
+    });
+    for child in &symbol.children {
+        push_outline_entry(entries, path, child, depth + 1);
+    }
 }
 
 /// The parts of the frame that are not the text body.
@@ -14248,6 +14803,7 @@ fn push_the_text_of_a_column(
         highlights,
         marks,
         annotations,
+        occurrences,
         matching,
         folds,
         foldables,
@@ -14324,6 +14880,7 @@ fn push_the_text_of_a_column(
             highlights: highlights.as_slice(),
             marks: marks.as_slice(),
             annotations: annotations.as_slice(),
+            occurrences: occurrences.as_slice(),
             bracket: matching.as_ref().cloned(),
         },
         measurer,
@@ -17908,13 +18465,16 @@ mod tests {
         let mut app = NativeApplication::new(None).expect("the application starts");
         app.navigation_request = Some(NavigationRequest::Definition);
 
-        app.receive_navigation_answer(serde_json::json!({
-            "uri": codeweaver_lsp::protocol::file_uri(&path),
-            "range": {
-                "start": { "line": 1, "character": 0 },
-                "end": { "line": 1, "character": 3 }
-            }
-        }));
+        app.receive_navigation_answer(
+            codeweaver_lsp::PlaceQuery::Definition,
+            Ok(vec![codeweaver_lsp::protocol::Location {
+                uri: codeweaver_lsp::protocol::file_uri(&path),
+                range: codeweaver_lsp::protocol::Range {
+                    start: codeweaver_lsp::protocol::Position::new(1, 0),
+                    end: codeweaver_lsp::protocol::Position::new(1, 3),
+                },
+            }]),
+        );
 
         assert_eq!(app.panes[front_tab(&app.groups)].document.as_ref().unwrap().path(), path);
         assert_eq!(app.caret_position().0, 2);
@@ -17927,16 +18487,25 @@ mod tests {
         let mut app = NativeApplication::new(None).expect("the application starts");
         app.navigation_request = Some(NavigationRequest::References);
 
-        app.receive_navigation_answer(serde_json::json!([
-            {
-                "uri": codeweaver_lsp::protocol::file_uri(&first),
-                "range": { "start": { "line": 2, "character": 1 }, "end": { "line": 2, "character": 4 } }
-            },
-            {
-                "uri": codeweaver_lsp::protocol::file_uri(&second),
-                "range": { "start": { "line": 7, "character": 0 }, "end": { "line": 7, "character": 3 } }
-            }
-        ]));
+        app.receive_navigation_answer(
+            codeweaver_lsp::PlaceQuery::References,
+            Ok(vec![
+                codeweaver_lsp::protocol::Location {
+                    uri: codeweaver_lsp::protocol::file_uri(&first),
+                    range: codeweaver_lsp::protocol::Range {
+                        start: codeweaver_lsp::protocol::Position::new(2, 1),
+                        end: codeweaver_lsp::protocol::Position::new(2, 4),
+                    },
+                },
+                codeweaver_lsp::protocol::Location {
+                    uri: codeweaver_lsp::protocol::file_uri(&second),
+                    range: codeweaver_lsp::protocol::Range {
+                        start: codeweaver_lsp::protocol::Position::new(7, 0),
+                        end: codeweaver_lsp::protocol::Position::new(7, 3),
+                    },
+                },
+            ]),
+        );
 
         assert_eq!(app.search_hits.len(), 2);
         assert_eq!(app.search_hits[0].line, 3);
@@ -18201,6 +18770,118 @@ mod tests {
             expected,
             "the caret is on the line the symbol is defined on"
         );
+    }
+
+    /// The range of the first line of a document.
+    fn the_first_line() -> codeweaver_lsp::protocol::Range {
+        codeweaver_lsp::protocol::Range {
+            start: codeweaver_lsp::protocol::Position::new(0, 0),
+            end: codeweaver_lsp::protocol::Position::new(0, 3),
+        }
+    }
+
+    #[test]
+    fn the_symbols_of_the_document_are_the_outline() {
+        let directory = scratch_project("outline-of-the-document");
+        let file = directory.join("main.rs");
+        fs::write(&file, "fn first() {}\n").unwrap();
+        let mut app = NativeApplication::new(Some(file.clone())).expect("the application starts");
+        app.outline_request = Some(codeweaver_lsp::protocol::file_uri(&file));
+
+        let inner = codeweaver_lsp::protocol::DocumentSymbol {
+            name: "inner".to_owned(),
+            detail: None,
+            kind: codeweaver_lsp::protocol::SymbolKind::Variable,
+            range: the_first_line(),
+            selection_range: the_first_line(),
+            children: Vec::new(),
+        };
+        let outer = codeweaver_lsp::protocol::DocumentSymbol {
+            name: "first".to_owned(),
+            detail: None,
+            kind: codeweaver_lsp::protocol::SymbolKind::Function,
+            range: the_first_line(),
+            selection_range: the_first_line(),
+            children: vec![inner],
+        };
+        assert!(app.receive_the_document_symbols(Ok(vec![outer])));
+
+        let panel = app.symbol_panel.as_ref().expect("the outline is open");
+        let shown = panel.shown();
+        assert_eq!(shown.len(), 2, "the symbol and the one inside it");
+        assert_eq!(shown[0].name, "first");
+        assert_eq!(shown[0].depth, 0);
+        assert_eq!(shown[1].name, "inner");
+        assert_eq!(shown[1].depth, 1, "the inner symbol is inside the other one");
+    }
+
+    #[test]
+    fn the_word_at_the_caret_is_the_word_around_it() {
+        let buffer = codeweaver_text::Buffer::new("let alpha = alpha;\n");
+        assert_eq!(lsp::the_word_at(&buffer, 0), Some(0..3), "the word at the start");
+        assert_eq!(lsp::the_word_at(&buffer, 5), Some(4..9), "the word after it");
+        assert_eq!(
+            lsp::the_word_at(&buffer, 6),
+            Some(4..9),
+            "the caret is in the middle of the word"
+        );
+        assert_eq!(
+            lsp::the_word_at(&buffer, 10),
+            None,
+            "there is no word at the space"
+        );
+    }
+
+    #[test]
+    fn the_places_the_server_lit_up_light_up_the_word() {
+        let directory = scratch_project("highlight-of-the-word");
+        let file = directory.join("main.rs");
+        fs::write(&file, "let alpha = alpha;\n").unwrap();
+        let mut app = NativeApplication::new(Some(file.clone())).expect("the application starts");
+        app.pane_mut()
+            .editor
+            .select_range(TextOffset(5), TextOffset(5));
+        let uri = codeweaver_lsp::protocol::file_uri(&file);
+        app.highlight_request = Some((uri, 4..9));
+
+        let answer = Ok(vec![codeweaver_lsp::protocol::DocumentHighlight {
+            range: codeweaver_lsp::protocol::Range {
+                start: codeweaver_lsp::protocol::Position::new(0, 4),
+                end: codeweaver_lsp::protocol::Position::new(0, 9),
+            },
+            kind: Some(codeweaver_lsp::protocol::DocumentHighlightKind::Text),
+        }]);
+        assert!(app.receive_the_highlights(answer));
+        let pane = &app.panes[front_tab(&app.groups)];
+        assert_eq!(pane.occurrences, vec![4..9], "the word is lit up");
+    }
+
+    #[test]
+    fn the_symbols_of_the_workspace_go_into_the_panel() {
+        let directory = scratch_project("symbols-of-the-workspace");
+        let file = directory.join("main.rs");
+        fs::write(&file, "fn first() {}\n").unwrap();
+        let mut app = NativeApplication::new(Some(file.clone())).expect("the application starts");
+        app.symbol_panel = Some(SymbolPanel::from_the_server(vec![directory.clone()]));
+        app.workspace_symbol_request = Some("first".to_owned());
+        app.workspace_symbol_asked = Some("first".to_owned());
+
+        let answer = Ok(vec![codeweaver_lsp::protocol::SymbolInformation {
+            name: "first".to_owned(),
+            kind: codeweaver_lsp::protocol::SymbolKind::Function,
+            location: codeweaver_lsp::protocol::Location {
+                uri: codeweaver_lsp::protocol::file_uri(&file),
+                range: the_first_line(),
+            },
+            container_name: None,
+        }]);
+        assert!(app.receive_the_workspace_symbols(answer));
+
+        let panel = app.symbol_panel.as_ref().expect("the panel is open");
+        let shown = panel.shown();
+        assert_eq!(shown.len(), 1, "the symbol the server found");
+        assert_eq!(shown[0].name, "first");
+        assert_eq!(shown[0].line, 1);
     }
 
     #[test]

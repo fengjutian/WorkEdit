@@ -8,7 +8,7 @@
 
 use codeweaver_render::{FrameScene, Rect, TextFamily, TextStyle};
 use codeweaver_text::Buffer;
-use codeweaver_ui::{TextMeasurer, VisualLine};
+use codeweaver_ui::{RowKind, TextMeasurer, VisualLine};
 
 use crate::folding::{FoldArrow, arrow_rect, arrow_at};
 use crate::icons::Icon;
@@ -54,6 +54,10 @@ pub fn lines(
     let mut previous: Option<usize> = None;
     visual
         .iter()
+        // A row that holds a code lens is not a row of the document: it has
+        // no number of its own, and the number of the line below it stays on
+        // the line itself.
+        .filter(|row| row.kind == RowKind::Text)
         .map(|row| {
             let number = buffer.line_of_offset(row.range.start) + 1;
             let first_row = previous != Some(number - 1);

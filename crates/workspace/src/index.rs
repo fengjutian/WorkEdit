@@ -45,6 +45,13 @@ pub struct SymbolEntry {
     pub line: usize,
     /// The column the name of the symbol starts at, counted from zero.
     pub column: usize,
+    /// How deep the symbol is: a method of a class is one deeper than the
+    /// class it is in.
+    ///
+    /// The index of a project has no tree in it, so every symbol it holds is
+    /// at the top. The symbols of one file do have a tree, and this is where
+    /// the shape of it is kept.
+    pub depth: usize,
 }
 
 /// The symbols of a project.
@@ -197,6 +204,7 @@ pub fn index_in(roots: &[PathBuf], options: IndexOptions) -> SymbolIndex {
                     kind: symbol.kind,
                     line: symbol.line,
                     column: symbol.column,
+                    depth: 0,
                 });
                 if index.entries.len() >= options.max_symbols {
                     index.truncated = true;

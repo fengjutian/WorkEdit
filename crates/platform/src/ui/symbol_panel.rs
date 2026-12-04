@@ -51,6 +51,30 @@ pub enum SymbolCommand {
     Open(SymbolEntry),
 }
 
+/// How the place of a symbol is written.
+///
+/// The symbols of the project are spread over many files, so the file is
+/// what matters. The symbols of one file all stand in the same file, so the
+/// line is what matters there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceStyle {
+    /// The file the symbol is in.
+    File,
+    /// The line the symbol is on.
+    Line,
+}
+
+/// Where the symbols of the panel come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The panel looks for the symbols of the project itself.
+    Project,
+    /// The language server is asked for the symbols of the workspace.
+    Server,
+    /// The language server was asked for the symbols of one file.
+    Outline,
+}
+
 /// The panel that lists the symbols of the project.
 pub struct SymbolPanel {
     /// The box the name is typed into.
@@ -69,6 +93,10 @@ pub struct SymbolPanel {
     answers: Option<Receiver<SymbolIndex>>,
     /// What is said about it.
     status: String,
+    /// How the place of a symbol is written.
+    place: PlaceStyle,
+    /// Where the symbols come from.
+    source: Source,
 }
 
 impl SymbolPanel {
@@ -94,7 +122,87 @@ impl SymbolPanel {
             running: true,
             answers: Some(answers),
             status: "正在找符号…".to_owned(),
+            place: PlaceStyle::File,
+            source: Source::Project,
         }
+    }
+
+    /// A panel over symbols that are already known.
+    ///
+    /// The language server says which symbols there are, so the panel does
+    /// not have to look for them itself: the symbols are there from the
+    /// start.
+    pub fn with_symbols(
+        roots: Vec<PathBuf>,
+        entries: Vec<SymbolEntry>,
+        title: &str,
+        source: Source,
+        place: PlaceStyle,
+    ) -> Self {
+        let count = entries.len();
+        let mut index = SymbolIndex::default();
+        index.entries = entries;
+        let mut panel = SymbolPanel {
+            box_: RenameBox::message(title),
+            roots,
+            index,
+            shown: Vec::new(),
+            selected: 0,
+            running: false,
+            answers: None,
+            status: String::new(),
+            place,
+            source,
+        };
+        panel.look_again();
+        panel.status = format!("找到 {count} 个符号");
+        panel
+    }
+
+    /// A panel that waits for the language server to say which symbols there
+    /// are.
+    ///
+    /// The server is asked about the name that is typed into the panel, so
+    /// the panel is empty until the server answers.
+    pub fn from_the_server(roots: Vec<PathBuf>) -> Self {
+        SymbolPanel {
+            box_: RenameBox::message("符号"),
+            roots,
+            index: SymbolIndex::default(),
+            shown: Vec::new(),
+            selected: 0,
+            running: false,
+            answers: None,
+            status: "写名字找符号".to_owned(),
+            place: PlaceStyle::File,
+            source: Source::Server,
+        }
+    }
+
+    /// Whether the language server is the one that looks for the symbols.
+    pub fn asks_the_server(&self) -> bool {
+        self.source == Source::Server
+    }
+
+    /// The name that was typed into the panel.
+    pub fn text(&self) -> &str {
+        self.box_.text()
+    }
+
+    /// Puts the symbols the server found into the panel.
+    ///
+    /// Returns whether the list changed, so that the window knows that it has
+    /// to draw again.
+    pub fn set_symbols(&mut self, entries: Vec<SymbolEntry>) -> bool {
+        let count = entries.len();
+        self.index.entries = entries;
+        self.look_again();
+        self.status = if count == 0 {
+            "没有找到符号".to_owned()
+        } else {
+            format!("找到 {count} 个符号")
+        };
+        true
     }
 
     /// The box the name is typed into.
@@ -269,12 +377,17 @@ impl SymbolPanel {
     /// Where a symbol is, said the way the search says it: relative to the
     /// root it is in.
     pub fn place_of(&self, entry: &SymbolEntry) -> String {
-        for root in &self.roots {
-            if let Ok(relative) = entry.path.strip_prefix(root) {
-                return relative.to_string_lossy().replace('\\', "/");
+        match self.place {
+            PlaceStyle::Line => format!("第 {} 行", entry.line),
+            PlaceStyle::File => {
+                for root in &self.roots {
+                    if let Ok(relative) = entry.path.strip_prefix(root) {
+                        return relative.to_string_lossy().replace('\\', "/");
+                    }
+                }
+                entry.path.to_string_lossy().replace('\\', "/")
             }
         }
-        entry.path.to_string_lossy().replace('\\', "/")
     }
 }
 
@@ -394,12 +507,15 @@ pub fn draw_panel(
                 viewport,
             );
         }
+        // A symbol that is inside another one is drawn a little to the
+        // right: the shape of the file is the shape of the list.
+        let indent = entry.depth as f32 * 14.0;
         scene.push_overlay_text(
             entry.name.clone(),
             Rect::new(
-                rect.origin.x + 12.0,
+                rect.origin.x + 12.0 + indent,
                 y + 1.0,
-                (rect.size.width - KIND_WIDTH - PLACE_WIDTH - 24.0).max(1.0),
+                (rect.size.width - KIND_WIDTH - PLACE_WIDTH - 24.0 - indent).max(1.0),
                 20.0,
             ),
             TextStyle {

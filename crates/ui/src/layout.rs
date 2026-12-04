@@ -39,6 +39,38 @@ pub struct VisualLine {
     pub boundaries: Vec<f32>,
     /// The y offset of the line, in pixels from the top of the layout.
     pub y: f32,
+    /// What this row holds.
+    pub kind: RowKind,
+}
+
+/// What a row of the layout holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RowKind {
+    /// A row of the text of the document.
+    #[default]
+    Text,
+    /// A row of text that belongs **above** a line of the document.
+    ///
+    /// A code lens is one of these: it says something about the line below it,
+    /// and it is not part of the text of the document. It takes a row of its
+    /// own and pushes the line below it down, the way VS Code draws it.
+    ///
+    /// The caret never comes to rest on such a row: it is not text, and a
+    /// caret between two characters of a lens would be a caret in the middle
+    /// of nothing.
+    Decoration,
+}
+
+/// A row of text that belongs above a line of the document.
+///
+/// The row is drawn above the line it belongs to, and the line is pushed
+/// down: the text of the document never moves over it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decoration {
+    /// The line of the document the row sits above, counting from zero.
+    pub line: usize,
+    /// The text of the row.
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,6 +166,41 @@ impl TextLayout {
         hints: &[InlineHint],
         measurer: &mut dyn TextMeasurer,
     ) -> Self {
+        Self::build_with_hints_and_decorations(
+            buffer,
+            first_line,
+            max_lines,
+            width,
+            font_size,
+            line_height,
+            hidden_lines,
+            hints,
+            &[],
+            measurer,
+        )
+    }
+
+    /// Builds the viewport with virtual text and rows of their own.
+    ///
+    /// The decorations are the rows that sit **above** a line of the document:
+    /// a code lens is one of them. Each of them takes a row of the layout for
+    /// itself, and the line it belongs to is pushed down.
+    ///
+    /// The rows of a decoration are not part of the document: the caret does
+    /// not come to rest on them, and a click on one goes to the line below.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_hints_and_decorations(
+        buffer: &Buffer,
+        first_line: usize,
+        max_lines: usize,
+        width: f32,
+        font_size: f32,
+        line_height: f32,
+        hidden_lines: &[usize],
+        hints: &[InlineHint],
+        decorations: &[Decoration],
+        measurer: &mut dyn TextMeasurer,
+    ) -> Self {
         let mut layout = TextLayout {
             lines: Vec::new(),
             line_height,
@@ -161,6 +228,28 @@ impl TextLayout {
 
             let text = buffer.line_text(logical_line);
             let line_range = buffer.line_range(logical_line);
+
+            // The rows that belong above this line are drawn first: the line
+            // is pushed down by them.
+            for decoration in decorations.iter().filter(|one| one.line == logical_line) {
+                if layout.lines.len() >= max_lines {
+                    break;
+                }
+                layout.lines.push(VisualLine {
+                    hints: Vec::new(),
+                    // The row is not part of the document: its range is empty,
+                    // and it sits at the start of the line it belongs to.
+                    range: line_range.start.0..line_range.start.0,
+                    text: decoration.text.clone(),
+                    boundaries: vec![0.0],
+                    y: layout.lines.len() as f32 * line_height,
+                    kind: RowKind::Decoration,
+                });
+            }
+            if layout.lines.len() >= max_lines {
+                break;
+            }
+
             let mut metrics = measurer.measure(&text, font_size);
             let start = hints.partition_point(|hint| hint.offset < line_range.start.0);
             let end = hints.partition_point(|hint| hint.offset <= line_range.end.0);
@@ -206,6 +295,7 @@ impl TextLayout {
                     text: text[segment.clone()].to_owned(),
                     boundaries: bounds,
                     y: layout.lines.len() as f32 * line_height,
+                    kind: RowKind::Text,
                 });
             }
             logical_line += 1;
@@ -231,7 +321,11 @@ impl TextLayout {
 
     pub fn row_of(&self, position: VisualPosition) -> Option<usize> {
         let contains = |line: &VisualLine| {
-            line.range.contains(&position.offset) || line.range.end == position.offset
+            // A row that is not part of the document never holds the caret:
+            // it is a row of a code lens, and a caret in the middle of a lens
+            // would be a caret in the middle of nothing.
+            line.kind == RowKind::Text
+                && (line.range.contains(&position.offset) || line.range.end == position.offset)
         };
         match position.affinity {
             WrapAffinity::Upstream => self.lines.iter().position(contains),
@@ -291,6 +385,14 @@ impl TextLayout {
 
     fn position_at_row(&self, index: usize, x: f32) -> Option<VisualPosition> {
         let line = self.lines.get(index)?;
+        if line.kind == RowKind::Decoration {
+            // The row is not part of the document: a click on it goes to the
+            // line it belongs to, and the caret stands at the start of it.
+            return Some(VisualPosition {
+                offset: line.range.start,
+                affinity: WrapAffinity::Downstream,
+            });
+        }
         let offset = Self::nearest_offset(line, x);
         let affinity = if offset == line.range.start {
             WrapAffinity::Downstream
@@ -483,5 +585,115 @@ mod tests {
         assert_eq!(layout.lines.len(), 1);
         assert_eq!(layout.lines[0].text, "中文");
         assert_eq!(layout.lines[0].range, 0..6);
+    }
+
+    /// The layout of a document with one decoration above its second line.
+    fn layout_with_a_lens() -> TextLayout {
+        let buffer = Buffer::new("one\ntwo\nthree\n");
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        let decorations = [Decoration { line: 1, text: "3 references".to_owned() }];
+        TextLayout::build_with_hints_and_decorations(
+            &buffer,
+            0,
+            10,
+            1000.0,
+            16.0,
+            20.0,
+            &[],
+            &[],
+            &decorations,
+            &mut measurer,
+        )
+    }
+
+    #[test]
+    fn a_decoration_takes_a_row_of_its_own_above_the_line() {
+        let layout = layout_with_a_lens();
+        let kinds: Vec<RowKind> = layout.lines.iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![RowKind::Text, RowKind::Decoration, RowKind::Text, RowKind::Text, RowKind::Text]
+        );
+        assert_eq!(layout.lines[1].text, "3 references");
+        // The row of the decoration is above the line it belongs to.
+        assert_eq!(layout.lines[1].y, 20.0);
+        assert_eq!(layout.lines[2].y, 40.0);
+        assert_eq!(layout.lines[2].text, "two");
+    }
+
+    #[test]
+    fn the_line_below_a_decoration_is_pushed_down() {
+        let layout = layout_with_a_lens();
+        // The second line of the document is on the third row: the decoration
+        // took a row for itself.
+        let row = layout
+            .lines
+            .iter()
+            .find(|line| line.kind == RowKind::Text && line.text == "two")
+            .expect("the line is on the screen");
+        assert_eq!(row.y, 40.0);
+    }
+
+    #[test]
+    fn the_caret_never_comes_to_rest_on_a_decoration() {
+        let layout = layout_with_a_lens();
+        // The row of the decoration is the second one: a click on it goes to
+        // the line it belongs to, and the caret stands at the start of it.
+        let position = layout.hit_position(5.0, 20.0).expect("the click finds a place");
+        assert_eq!(position.offset, 4);
+        // The row the caret is on is a row of text, never the decoration.
+        let row = layout.row_of(position).expect("the caret is on a row");
+        assert_eq!(layout.lines[row].kind, RowKind::Text);
+    }
+
+    #[test]
+    fn a_decoration_does_not_hide_the_line_it_belongs_to() {
+        let layout = layout_with_a_lens();
+        // The offset of the line is still found, and it is found on the row of
+        // the text and not on the row of the decoration.
+        let offset = layout.lines[2].range.start;
+        let row = layout.row_of(VisualPosition { offset, affinity: WrapAffinity::Upstream });
+        assert_eq!(row, Some(2));
+    }
+
+    #[test]
+    fn a_document_without_decorations_is_unchanged() {
+        let buffer = Buffer::new("one\ntwo\nthree\n");
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        let layout = TextLayout::build_with_hints(
+            &buffer,
+            0,
+            10,
+            1000.0,
+            16.0,
+            20.0,
+            &[],
+            &[],
+            &mut measurer,
+        );
+        assert!(layout.lines.iter().all(|line| line.kind == RowKind::Text));
+        assert_eq!(layout.lines.len(), 4);
+    }
+
+    #[test]
+    fn a_decoration_on_a_wrapped_line_sits_above_its_first_row() {
+        let buffer = Buffer::new("abcdefghij\nsecond\n");
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        let decorations = [Decoration { line: 0, text: "run".to_owned() }];
+        let layout = TextLayout::build_with_hints_and_decorations(
+            &buffer,
+            0,
+            10,
+            50.0,
+            16.0,
+            20.0,
+            &[],
+            &[],
+            &decorations,
+            &mut measurer,
+        );
+        assert_eq!(layout.lines[0].kind, RowKind::Decoration);
+        assert_eq!(layout.lines[1].kind, RowKind::Text);
+        assert_eq!(layout.lines[1].text, "abcde");
     }
 }

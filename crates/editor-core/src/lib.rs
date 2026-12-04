@@ -58,6 +58,20 @@ struct HistoryEntry {
     carets_to: Vec<TextOffset>,
 }
 
+/// 一次编辑的撤销信息。
+///
+/// 逆事务是把文档退回这次编辑之前要用的东西，光标是这次编辑前后的光标。
+/// 谁要把这一步交给工作区的撤销栈，拿到的就是它。
+#[derive(Clone, Debug)]
+pub struct UndoEntry {
+    /// 把文档退回这次编辑之前要用的逆事务。
+    pub inverse: Transaction,
+    /// 编辑之前的光标。
+    pub carets_from: Vec<TextOffset>,
+    /// 编辑之后的光标。
+    pub carets_to: Vec<TextOffset>,
+}
+
 /// The editing state of one document.
 #[derive(Clone, Debug)]
 pub struct Editor {
@@ -486,6 +500,54 @@ impl Editor {
         Ok(())
     }
 
+    /// 应用一个外面给来的逆事务，把这个文档退回去。
+    ///
+    /// 工作区撤销栈里的一步可能动了好几个文件：用户撤销的时候，栈把每个
+    /// 文件的逆事务分别送回各自的编辑器，这里就是它们落脚的地方。
+    ///
+    /// 这次回退**不记进这个文档自己的 undo / redo 栈**。理由：那一次编辑归
+    /// 工作区撤销栈管，这里再记一份，同一次编辑就能被退两次——第二次会把
+    /// 已经退回去的文本再退一遍，而逆事务里的偏移是针对编辑之前的文本算的。
+    /// `Buffer::replay` 不检查版本，所以第二次不会报错，只会把文本改坏。
+    ///
+    /// 用 `replay` 而不是 `apply`：逆事务是针对别的版本算出来的，版本对不上
+    /// 在这里是正常的，`apply` 会把它当成过期的写入拒掉。
+    ///
+    /// `carets` 是回退之后这个文档应该有的光标：编辑之前的光标。
+    pub fn undo_external(
+        &mut self,
+        transaction: Transaction,
+        carets: &[TextOffset],
+    ) -> Result<(), ApplyError> {
+        self.apply_external(transaction, carets)
+    }
+
+    /// 应用一个外面给来的正向事务，把这个文档改回去。
+    ///
+    /// [`Editor::undo_external`] 的另一半：把退回去的编辑再做一遍。
+    /// 这次也不记进这个文档自己的 undo / redo 栈——那一次编辑归工作区撤销栈管。
+    ///
+    /// `carets` 是重做之后这个文档应该有的光标：编辑之后的光标。
+    pub fn redo_external(
+        &mut self,
+        transaction: Transaction,
+        carets: &[TextOffset],
+    ) -> Result<(), ApplyError> {
+        self.apply_external(transaction, carets)
+    }
+
+    /// 把外面给来的事务写进这个文档。
+    fn apply_external(
+        &mut self,
+        transaction: Transaction,
+        carets: &[TextOffset],
+    ) -> Result<(), ApplyError> {
+        let applied = self.buffer.replay(transaction)?;
+        self.last_change = Some(applied.change.clone());
+        self.set_carets(carets);
+        Ok(())
+    }
+
     /// Replaces the given ranges with `replacement` and puts a caret after
     /// the text that replaced each of them.
     ///
@@ -548,52 +610,45 @@ impl Editor {
         // from the edits that come before it.
         let mut sorted = edits;
         sorted.sort_by_key(|(range, _)| (range.start, range.end));
-        let carets_from = self.carets();
-
-        let mut text_edits = Vec::with_capacity(sorted.len());
-        let mut changes = Vec::with_capacity(sorted.len());
-        for (range, text) in &sorted {
-            text_edits.push(TextEdit::new(range.clone(), text));
-            changes.push((range.start.0, range.end.0, text.len()));
-        }
-
-        // A caret moves with the text that came before it. A caret that sits
-        // *inside* the text an edit replaces ends up after the text that took
-        // its place: adding the size difference there would push it before the
-        // start of the file when the replacement is shorter, and a byte offset
-        // below zero is not a place in the text.
-        let mut new_len = self.buffer.len().0 as isize;
-        for (start, end, length) in &changes {
-            new_len += *length as isize - (*end - *start) as isize;
-        }
-        let new_len = new_len.max(0) as usize;
-        let mut carets_to = Vec::with_capacity(carets_from.len());
-        for caret in &carets_from {
-            let mut shift = 0isize;
-            let mut inside = None;
-            for (start, end, length) in &changes {
-                if caret.0 < *start {
-                    // The edits are sorted: nothing after this one is before
-                    // the caret either.
-                    break;
-                }
-                if caret.0 < *end {
-                    // The caret is in the text this edit replaces.
-                    inside = Some((*start as isize + shift + *length as isize) as usize);
-                    break;
-                }
-                shift += *length as isize - (*end - *start) as isize;
-            }
-            let moved = inside.unwrap_or_else(|| {
-                let moved = caret.0 as isize + shift;
-                // A caret cannot be before the start of the text.
-                moved.max(0) as usize
-            });
-            carets_to.push(TextOffset(moved.min(new_len)));
-        }
-
+        let text_edits: Vec<TextEdit> = sorted
+            .iter()
+            .map(|(range, text)| TextEdit::new(range.clone(), text.clone()))
+            .collect();
         let version = self.buffer.version();
-        let applied = self.buffer.apply(Transaction::new(version, text_edits))?;
+        self.apply_transaction(Transaction::new(version, text_edits))?;
+        Ok(())
+    }
+
+    /// 应用一个 transaction。
+    ///
+    /// 跨文件的编辑走的就是这条路：每个文件用它应用自己那份编辑，
+    /// 逆事务和光标用 [`Editor::take_undo_entry`] 取走，交给工作区的撤销栈，
+    /// 那一批文件就成了工作区撤销栈里的一步——用户按一次 Ctrl+Z 全退。
+    ///
+    /// transaction 的 base_version 必须是这个文档当前的版本：拿旧版本算出来
+    /// 的事务会被 buffer 拒掉，而不是把文档改坏。
+    ///
+    /// 这次编辑也是这个文档自己历史里的一步：undo 栈里会多一条。把它交给
+    /// 工作区撤销栈的调用方用 [`Editor::take_undo_entry`] 把那一条取走，
+    /// 同一次编辑就不会被退两次。
+    ///
+    /// 编辑要按位置排好、不能重叠：buffer 的事务就是这么要求的。
+    pub fn apply_transaction(&mut self, transaction: Transaction) -> Result<(), ApplyError> {
+        let carets_from = self.carets();
+        let changes: Vec<(usize, usize, usize)> = transaction
+            .edits
+            .iter()
+            .map(|edit| {
+                (
+                    edit.range.start.0,
+                    edit.range.end.0,
+                    edit.replacement.len(),
+                )
+            })
+            .collect();
+        let carets_to = carets_after_edits(&carets_from, &changes, self.buffer.len().0);
+
+        let applied = self.buffer.apply(transaction)?;
         self.last_change = Some(applied.change.clone());
         // The undo step runs the edits backwards, so it starts at the carets
         // the edits produced and ends at the carets they started from.
@@ -608,6 +663,24 @@ impl Editor {
         Ok(())
     }
 
+    /// 取走这个文档最近一步的撤销信息。
+    ///
+    /// 取走之后，这个文档自己的 undo 栈里就没有这一步了：这份逆事务交给了
+    /// 外面（比如工作区的撤销栈），由那边保管。同一次编辑因此只会被退一次。
+    ///
+    /// 要重做的话，正向事务得另外留着：逆事务推不出正向事务，它只知道自己
+    /// 换掉了什么，不知道换上去的是什么。
+    pub fn take_undo_entry(&mut self) -> Option<UndoEntry> {
+        let entry = self.undo_stack.pop()?;
+        Some(UndoEntry {
+            inverse: entry.transaction,
+            // The undo step starts at the carets the edit produced and ends
+            // at the carets the edit started from.
+            carets_from: entry.carets_to,
+            carets_to: entry.carets_from,
+        })
+    }
+
     /// Releases the anchors of every selection.
     fn release_selections(&mut self) {
         for selection in self.selections.drain(..) {
@@ -615,6 +688,53 @@ impl Editor {
             self.buffer.release_anchor(&selection.head);
         }
     }
+}
+
+/// Where the carets go after the edits are applied.
+///
+/// The edits are sorted, so the shift of a caret can be worked out from the
+/// edits that come before it.
+///
+/// A caret moves with the text that came before it. A caret that sits *inside*
+/// the text an edit replaces ends up after the text that took its place:
+/// adding the size difference there would push it before the start of the file
+/// when the replacement is shorter, and a byte offset below zero is not a
+/// place in the text.
+fn carets_after_edits(
+    carets_from: &[TextOffset],
+    changes: &[(usize, usize, usize)],
+    old_len: usize,
+) -> Vec<TextOffset> {
+    let mut new_len = old_len as isize;
+    for (start, end, length) in changes {
+        new_len += *length as isize - (*end - *start) as isize;
+    }
+    let new_len = new_len.max(0) as usize;
+    let mut carets_to = Vec::with_capacity(carets_from.len());
+    for caret in carets_from {
+        let mut shift = 0isize;
+        let mut inside = None;
+        for (start, end, length) in changes {
+            if caret.0 < *start {
+                // The edits are sorted: nothing after this one is before
+                // the caret either.
+                break;
+            }
+            if caret.0 < *end {
+                // The caret is in the text this edit replaces.
+                inside = Some((*start as isize + shift + *length as isize) as usize);
+                break;
+            }
+            shift += *length as isize - (*end - *start) as isize;
+        }
+        let moved = inside.unwrap_or_else(|| {
+            let moved = caret.0 as isize + shift;
+            // A caret cannot be before the start of the text.
+            moved.max(0) as usize
+        });
+        carets_to.push(TextOffset(moved.min(new_len)));
+    }
+    carets_to
 }
 
 /// Merges the ranges that cover the same text into one.
@@ -1005,5 +1125,93 @@ mod tests {
         editor.move_right();
         editor.delete_forward().unwrap();
         assert_eq!(editor.text(), "x");
+    }
+
+    #[test]
+    fn an_external_undo_takes_the_text_back() {
+        let mut editor = Editor::new("hello");
+        let transaction = Transaction::new(
+            editor.version(),
+            vec![TextEdit::new(TextOffset(0)..TextOffset(1), "H")],
+        );
+        editor
+            .apply_transaction(transaction)
+            .expect("the edit goes in");
+        assert_eq!(editor.text(), "Hello");
+
+        // 工作区撤销栈把逆事务送回这个文档，文本就退回去了。
+        let entry = editor.take_undo_entry().expect("there is a step");
+        editor
+            .undo_external(entry.inverse, &entry.carets_from)
+            .expect("the rollback goes through");
+
+        assert_eq!(editor.text(), "hello");
+        assert_eq!(editor.caret(), TextOffset(0));
+    }
+
+    #[test]
+    fn an_external_redo_makes_the_text_again() {
+        let mut editor = Editor::new("hello");
+        let transaction = Transaction::new(
+            editor.version(),
+            vec![TextEdit::new(TextOffset(0)..TextOffset(1), "H")],
+        );
+        editor
+            .apply_transaction(transaction.clone())
+            .expect("the edit goes in");
+        let entry = editor.take_undo_entry().expect("there is a step");
+
+        editor
+            .undo_external(entry.inverse, &entry.carets_from)
+            .expect("the rollback goes through");
+        assert_eq!(editor.text(), "hello");
+
+        editor
+            .redo_external(transaction, &entry.carets_to)
+            .expect("the change goes in again");
+        assert_eq!(editor.text(), "Hello");
+        assert_eq!(editor.caret(), TextOffset(1));
+    }
+
+    #[test]
+    fn an_external_undo_is_not_written_into_the_document_history() {
+        let mut editor = Editor::new("hello");
+        let transaction = Transaction::new(
+            editor.version(),
+            vec![TextEdit::new(TextOffset(0)..TextOffset(1), "H")],
+        );
+        editor
+            .apply_transaction(transaction)
+            .expect("the edit goes in");
+        let entry = editor.take_undo_entry().expect("there is a step");
+
+        editor
+            .undo_external(entry.inverse, &entry.carets_from)
+            .expect("the rollback goes through");
+
+        assert!(
+            !editor.can_undo(),
+            "the rollback belongs to the workspace stack, not to this document"
+        );
+        assert!(!editor.can_redo());
+    }
+
+    #[test]
+    fn taking_the_undo_entry_removes_the_step_from_the_history() {
+        let mut editor = Editor::new("hello");
+        editor.insert("!").expect("the text goes in");
+        assert!(editor.can_undo());
+
+        let entry = editor.take_undo_entry().expect("there is a step");
+        assert!(
+            !editor.can_undo(),
+            "the step was handed to the caller, the document must not undo it too"
+        );
+
+        // 取走的条目带着这次编辑的逆事务：它能把文档退回去。
+        editor
+            .undo_external(entry.inverse, &entry.carets_from)
+            .expect("the rollback goes through");
+        assert_eq!(editor.text(), "hello");
     }
 }

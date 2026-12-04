@@ -11,10 +11,18 @@
 //! - `textDocument/semanticTokens/full` answers with two tokens;
 //! - `textDocument/signatureHelp` answers with one signature of two
 //!   arguments;
-//! - `textDocument/codeLens` answers with one lens that has a title.
+//! - `textDocument/codeLens` answers with one lens that has a title;
+//! - `textDocument/documentSymbol` answers with two symbols, one of them
+//!   with a symbol of its own;
+//! - `workspace/symbol` answers with two symbols of the workspace;
+//! - `textDocument/definition` answers with one place;
+//! - `textDocument/typeDefinition` answers with another place;
+//! - `textDocument/implementation` answers with a third place;
+//! - `textDocument/references` answers with two places;
+//! - `textDocument/documentHighlight` answers with two highlights.
 //!
 //! A root whose name ends with `quiet` gets a server that says it can do
-//! none of the three things it says it can do otherwise: the client has to
+//! none of the things it says it can do otherwise: the client has to
 //! refuse to ask it.
 
 use std::collections::HashMap;
@@ -22,6 +30,9 @@ use std::io::{Read, Write};
 
 use codeweaver_lsp::framing::{FrameReader, serialize};
 use serde_json::{Value, json};
+
+/// The document the tests ask about when a request names none.
+const DEFAULT_URI: &str = "file:///tmp/main.rs";
 
 fn main() {
     let stdin = std::io::stdin();
@@ -69,8 +80,8 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
                 "inlayHintProvider": {}
             });
             // A root whose name ends with "quiet" gets a server that can do
-            // none of the three things, so that the client has to refuse to
-            // ask it.
+            // none of the things, so that the client has to refuse to ask
+            // it.
             if !is_quiet(message) {
                 capabilities["semanticTokensProvider"] = json!({
                     "legend": {
@@ -81,6 +92,13 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
                 });
                 capabilities["signatureHelpProvider"] = json!({ "triggerCharacters": ["(", ","] });
                 capabilities["codeLensProvider"] = json!({ "resolveProvider": false });
+                capabilities["documentSymbolProvider"] = json!(true);
+                capabilities["workspaceSymbolProvider"] = json!(true);
+                capabilities["definitionProvider"] = json!(true);
+                capabilities["typeDefinitionProvider"] = json!(true);
+                capabilities["implementationProvider"] = json!(true);
+                capabilities["referencesProvider"] = json!(true);
+                capabilities["documentHighlightProvider"] = json!(true);
             }
             let answer = json!({
                 "jsonrpc": "2.0",
@@ -281,6 +299,194 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
             });
             write(output, &answer);
         }
+        (Some(id), "textDocument/documentSymbol") => {
+            // Two symbols: a function and a class that has a method of its
+            // own, so that the symbols that have children are covered too.
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [
+                    {
+                        "name": "alpha",
+                        "detail": "fn alpha()",
+                        "kind": 12,
+                        "range": {
+                            "start": { "line": 1, "character": 0 },
+                            "end": { "line": 1, "character": 13 }
+                        },
+                        "selectionRange": {
+                            "start": { "line": 1, "character": 3 },
+                            "end": { "line": 1, "character": 8 }
+                        },
+                        "children": []
+                    },
+                    {
+                        "name": "Beta",
+                        "detail": "class Beta",
+                        "kind": 5,
+                        "range": {
+                            "start": { "line": 2, "character": 0 },
+                            "end": { "line": 3, "character": 1 }
+                        },
+                        "selectionRange": {
+                            "start": { "line": 2, "character": 6 },
+                            "end": { "line": 2, "character": 10 }
+                        },
+                        "children": [
+                            {
+                                "name": "beta",
+                                "detail": "fn beta()",
+                                "kind": 12,
+                                "range": {
+                                    "start": { "line": 3, "character": 2 },
+                                    "end": { "line": 3, "character": 12 }
+                                },
+                                "selectionRange": {
+                                    "start": { "line": 3, "character": 2 },
+                                    "end": { "line": 3, "character": 6 }
+                                },
+                                "children": []
+                            }
+                        ]
+                    }
+                ]
+            });
+            write(output, &answer);
+        }
+        (Some(id), "workspace/symbol") => {
+            // Two symbols of the workspace, each of them with the place
+            // where it is written.
+            let uri = DEFAULT_URI;
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [
+                    {
+                        "name": "alpha",
+                        "kind": 12,
+                        "location": {
+                            "uri": uri,
+                            "range": {
+                                "start": { "line": 1, "character": 3 },
+                                "end": { "line": 1, "character": 8 }
+                            }
+                        },
+                        "containerName": "root"
+                    },
+                    {
+                        "name": "Beta",
+                        "kind": 5,
+                        "location": {
+                            "uri": uri,
+                            "range": {
+                                "start": { "line": 2, "character": 6 },
+                                "end": { "line": 2, "character": 10 }
+                            }
+                        },
+                        "containerName": "root"
+                    }
+                ]
+            });
+            write(output, &answer);
+        }
+        (Some(id), "textDocument/definition") => {
+            // One place: where the name that was asked about is written.
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [{
+                    "uri": requested_uri(message),
+                    "range": {
+                        "start": { "line": 1, "character": 0 },
+                        "end": { "line": 1, "character": 5 }
+                    }
+                }]
+            });
+            write(output, &answer);
+        }
+        (Some(id), "textDocument/typeDefinition") => {
+            // One place as well, but another one: the type of the name is
+            // written somewhere else than the name itself.
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [{
+                    "uri": requested_uri(message),
+                    "range": {
+                        "start": { "line": 2, "character": 0 },
+                        "end": { "line": 2, "character": 5 }
+                    }
+                }]
+            });
+            write(output, &answer);
+        }
+        (Some(id), "textDocument/implementation") => {
+            // One place again, and a third one: the body of the name is
+            // written somewhere else than the name and its type.
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [{
+                    "uri": requested_uri(message),
+                    "range": {
+                        "start": { "line": 3, "character": 0 },
+                        "end": { "line": 3, "character": 5 }
+                    }
+                }]
+            });
+            write(output, &answer);
+        }
+        (Some(id), "textDocument/references") => {
+            // Two places of the same document: the name and the place that
+            // uses it.
+            let uri = requested_uri(message);
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [
+                    {
+                        "uri": uri,
+                        "range": {
+                            "start": { "line": 1, "character": 0 },
+                            "end": { "line": 1, "character": 5 }
+                        }
+                    },
+                    {
+                        "uri": uri,
+                        "range": {
+                            "start": { "line": 4, "character": 0 },
+                            "end": { "line": 4, "character": 5 }
+                        }
+                    }
+                ]
+            });
+            write(output, &answer);
+        }
+        (Some(id), "textDocument/documentHighlight") => {
+            // Two highlights of the same document, the kind of them being
+            // the one of plain text.
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [
+                    {
+                        "range": {
+                            "start": { "line": 1, "character": 0 },
+                            "end": { "line": 1, "character": 5 }
+                        },
+                        "kind": 1
+                    },
+                    {
+                        "range": {
+                            "start": { "line": 4, "character": 0 },
+                            "end": { "line": 4, "character": 5 }
+                        },
+                        "kind": 1
+                    }
+                ]
+            });
+            write(output, &answer);
+        }
         (Some(id), _) => {
             // Every other request gets an empty answer, so that the server
             // carries on with what it was doing.
@@ -332,7 +538,7 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
 /// Whether the server was told to be quiet.
 ///
 /// A root whose name ends with "quiet" makes a server that says it can do
-/// none of the three things, so that the client has to refuse to ask it.
+/// none of the things, so that the client has to refuse to ask it.
 fn is_quiet(message: &Value) -> bool {
     message
         .get("params")
@@ -350,6 +556,19 @@ fn document_uri(message: &Value) -> String {
         .and_then(|uri| uri.as_str())
         .unwrap_or_default()
         .to_owned()
+}
+
+/// The URI of the document a message is about, or the one the tests use.
+///
+/// A request that names no document is answered about the document that
+/// the tests always ask about.
+fn requested_uri(message: &Value) -> String {
+    let uri = document_uri(message);
+    if uri.is_empty() {
+        DEFAULT_URI.to_owned()
+    } else {
+        uri
+    }
 }
 
 /// The byte offset of a place in the text.

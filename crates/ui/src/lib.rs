@@ -15,6 +15,8 @@ pub mod measure;
 pub mod tree;
 pub mod view;
 
-pub use layout::{InlineHint, TextLayout, VisualLine, VisualPosition, WrapAffinity};
+pub use layout::{
+    Decoration, InlineHint, RowKind, TextLayout, VisualLine, VisualPosition, WrapAffinity,
+};
 pub use measure::{LineMetrics, MonospaceMeasurer, TextMeasurer};
 pub use view::{CaretShape, SelectionRect, ViewState, caret_shape, selection_rects};
