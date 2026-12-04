@@ -91,9 +91,18 @@ cargo run -p codeweaver-platform --example file_agent_check
 
 ## 运行
 
+使用 Rust 1.96 或更新版本。通过 rustup 安装 Rust 时，`rust-toolchain.toml` 会为本项目选用 stable 工具链。
+
+在 `editor` 项目根目录启动编辑器：
+
 ```powershell
-cd editor
-cargo run
+cargo run --manifest-path .\Cargo.toml
+```
+
+首次运行需要编译依赖。默认打开空白文档，也可以在启动时指定文件：
+
+```powershell
+cargo run --manifest-path .\Cargo.toml -- .\path\to\file.rs
 ```
 
 验证：
