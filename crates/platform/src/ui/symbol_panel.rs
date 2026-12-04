@@ -97,6 +97,11 @@ pub struct SymbolPanel {
     place: PlaceStyle,
     /// Where the symbols come from.
     source: Source,
+    /// Whether the language server is asked for the symbols as well.
+    ///
+    /// The index of the project is always built: the panel is never empty,
+    /// even when the server is slow to answer.
+    server: bool,
 }
 
 impl SymbolPanel {
@@ -105,6 +110,23 @@ impl SymbolPanel {
     /// The index is built on a thread of its own, so the panel is there right
     /// away and the symbols come in a moment later.
     pub fn new(roots: Vec<PathBuf>) -> Self {
+        Self::looking_in(roots, false)
+    }
+
+    /// A panel that asks the language server for the symbols as well.
+    ///
+    /// The panel is **never empty**: the index of the project is built on a
+    /// thread of its own, and its symbols are there while the server is
+    /// thinking. The server knows the code better than the index does, so its
+    /// answer replaces them when it comes — but only when it found something:
+    /// an empty answer is not a reason to throw the symbols away.
+    pub fn from_the_server(roots: Vec<PathBuf>) -> Self {
+        Self::looking_in(roots, true)
+    }
+
+    /// A panel that looks for the symbols itself, and maybe asks the server
+    /// too.
+    fn looking_in(roots: Vec<PathBuf>, server: bool) -> Self {
         let (sender, answers) = channel();
         let where_ = roots.clone();
         // The thread is left to finish on its own: the panel may be gone by
@@ -121,9 +143,18 @@ impl SymbolPanel {
             selected: 0,
             running: true,
             answers: Some(answers),
-            status: "正在找符号…".to_owned(),
+            status: if server {
+                "写名字找符号".to_owned()
+            } else {
+                "正在找符号…".to_owned()
+            },
             place: PlaceStyle::File,
-            source: Source::Project,
+            source: if server {
+                Source::Server
+            } else {
+                Source::Project
+            },
+            server,
         }
     }
 
@@ -153,35 +184,16 @@ impl SymbolPanel {
             status: String::new(),
             place,
             source,
+            server: source == Source::Server,
         };
         panel.look_again();
         panel.status = format!("找到 {count} 个符号");
         panel
     }
 
-    /// A panel that waits for the language server to say which symbols there
-    /// are.
-    ///
-    /// The server is asked about the name that is typed into the panel, so
-    /// the panel is empty until the server answers.
-    pub fn from_the_server(roots: Vec<PathBuf>) -> Self {
-        SymbolPanel {
-            box_: RenameBox::message("符号"),
-            roots,
-            index: SymbolIndex::default(),
-            shown: Vec::new(),
-            selected: 0,
-            running: false,
-            answers: None,
-            status: "写名字找符号".to_owned(),
-            place: PlaceStyle::File,
-            source: Source::Server,
-        }
-    }
-
     /// Whether the language server is the one that looks for the symbols.
     pub fn asks_the_server(&self) -> bool {
-        self.source == Source::Server
+        self.server
     }
 
     /// The name that was typed into the panel.
@@ -191,10 +203,19 @@ impl SymbolPanel {
 
     /// Puts the symbols the server found into the panel.
     ///
+    /// The symbols of the server are the better ones: they replace the ones
+    /// of the index. An empty answer does not replace them: the index may
+    /// know symbols the server does not, and a list that is suddenly empty
+    /// is worse than one that is a little old.
+    ///
     /// Returns whether the list changed, so that the window knows that it has
     /// to draw again.
     pub fn set_symbols(&mut self, entries: Vec<SymbolEntry>) -> bool {
         let count = entries.len();
+        if count == 0 && !self.index.entries.is_empty() {
+            self.status = "服务器没有找到符号".to_owned();
+            return false;
+        }
         self.index.entries = entries;
         self.look_again();
         self.status = if count == 0 {

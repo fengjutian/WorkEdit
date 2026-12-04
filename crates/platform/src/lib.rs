@@ -20034,6 +20034,51 @@ mod tests {
         NativeApplication::new(Some(file)).expect("the application starts")
     }
 
+    /// An application with a file that has the same word on two lines.
+    ///
+    /// The word cursor needs a word that appears more than once: the first
+    /// line and the third one have "alpha" in them.
+    fn app_with_the_same_word(name: &str) -> NativeApplication {
+        let directory = scratch_dir(name);
+        let file = directory.join("main.rs");
+        fs::write(&file, "alpha one\nbeta two\nalpha three\n").unwrap();
+        NativeApplication::new(Some(file)).expect("the application starts")
+    }
+
+    #[test]
+    fn the_caret_is_at_the_start_of_a_file_that_is_opened() {
+        let mut app = app_with_the_same_word("word-cursor-caret");
+        assert_eq!(
+            app.pane_mut().editor.caret(),
+            TextOffset(0),
+            "the caret is at the start of the document"
+        );
+    }
+
+    #[test]
+    fn the_word_cursor_takes_the_word_under_the_caret_of_a_file_that_is_opened() {
+        let mut app = app_with_the_same_word("word-cursor-first");
+        assert!(app.add_the_next_word(), "the word is taken");
+        assert_eq!(
+            app.pane_mut().editor.selection_ranges(),
+            vec![TextOffset(0)..TextOffset(5)],
+            "the first word of the first line is selected"
+        );
+    }
+
+    #[test]
+    fn the_word_cursor_of_a_file_that_is_opened_reaches_the_third_line() {
+        let mut app = app_with_the_same_word("word-cursor-second");
+        app.add_the_next_word();
+        assert!(app.add_the_next_word(), "the next place is taken");
+        let ranges = app.pane_mut().editor.selection_ranges();
+        assert_eq!(ranges.len(), 2, "two places are selected");
+        assert!(
+            ranges.contains(&(TextOffset(19)..TextOffset(24))),
+            "the word of the third line is one of them: {ranges:?}"
+        );
+    }
+
     #[test]
     fn the_terminal_key_opens_the_terminal() {
         let mut app = app_with_file("terminal-opens");

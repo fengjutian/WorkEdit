@@ -390,19 +390,19 @@ try {
         # it are thinner than a pixel: what is left of the colour of the mark
         # is its hue. The marks are looked for by that, and not by a colour
         # that no pixel of them is exactly.
-        $code = Count-Hue $windowShot $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $CODE_RGB)
+        $code = Count-Hue $windowShot.Bitmap $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $CODE_RGB)
         Write-Host "pixels of the mark of the file of code: $code"
         Check 'the file of code has a mark of its own' ($code -gt 8) "$code pixels of the hue of the mark of the code"
 
-        $setting = Count-Hue $windowShot $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $SETTING_RGB)
+        $setting = Count-Hue $windowShot.Bitmap $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $SETTING_RGB)
         Write-Host "pixels of the mark of the setting: $setting"
         Check 'the setting has a mark of its own' ($setting -gt 8) "$setting pixels of the hue of the mark of the setting"
 
-        $text = Count-Hue $windowShot $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $TEXT_RGB)
+        $text = Count-Hue $windowShot.Bitmap $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $TEXT_RGB)
         Write-Host "pixels of the mark of the piece of text: $text"
         Check 'the piece of text has a mark of its own' ($text -gt 8) "$text pixels of the hue of the mark of the text"
 
-        $picture = Count-Hue $windowShot $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $PICTURE_RGB)
+        $picture = Count-Hue $windowShot.Bitmap $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $PICTURE_RGB)
         Write-Host "pixels of the mark of the picture: $picture"
         Check 'the picture has a mark of its own' ($picture -gt 8) "$picture pixels of the hue of the mark of the picture"
 
