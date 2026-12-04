@@ -36,9 +36,10 @@ use serde_json::{Value, json};
 use crate::{
     framing::{FrameReader, serialize},
     protocol::{
-        CodeAction, CompletionList, Diagnostic, Position, Range, ServerCommand, TextChange,
-        TextDocumentIdentifier, TextDocumentItem, TextDocumentSyncKind, TextEdit,
-        VersionedTextDocumentIdentifier, WorkspaceEdit,
+        CodeAction, CodeLens, CompletionList, Diagnostic, Position, Range, SemanticTokens,
+        SemanticTokensLegend, ServerCommand, SignatureHelp, TextChange, TextDocumentIdentifier,
+        TextDocumentItem, TextDocumentSyncKind, TextEdit, VersionedTextDocumentIdentifier,
+        WorkspaceEdit,
     },
 };
 
@@ -114,6 +115,12 @@ enum Pending {
     CodeActions(Sender<Result<Vec<CodeAction>, LspError>>),
     /// The answer of a command the editor ran for the server.
     Command(Sender<Result<Value, LspError>>),
+    /// The tokens the server paints in a document.
+    SemanticTokens(Sender<Result<SemanticTokens, LspError>>),
+    /// What the server says a call around the caret looks like.
+    SignatureHelp(Sender<Result<SignatureHelp, LspError>>),
+    /// The lenses the server offers above the code.
+    CodeLenses(Sender<Result<Vec<CodeLens>, LspError>>),
 }
 
 /// The document that was opened before the handshake was done.
@@ -133,14 +140,53 @@ struct Waiting {
 /// about it before it asks the server to do anything: a server that cannot
 /// do a thing should not be troubled with it.
 #[derive(Clone, Debug)]
-struct Abilities {
-    inlay_hints: bool,
+pub struct Abilities {
+    /// Whether the server can put hints inside the lines of the code.
+    pub inlay_hints: bool,
     /// How the server wants to be told about changes.
-    sync_kind: TextDocumentSyncKind,
+    pub sync_kind: TextDocumentSyncKind,
     /// The characters the server wants to hear about when a character is typed.
-    on_type_triggers: Vec<String>,
+    pub on_type_triggers: Vec<String>,
     /// Whether the server can say whether a place can be renamed.
-    prepare_rename: bool,
+    pub prepare_rename: bool,
+    /// The legend of the semantic tokens the server paints with.
+    ///
+    /// It is there when the server says it paints tokens and says what
+    /// they are. A server that says only that it paints them says nothing
+    /// that can be used.
+    pub semantic_tokens: Option<SemanticTokensLegend>,
+    /// Whether the server can say what a call looks like.
+    pub signature_help: bool,
+    /// Whether the server offers lenses above the code.
+    pub code_lens: bool,
+}
+
+impl Abilities {
+    /// Whether the server paints the tokens of a document.
+    ///
+    /// The numbers of the tokens cannot be read without the legend of the
+    /// server, so a server that says nothing about its kinds cannot be
+    /// asked for its tokens.
+    pub fn supports_semantic_tokens(&self) -> bool {
+        self.semantic_tokens
+            .as_ref()
+            .is_some_and(|legend| !legend.token_types.is_empty())
+    }
+
+    /// Whether the server can say what a call looks like.
+    pub fn supports_signature_help(&self) -> bool {
+        self.signature_help
+    }
+
+    /// Whether the server offers lenses above the code.
+    pub fn supports_code_lens(&self) -> bool {
+        self.code_lens
+    }
+
+    /// The legend of the semantic tokens the server paints with.
+    pub fn semantic_tokens_legend(&self) -> Option<&SemanticTokensLegend> {
+        self.semantic_tokens.as_ref()
+    }
 }
 
 impl Default for Abilities {
@@ -150,6 +196,9 @@ impl Default for Abilities {
             sync_kind: TextDocumentSyncKind::Full,
             on_type_triggers: Vec::new(),
             prepare_rename: false,
+            semantic_tokens: None,
+            signature_help: false,
+            code_lens: false,
         }
     }
 }
@@ -184,6 +233,15 @@ pub struct Client {
     commands: Receiver<Result<Value, LspError>>,
     /// Where the answers of the commands go.
     command_sender: Sender<Result<Value, LspError>>,
+    semantic_tokens: Receiver<Result<SemanticTokens, LspError>>,
+    /// Where the answers of the semantic token requests go.
+    semantic_token_sender: Sender<Result<SemanticTokens, LspError>>,
+    signature_helps: Receiver<Result<SignatureHelp, LspError>>,
+    /// Where the answers of the signature help requests go.
+    signature_help_sender: Sender<Result<SignatureHelp, LspError>>,
+    code_lenses: Receiver<Result<Vec<CodeLens>, LspError>>,
+    /// Where the answers of the code lens requests go.
+    code_lens_sender: Sender<Result<Vec<CodeLens>, LspError>>,
     running: Arc<AtomicBool>,
     /// Whether the handshake is done.
     ready: Arc<AtomicBool>,
@@ -227,6 +285,9 @@ impl Client {
         let (prepare_rename_sender, prepare_renames) = channel();
         let (code_action_sender, code_actions) = channel();
         let (command_sender, commands) = channel();
+        let (semantic_token_sender, semantic_tokens) = channel();
+        let (signature_help_sender, signature_helps) = channel();
+        let (code_lens_sender, code_lenses) = channel();
         let client_completions = completion_sender.clone();
         let client_responses = response_sender.clone();
         let client_formattings = formatting_sender.clone();
@@ -235,6 +296,9 @@ impl Client {
         let client_prepare_renames = prepare_rename_sender.clone();
         let client_code_actions = code_action_sender.clone();
         let client_commands = command_sender.clone();
+        let client_semantic_tokens = semantic_token_sender.clone();
+        let client_signature_helps = signature_help_sender.clone();
+        let client_code_lenses = code_lens_sender.clone();
         let pending: Arc<Mutex<HashMap<i64, Pending>>> = Arc::new(Mutex::new(HashMap::new()));
         let next_id = Arc::new(Mutex::new(1));
         let running = Arc::new(AtomicBool::new(true));
@@ -298,6 +362,12 @@ impl Client {
             code_action_sender: client_code_actions,
             commands,
             command_sender: client_commands,
+            semantic_tokens,
+            semantic_token_sender: client_semantic_tokens,
+            signature_helps,
+            signature_help_sender: client_signature_helps,
+            code_lenses,
+            code_lens_sender: client_code_lenses,
             running,
             ready,
             abilities,
@@ -695,6 +765,119 @@ impl Client {
             return Err(error);
         }
         Ok(receiver)
+    }
+
+    /// Asks the server for the tokens it paints in a document.
+    ///
+    /// The answer arrives later: it is in [`Client::drain_semantic_tokens`].
+    ///
+    /// A server that paints no tokens is not asked: the numbers of the
+    /// tokens cannot be read without the legend of the server, so the
+    /// answer would be of no use.
+    pub fn request_semantic_tokens(&self, uri: &str) -> Result<i64, LspError> {
+        if !self.supports_semantic_tokens() {
+            return Err(LspError::Protocol(
+                "the server does not paint the tokens of a document".to_owned(),
+            ));
+        }
+        let id = self.next_id();
+        self.pending
+            .lock()
+            .expect("the pending lock is not poisoned")
+            .insert(id, Pending::SemanticTokens(self.semantic_token_sender.clone()));
+
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "textDocument/semanticTokens/full",
+            "params": {
+                "textDocument": TextDocumentIdentifier { uri: uri.to_owned() },
+            },
+        });
+        if let Err(error) = self.write(&message) {
+            self.pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    /// Asks the server what the call around a place in the document looks
+    /// like.
+    ///
+    /// The answer arrives later: it is in [`Client::drain_signature_helps`].
+    ///
+    /// A server that says nothing about calls is not asked.
+    pub fn request_signature_help(
+        &self,
+        uri: &str,
+        position: Position,
+    ) -> Result<i64, LspError> {
+        if !self.supports_signature_help() {
+            return Err(LspError::Protocol(
+                "the server does not say what a call looks like".to_owned(),
+            ));
+        }
+        let id = self.next_id();
+        self.pending
+            .lock()
+            .expect("the pending lock is not poisoned")
+            .insert(id, Pending::SignatureHelp(self.signature_help_sender.clone()));
+
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "textDocument/signatureHelp",
+            "params": {
+                "textDocument": TextDocumentIdentifier { uri: uri.to_owned() },
+                "position": position,
+            },
+        });
+        if let Err(error) = self.write(&message) {
+            self.pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    /// Asks the server for the lenses it offers above the code.
+    ///
+    /// The answer arrives later: it is in [`Client::drain_code_lenses`].
+    ///
+    /// A server that offers no lenses is not asked.
+    pub fn request_code_lens(&self, uri: &str) -> Result<i64, LspError> {
+        if !self.supports_code_lens() {
+            return Err(LspError::Protocol(
+                "the server does not offer lenses above the code".to_owned(),
+            ));
+        }
+        let id = self.next_id();
+        self.pending
+            .lock()
+            .expect("the pending lock is not poisoned")
+            .insert(id, Pending::CodeLenses(self.code_lens_sender.clone()));
+
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "textDocument/codeLens",
+            "params": {
+                "textDocument": TextDocumentIdentifier { uri: uri.to_owned() },
+            },
+        });
+        if let Err(error) = self.write(&message) {
+            self.pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
+            return Err(error);
+        }
+        Ok(id)
     }
 
     /// Returns every event that arrived since the last call.

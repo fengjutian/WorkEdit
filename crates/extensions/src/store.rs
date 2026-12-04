@@ -10,8 +10,20 @@
 //! ```
 //!
 //! An extension that is not named in it is on.
+//!
+//! The same file says **where each extension came from**: an extension that
+//! was installed from a market is named with the market, so that the person
+//! can see which market an extension is from — and so that an extension that
+//! was put there by hand is not told to have come from somewhere.
+//!
+//! ```json
+//! {
+//!   "disabled": [],
+//!   "sources": { "codeweaver.rust-tools": "https://example.org/index.json" }
+//! }
+//! ```
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -19,11 +31,16 @@ use serde_json::{Value, json};
 /// The name of the file the switches are kept in.
 pub const FILE_NAME: &str = "extensions.json";
 
-/// The extensions that are switched off.
+/// The extensions that are switched off, and where they came from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Store {
     /// The ids of the extensions that are off.
     pub disabled: BTreeSet<String>,
+    /// The market each extension was installed from.
+    ///
+    /// An extension that is not named in it came from somewhere else: it was
+    /// put there by hand, or it is a part of the project.
+    pub sources: BTreeMap<String, String>,
 }
 
 impl Store {
@@ -40,6 +57,38 @@ impl Store {
     /// Whether the extension is off.
     pub fn is_disabled(&self, id: &str) -> bool {
         self.disabled.contains(id)
+    }
+
+    /// Writes down the market an extension came from.
+    ///
+    /// It says whether that changed anything: an extension that is installed
+    /// from a second market is recorded as coming from the second one.
+    pub fn record_source(&mut self, id: &str, source: &str) -> bool {
+        if self.sources.get(id).map(String::as_str) == Some(source) {
+            return false;
+        }
+        self.sources.insert(id.to_owned(), source.to_owned());
+        true
+    }
+
+    /// The market an extension came from, when it is known.
+    pub fn source_of(&self, id: &str) -> Option<&str> {
+        self.sources.get(id).map(String::as_str)
+    }
+
+    /// The markets the installed extensions came from.
+    ///
+    /// The same market twice is said once: the question is "which markets are
+    /// these from", not "how many extensions came from each of them".
+    pub fn markets(&self) -> Vec<&str> {
+        let mut markets: Vec<&str> = Vec::new();
+        for source in self.sources.values() {
+            if !markets.contains(&source.as_str()) {
+                markets.push(source);
+            }
+        }
+        markets.sort_unstable();
+        markets
     }
 }
 
@@ -97,6 +146,29 @@ pub fn parse(text: &str) -> Loaded {
             .errors
             .push("扩展设置的 disabled 不是一个列表".to_owned()),
     }
+    match object.get("sources") {
+        // A file that was written before the sources were kept has none of
+        // them: the extensions in it were put there by hand.
+        None | Some(Value::Null) => {}
+        Some(Value::Object(sources)) => {
+            for (id, source) in sources {
+                match source.as_str() {
+                    Some(source) if !source.trim().is_empty() => {
+                        loaded
+                            .store
+                            .sources
+                            .insert(id.to_owned(), source.to_owned());
+                    }
+                    _ => loaded
+                        .errors
+                        .push(format!("扩展 {id} 的来源不是一个地址")),
+                }
+            }
+        }
+        Some(_) => loaded
+            .errors
+            .push("扩展设置的 sources 不是一个对象".to_owned()),
+    }
     loaded
 }
 
@@ -129,7 +201,8 @@ pub fn read(path: &Path) -> Loaded {
 /// Writes the switches into a file.
 pub fn write(path: &Path, store: &Store) -> Result<(), String> {
     let disabled: Vec<&String> = store.disabled.iter().collect();
-    let text = serde_json::to_string_pretty(&json!({ "disabled": disabled }))
+    let sources: BTreeMap<&String, &String> = store.sources.iter().collect();
+    let text = serde_json::to_string_pretty(&json!({ "disabled": disabled, "sources": sources }))
         .map_err(|error| format!("扩展设置写不出来：{error}"))?
         + "\n";
     if let Some(folder) = path.parent() {

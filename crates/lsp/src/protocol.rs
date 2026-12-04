@@ -414,6 +414,439 @@ pub struct CompletionList {
     pub items: Vec<CompletionItem>,
 }
 
+/// The kinds of token the server paints, and the ways it marks them.
+///
+/// The server says this in its answer to the handshake. The numbers of the
+/// tokens mean nothing without it: they say which kind of token a token is
+/// by counting from the start of the list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticTokensLegend {
+    /// The kinds of token the server paints.
+    #[serde(default)]
+    pub token_types: Vec<String>,
+    /// The ways the server marks its tokens.
+    #[serde(default)]
+    pub token_modifiers: Vec<String>,
+}
+
+/// Reads the legend of the semantic tokens the server offers.
+///
+/// The protocol has two ways of saying it: `true` — the server paints
+/// tokens and says nothing about them — or an object that holds the legend
+/// together with the other things the server wants to be told. Only the
+/// second one says what the numbers of the tokens mean, so only the second
+/// one is of use here.
+pub fn read_semantic_tokens_legend(value: &serde_json::Value) -> Option<SemanticTokensLegend> {
+    let legend = value.get("legend")?;
+    Some(SemanticTokensLegend {
+        token_types: read_names(legend.get("tokenTypes")),
+        token_modifiers: read_names(legend.get("tokenModifiers")),
+    })
+}
+
+/// Reads a list of names out of the answer of the server.
+///
+/// A list that is not there is an empty list: a server that says nothing
+/// about its kinds has none to say.
+fn read_names(value: Option<&serde_json::Value>) -> Vec<String> {
+    value
+        .and_then(|value| value.as_array())
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| entry.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The tokens of a document.
+///
+/// The tokens are a list of numbers, five for each token: how far down the
+/// document it is from the token before it, how far right it is, how long
+/// it is, which kind of token it is and which marks it has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SemanticTokens {
+    /// The numbers of the tokens.
+    pub data: Vec<u32>,
+}
+
+impl<'de> Deserialize<'de> for SemanticTokens {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        read_semantic_tokens(value).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Reads the tokens of a document.
+///
+/// The answer is a list of numbers. An answer that is not a list of numbers
+/// is an error and not an empty list: a file without tokens and an answer
+/// that could not be read are two different things.
+pub fn read_semantic_tokens(value: serde_json::Value) -> Result<SemanticTokens, String> {
+    let Some(object) = value.as_object() else {
+        return Err("the server answered with semantic tokens that could not be read".to_owned());
+    };
+    let Some(data) = object.get("data") else {
+        return Err("the server answered with semantic tokens that have no data".to_owned());
+    };
+    let Some(entries) = data.as_array() else {
+        return Err("the semantic tokens of the server are not a list of numbers".to_owned());
+    };
+    let mut numbers = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(number) = entry.as_u64() else {
+            return Err("the semantic tokens of the server are not a list of numbers".to_owned());
+        };
+        let Ok(number) = u32::try_from(number) else {
+            return Err("a semantic token of the server does not fit in a number".to_owned());
+        };
+        numbers.push(number);
+    }
+    Ok(SemanticTokens { data: numbers })
+}
+
+/// The answer of a signature help request.
+///
+/// It says what the call around the caret looks like: which signatures the
+/// server offers, which one of them is being written, and which of its
+/// arguments the caret is in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SignatureHelp {
+    /// The signatures the server offers.
+    pub signatures: Vec<SignatureInformation>,
+    /// The signature that is being written.
+    #[serde(rename = "activeSignature")]
+    pub active_signature: Option<u32>,
+    /// The argument of that signature the caret is in.
+    #[serde(rename = "activeParameter")]
+    pub active_parameter: Option<u32>,
+}
+
+/// One signature the server offers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SignatureInformation {
+    /// The text of the signature, the way it is written in the code.
+    pub label: String,
+    /// What the signature means, in plain text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub documentation: Option<String>,
+    /// The arguments of the signature.
+    pub parameters: Vec<ParameterInformation>,
+}
+
+/// One argument of a signature.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ParameterInformation {
+    /// The text of the argument, the way it is written in the signature.
+    pub label: String,
+    /// What the argument means, in plain text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub documentation: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for SignatureHelp {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        read_signature_help(value).map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for SignatureInformation {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        read_signature_information(&value).map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for ParameterInformation {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        read_parameter_information(&value, "").map_err(serde::de::Error::custom)
+    }
+}
+
+/// Reads the signature help of the server.
+///
+/// The answer says which signatures the server offers and which one of them
+/// is being written. An answer that is not an object at all is an error:
+/// the caller asked about a call and got something else.
+pub fn read_signature_help(value: serde_json::Value) -> Result<SignatureHelp, String> {
+    if value.is_null() {
+        // The server says there is no call around the caret: that is an
+        // answer, and not a failure.
+        return Ok(SignatureHelp::default());
+    }
+    let Some(object) = value.as_object() else {
+        return Err("the server answered with signature help that could not be read".to_owned());
+    };
+    let mut signatures = Vec::new();
+    match object.get("signatures") {
+        Some(serde_json::Value::Array(entries)) => {
+            for entry in entries {
+                signatures.push(read_signature_information(entry)?);
+            }
+        }
+        Some(serde_json::Value::Null) | None => {}
+        Some(_) => return Err("the signatures of the server are not a list".to_owned()),
+    }
+    Ok(SignatureHelp {
+        signatures,
+        active_signature: read_index(object.get("activeSignature")),
+        active_parameter: read_index(object.get("activeParameter")),
+    })
+}
+
+/// Reads one signature the server offers.
+fn read_signature_information(
+    value: &serde_json::Value,
+) -> Result<SignatureInformation, String> {
+    let Some(object) = value.as_object() else {
+        return Err("the server answered with a signature that could not be read".to_owned());
+    };
+    let Some(label) = object.get("label").and_then(|label| label.as_str()) else {
+        return Err("the server answered with a signature that has no label".to_owned());
+    };
+    let mut parameters = Vec::new();
+    match object.get("parameters") {
+        Some(serde_json::Value::Array(entries)) => {
+            for entry in entries {
+                parameters.push(read_parameter_information(entry, label)?);
+            }
+        }
+        Some(serde_json::Value::Null) | None => {}
+        Some(_) => return Err("the parameters of a signature are not a list".to_owned()),
+    }
+    Ok(SignatureInformation {
+        label: label.to_owned(),
+        documentation: read_documentation(object.get("documentation")),
+        parameters,
+    })
+}
+
+/// Reads one argument of a signature.
+///
+/// The protocol says the label of an argument in two ways: as the text of
+/// the argument, or as the two places of the label of the signature that
+/// the argument is written in. The second way is turned into the text of
+/// the argument; when the places cannot be found, the numbers themselves
+/// are kept, so that nothing is lost.
+fn read_parameter_information(
+    value: &serde_json::Value,
+    signature: &str,
+) -> Result<ParameterInformation, String> {
+    let Some(object) = value.as_object() else {
+        return Err("the server answered with a parameter that could not be read".to_owned());
+    };
+    Ok(ParameterInformation {
+        label: read_parameter_label(object.get("label"), signature),
+        documentation: read_documentation(object.get("documentation")),
+    })
+}
+
+/// Reads the label of an argument.
+fn read_parameter_label(value: Option<&serde_json::Value>, signature: &str) -> String {
+    let Some(value) = value else {
+        return String::new();
+    };
+    if let Some(text) = value.as_str() {
+        return text.to_owned();
+    }
+    let Some(entries) = value.as_array() else {
+        return value.to_string();
+    };
+    if entries.len() == 2 {
+        if let (Some(start), Some(end)) = (entries[0].as_u64(), entries[1].as_u64()) {
+            return match slice_utf16(signature, start as u32, end as u32) {
+                Some(text) => text.to_owned(),
+                None => format!("({start}..{end})"),
+            };
+        }
+    }
+    value.to_string()
+}
+
+/// Cuts a piece out of the label of a signature.
+///
+/// The places are counted in UTF-16 code units, the way the protocol
+/// counts. A place that is not on the edge of a character is not a place
+/// in the text, and nothing is cut out.
+fn slice_utf16(text: &str, start: u32, end: u32) -> Option<&str> {
+    if end < start {
+        return None;
+    }
+    let start = byte_of_utf16(text, start)?;
+    let end = byte_of_utf16(text, end)?;
+    text.get(start..end)
+}
+
+/// The byte offset of a place that is counted in UTF-16 code units.
+fn byte_of_utf16(text: &str, offset: u32) -> Option<usize> {
+    let mut units = 0u32;
+    for (index, character) in text.char_indices() {
+        if units == offset {
+            return Some(index);
+        }
+        units += character.len_utf16() as u32;
+        if units > offset {
+            // The place is in the middle of a character, and a character
+            // cannot be cut in half.
+            return None;
+        }
+    }
+    if units == offset {
+        return Some(text.len());
+    }
+    None
+}
+
+/// Reads the documentation of a signature or of an argument.
+///
+/// The protocol has three ways of saying it: a plain text, an object that
+/// holds the text and says how it is written, and a list of those. All
+/// three are read as plain text. Documentation that cannot be read is not
+/// an error: a signature without documentation is still a signature.
+fn read_documentation(value: Option<&serde_json::Value>) -> Option<String> {
+    let value = value?;
+    match value {
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Object(object) => object
+            .get("value")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        serde_json::Value::Array(entries) => {
+            let parts: Vec<String> = entries
+                .iter()
+                .filter_map(|entry| read_documentation(Some(entry)))
+                .collect();
+            (!parts.is_empty()).then(|| parts.join("\n"))
+        }
+        _ => None,
+    }
+}
+
+/// Reads the number that says which one of something is meant.
+fn read_index(value: Option<&serde_json::Value>) -> Option<u32> {
+    value
+        .and_then(|value| value.as_u64())
+        .and_then(|number| u32::try_from(number).ok())
+}
+
+/// A lens above the code: a thing the server offers to do with the code
+/// under it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CodeLens {
+    /// The code the lens is about.
+    pub range: Range,
+    /// The command that runs the lens, when the lens has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<Command>,
+}
+
+/// A command the server wants the editor to run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Command {
+    /// The title of the command, as it is shown to the user.
+    pub title: String,
+    /// The name of the command.
+    pub command: String,
+    /// The arguments of the command.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<Vec<serde_json::Value>>,
+}
+
+impl<'de> Deserialize<'de> for CodeLens {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        read_code_lens(&value).map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for Command {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        read_lens_command(&value).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Reads the lenses of a document.
+///
+/// The answer is a list of lenses. A server that has none to offer answers
+/// with nothing at all, and that is an answer and not a failure.
+pub fn read_code_lenses(value: serde_json::Value) -> Result<Vec<CodeLens>, String> {
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(entries) = value.as_array() else {
+        return Err("the server answered with code lenses that could not be read".to_owned());
+    };
+    let mut lenses = Vec::with_capacity(entries.len());
+    for entry in entries {
+        lenses.push(read_code_lens(entry)?);
+    }
+    Ok(lenses)
+}
+
+/// Reads one lens.
+fn read_code_lens(value: &serde_json::Value) -> Result<CodeLens, String> {
+    let Some(object) = value.as_object() else {
+        return Err("the server answered with a code lens that could not be read".to_owned());
+    };
+    let Some(range) = object.get("range") else {
+        return Err("the server answered with a code lens that has no range".to_owned());
+    };
+    let range: Range = serde_json::from_value(range.clone())
+        .map_err(|error| format!("the range of a code lens could not be read: {error}"))?;
+    let command = match object.get("command") {
+        Some(serde_json::Value::Null) | None => None,
+        Some(command) => Some(read_lens_command(command)?),
+    };
+    Ok(CodeLens { range, command })
+}
+
+/// Reads the command of a lens.
+fn read_lens_command(value: &serde_json::Value) -> Result<Command, String> {
+    let Some(object) = value.as_object() else {
+        return Err("the command of a code lens could not be read".to_owned());
+    };
+    let Some(command) = object.get("command").and_then(|command| command.as_str()) else {
+        return Err("the command of a code lens has no name".to_owned());
+    };
+    let arguments = match object.get("arguments") {
+        Some(serde_json::Value::Array(entries)) => Some(entries.clone()),
+        Some(serde_json::Value::Null) | None => None,
+        Some(_) => return Err("the arguments of a command are not a list".to_owned()),
+    };
+    Ok(Command {
+        title: object
+            .get("title")
+            .and_then(|title| title.as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        command: command.to_owned(),
+        arguments,
+    })
+}
+
 /// The characters the server wants to hear about when a character is typed.
 ///
 /// The server says which ones they are. The editor does not guess: a wrong
@@ -474,6 +907,52 @@ pub struct ServerCapabilities {
         deserialize_with = "read_rename_provider"
     )]
     pub rename_provider: Option<RenameProviderOptions>,
+    /// What the server says about the tokens it paints.
+    #[serde(default, rename = "semanticTokensProvider")]
+    pub semantic_tokens_provider: Option<serde_json::Value>,
+    /// What the server says about the help it gives about a call.
+    #[serde(default, rename = "signatureHelpProvider")]
+    pub signature_help_provider: Option<serde_json::Value>,
+    /// What the server says about the lenses it offers.
+    #[serde(default, rename = "codeLensProvider")]
+    pub code_lens_provider: Option<serde_json::Value>,
+}
+
+impl ServerCapabilities {
+    /// The legend of the semantic tokens the server paints with.
+    ///
+    /// A server that paints tokens says so in one of two ways: `true` —
+    /// and nothing about what its numbers mean — or an object with a
+    /// legend. Only the legend can be used: without it the numbers of the
+    /// tokens cannot be read.
+    pub fn semantic_tokens_legend(&self) -> Option<SemanticTokensLegend> {
+        self.semantic_tokens_provider
+            .as_ref()
+            .and_then(read_semantic_tokens_legend)
+    }
+
+    /// Whether the server can say what a call looks like.
+    pub fn supports_signature_help(&self) -> bool {
+        says_yes(self.signature_help_provider.as_ref())
+    }
+
+    /// Whether the server offers lenses above the code.
+    pub fn supports_code_lens(&self) -> bool {
+        says_yes(self.code_lens_provider.as_ref())
+    }
+}
+
+/// Whether the server says that it can do a thing.
+///
+/// The protocol says a thing in two ways: `true` — the server can do it,
+/// and nothing else — or an object that holds the options together. Both
+/// say the same thing, and a server that says nothing cannot do it.
+fn says_yes(value: Option<&serde_json::Value>) -> bool {
+    match value {
+        Some(serde_json::Value::Bool(true)) => true,
+        Some(serde_json::Value::Object(_)) => true,
+        _ => false,
+    }
 }
 
 /// Reads what the server says about renaming.

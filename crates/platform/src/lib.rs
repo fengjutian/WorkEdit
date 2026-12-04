@@ -5714,6 +5714,10 @@ impl NativeApplication {
         }
         if layout.agent_panel.contains(cursor) {
             self.focus_agent_input();
+            let (_, send) = agent_composer_bounds(layout.agent_panel);
+            if send.contains(cursor) && !self.agent_input.text().trim().is_empty() {
+                self.submit_agent_input();
+            }
             return;
         }
         // Which column is the click in? The click gives the keyboard to the
@@ -8376,6 +8380,14 @@ impl NativeApplication {
         self.status = Some("AI 对话输入框已聚焦；Enter 发送，Esc 返回编辑器".to_owned());
     }
 
+    fn submit_agent_input(&mut self) {
+        let prompt = self.agent_input.text().trim().to_owned();
+        if !prompt.is_empty() {
+            self.agent_input.set_text("");
+        }
+        self.start_agent_turn_with_prompt(prompt);
+    }
+
     /// Handles text editing and submission in the AI conversation input.
     fn handle_agent_input_key<T: AsRef<str>>(&mut self, key: &Key<T>, text: Option<&str>) -> bool {
         if !self.agent_panel_open || !self.agent_input_focused {
@@ -8386,15 +8398,7 @@ impl NativeApplication {
                 self.agent_input_focused = false;
                 self.status = Some("键盘已返回编辑器".to_owned());
             }
-            Key::Named(NamedKey::Enter) => {
-                let prompt = self.agent_input.text().trim().to_owned();
-                if prompt.is_empty() {
-                    self.agent_error = Some("请输入问题后再发送".to_owned());
-                } else {
-                    self.agent_input.set_text("");
-                    self.start_agent_turn_with_prompt(prompt);
-                }
-            }
+            Key::Named(NamedKey::Enter) => self.submit_agent_input(),
             Key::Named(NamedKey::Backspace) => self.agent_input.backspace(),
             Key::Named(NamedKey::Delete) => self.agent_input.delete(),
             Key::Named(NamedKey::ArrowLeft) => self.agent_input.left(),
@@ -15017,6 +15021,17 @@ fn write_windows_clipboard(value: &str) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err(status.to_string()) }
 }
 
+fn agent_composer_bounds(panel: Rect) -> (Rect, Rect) {
+    let input = Rect::new(
+        panel.origin.x + 12.0,
+        panel.max_y() - 92.0,
+        (panel.size.width - 24.0).max(1.0),
+        72.0,
+    );
+    let send = Rect::new(input.max_x() - 64.0, input.max_y() - 32.0, 52.0, 24.0);
+    (input, send)
+}
+
 /// Draws the agent panel on the right of the window.
 #[allow(clippy::too_many_arguments)]
 fn push_agent_panel(
@@ -15077,8 +15092,12 @@ fn push_agent_panel(
             family: TextFamily::SansSerif,
         },
     );
-    let status = agent::session_summary(agent);
-    let status_width = if agent.is_some() { 72.0 } else { 58.0 };
+    let status = match agent {
+        Some(session) if session.is_running() => "正在回答",
+        Some(_) => "已连接",
+        None => "未连接",
+    };
+    let status_width = 64.0;
     let status_box = Rect::new(panel.max_x() - status_width - 14.0, 15.0, status_width, 22.0);
     scene.push_quad(status_box, theme.window.input_background, panel);
     scene.push_quad(
@@ -15219,7 +15238,7 @@ fn push_agent_panel(
             }
         }
         None => match agent_error {
-            Some(error) => (format!("连接失败\n\n{error}\n\n请检查 Agent 配置后重试。"), true),
+            Some(error) => (error.to_owned(), true),
             None => (String::new(), false),
         },
     };
@@ -15230,7 +15249,7 @@ fn push_agent_panel(
             content,
             TextStyle {
                 clip: content,
-                color: if agent_error.is_some() { theme.window.error_foreground } else { theme.window.text_soft },
+                color: if agent.is_none() { theme.window.error_foreground } else { theme.window.text_soft },
                 font_size: 13.0,
                 line_height: 20.0,
                 family: TextFamily::SansSerif,
@@ -15286,12 +15305,7 @@ fn push_agent_panel(
         );
     }
 
-    let input_box = Rect::new(
-        panel.origin.x + 12.0,
-        panel.max_y() - 92.0,
-        (panel.size.width - 24.0).max(1.0),
-        72.0,
-    );
+    let (input_box, send_box) = agent_composer_bounds(panel);
     scene.push_quad(input_box, theme.window.input_background, panel);
     scene.push_quad(Rect::new(input_box.origin.x, input_box.origin.y, 1.0, input_box.size.height), theme.window.input_border, panel);
     scene.push_quad(Rect::new(input_box.max_x() - 1.0, input_box.origin.y, 1.0, input_box.size.height), theme.window.input_border, panel);
@@ -15317,7 +15331,6 @@ fn push_agent_panel(
             family: TextFamily::SansSerif,
         },
     );
-    let send_box = Rect::new(input_box.max_x() - 58.0, input_box.max_y() - 29.0, 46.0, 21.0);
     scene.push_quad(
         send_box,
         if input.text().trim().is_empty() { theme.window.list_hover_background } else { theme.window.button_background },

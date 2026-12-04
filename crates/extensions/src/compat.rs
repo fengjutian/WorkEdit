@@ -15,7 +15,7 @@
 //! Nothing here reads a file or starts a process: the rules are read and
 //! asked about, so that every one of them can be checked without an editor.
 
-use std::cmp::Ordering;
+use std::fmt::Display;
 
 /// The version of the extension API this editor speaks.
 ///
@@ -72,6 +72,12 @@ impl Version {
             minor: numbers[1],
             patch: numbers[2],
         })
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)
     }
 }
 
@@ -495,15 +501,11 @@ pub fn check_permissions(requested: &[String]) -> Result<(), String> {
             ));
         };
         if !one.implemented {
-            return Err(format!("编辑器还不支持这个权限：{name}（{one}）", one = one.summary));
+            return Err(format!(
+                "编辑器还不支持这个权限：{name}（{}）",
+                one.summary
+            ));
         }
     }
     Ok(())
-}
-
-/// The comparison of two versions, for the code that needs it.
-///
-/// The order is the order of the numbers: `0.12.0` is newer than `0.9.9`.
-pub fn compare(left: &Version, right: &Version) -> Ordering {
-    left.cmp(right)
 }

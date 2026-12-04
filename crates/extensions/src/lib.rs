@@ -9,15 +9,22 @@
 //! Nothing here knows about a window: the files and folders are handed in, so
 //! that every rule can be read and tested without an editor.
 
+mod compat;
 mod discovery;
 mod download;
 mod install;
 mod manifest;
 mod package;
+mod registry;
 mod store;
 #[cfg(test)]
 mod testing;
 
+pub use compat::{
+    API_VERSION, EDITOR_VERSION, PERMISSIONS, Comparator, Compatibility, Constraint, Op, Permission,
+    Version, check_permissions, compatibility, implemented_permissions, is_compatible, parse_constraint,
+    parse_version, permission, permission_of_method,
+};
 pub use discovery::{
     discover, project_folder, user_folder, Discovery, Installed, FILE_NAME as MANIFEST_FILE_NAME,
 };
@@ -27,5 +34,10 @@ pub use package::install_from_zip;
 pub use manifest::{
     parse, read, Contribution, Loaded as LoadedManifest, Manifest, MenuContribution,
     ViewContribution, SIDEBAR_CONTAINER, VIEW_TITLE_MENU,
+};
+pub use registry::{
+    Entry as RegistryEntry, Index as RegistryIndex, install_from_registry,
+    load as load_registry, load_from_file as load_registry_from_file,
+    load_from_url as load_registry_from_url, parse as parse_registry,
 };
 pub use store::{read as read_store, user_path, write as write_store, Loaded as LoadedStore, Store};
