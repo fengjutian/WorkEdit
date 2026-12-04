@@ -24,6 +24,17 @@
 # Chinese in it, and a script with Chinese in it has to have one, or Windows
 # PowerShell reads it as something else.
 
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong: the
+# menu bar is thirty pixels tall in the editor and was nothing at all in the
+# check, and the checks that measured the window by hand measured the wrong
+# part of it.
+#
+# The one number that is not in that file is the height of a line of the
+# text: twenty pixels at the usual size, and a part more of that when the
+# text is bigger.
+
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -36,6 +47,10 @@ $shotSmall = Join-Path $logs 'zoom-small.png'
 $shotBig = Join-Path $logs 'zoom-big.png'
 $shotAgain = Join-Path $logs 'zoom-again.png'
 $report = Join-Path $logs 'zoom-check.json'
+
+# The helper that reads the places of the parts of the window out of the file
+# the editor writes them into.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 
 $sig = @'
 using System;
