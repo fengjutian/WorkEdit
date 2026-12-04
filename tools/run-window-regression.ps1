@@ -137,6 +137,9 @@ if ($Group -ne 'external') {
         $probeProcess = Start-Process -FilePath 'powershell.exe' `
             -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$probeScript`"") `
             -PassThru -NoNewWindow -RedirectStandardOutput $probeOut -RedirectStandardError $probeErr
+        # The handle of the process is taken while it is still running: without
+        # it, the exit code of a process that is gone is empty.
+        $null = $probeProcess.Handle
         $probeProcess.WaitForExit(120 * 1000) | Out-Null
         $probeProcess.WaitForExit()
         $probeAnswer = Join-Path $root '.dev-logs\desktop-input.json'
@@ -172,6 +175,11 @@ foreach ($check in $selected) {
     $process = Start-Process -FilePath 'powershell.exe' `
         -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($check.FullName)`"") `
         -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    # The handle of the process is taken while it is still running. Without
+    # it, the exit code of a process that is gone is empty — and a check that
+    # passed would be judged as failed. Windows PowerShell reads the exit
+    # code only when the handle is there; PowerShell 7 does it either way.
+    $null = $process.Handle
     $finished = $process.WaitForExit($TimeoutSeconds * 1000)
     if (-not $finished) {
         try { $process.Kill() } catch { }
@@ -200,18 +208,24 @@ foreach ($check in $selected) {
     if (Test-Path $own) {
         try {
             $found = Get-Content -Path $own -Raw -Encoding UTF8 | ConvertFrom-Json
-            foreach ($one in @($found.checks)) {
-                $assertions += [pscustomobject]@{
-                    name = $one.name; ok = [bool]$one.ok; detail = [string]$one.detail
+            if ($null -eq $found.checks) {
+                # The report of the check has another shape: it says something
+                # else about the run. The exit code is the verdict then.
+                $note = 'the report of the check has another shape'
+            } else {
+                foreach ($one in @($found.checks)) {
+                    $assertions += [pscustomobject]@{
+                        name = $one.name; ok = [bool]$one.ok; detail = [string]$one.detail
+                    }
                 }
-            }
-            $note = ("{0} of {1} things it looked at" -f $found.passed, ($found.passed + $found.failed))
-            # The things the check looked at decide the verdict, not only the
-            # exit code: a check that says "this one is wrong" and still
-            # leaves with the code 0 must not be counted as a pass.
-            if ($verdict -eq 'passed' -and [int]$found.failed -gt 0) {
-                $verdict = 'failed'
-                $note = ("{0} (the check said so, even though it left with the code 0)" -f $note)
+                $note = ("{0} of {1} things it looked at" -f $found.passed, ($found.passed + $found.failed))
+                # The things the check looked at decide the verdict, not only the
+                # exit code: a check that says "this one is wrong" and still
+                # leaves with the code 0 must not be counted as a pass.
+                if ($verdict -eq 'passed' -and [int]$found.failed -gt 0) {
+                    $verdict = 'failed'
+                    $note = ("{0} (the check said so, even though it left with the code 0)" -f $note)
+                }
             }
         } catch {
             $note = 'the report of the check could not be read'
@@ -283,6 +297,10 @@ if ($probe.ran) {
     $lines += ('- the probe window came to the front: {0}' -f $probe.inFront)
     $lines += ('- the mouse reaches the windows: {0}' -f $probe.mouse)
     $lines += ('- the keyboard reaches the windows: {0}' -f $probe.keyboard)
+} elseif ($Group -eq 'external') {
+    # The group that needs a real program and not the desktop does not need
+    # to know what the mouse and the keyboard can do.
+    $lines += '- the mouse and the keyboard were not asked about: this group does not take the desktop over'
 } else {
     $lines += ('- the mouse and the keyboard were not asked about: {0}' -f $probe.note)
 }

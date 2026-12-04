@@ -397,6 +397,17 @@ pub struct NativeApplication {
     server_generation: i64,
     /// The completions the server offered, when the list is open.
     completion: Option<CompletionPopup>,
+    /// The places of the snippet that is being filled in, when there is one.
+    ///
+    /// The tab key walks through them: the caret goes to the next place, and
+    /// what is typed stands in it instead.
+    snippet: Option<completion::SnippetSession>,
+    /// The items of the completion list the server was already asked about.
+    ///
+    /// The server sends the items with a short text about them, and the whole
+    /// text is asked for when the person looks at the item. An item is only
+    /// asked about once.
+    completion_asked: Vec<String>,
     completion_request: Option<(i64, CompletionOrigin)>,
     completion_origin: Option<CompletionOrigin>,
     /// The things the server offers to do about the place of the caret, when
@@ -628,6 +639,16 @@ pub struct NativeApplication {
     /// Whether the spaces at the end of a line are taken away when a file
     /// is saved.
     trim_trailing_whitespace: bool,
+    /// Whether the file is formatted by the language server when it is saved.
+    format_on_save: bool,
+    /// The version of the text that the server has formatted.
+    ///
+    /// A file that has just been formatted is not formatted again: the server
+    /// would say the same thing twice, and the second answer would be a
+    /// change of the text that nobody asked for.
+    formatted_at: Option<u64>,
+    /// Whether the file is written again when the formatting comes.
+    save_after_format: bool,
     /// When the editor saves a file by itself.
     auto_save_mode: auto_save::Mode,
     /// How long the editor waits before it saves a file by itself.
@@ -1096,6 +1117,10 @@ impl NativeApplication {
         let trim_trailing_whitespace = user_settings
             .flag(settings::TRIM_TRAILING_WHITESPACE)
             .unwrap_or(false);
+        // Whether the file is formatted by the server when it is saved.
+        let format_on_save = user_settings
+            .flag(settings::FORMAT_ON_SAVE)
+            .unwrap_or(false);
         // When the editor saves a file by itself, and how long it waits
         // before it does.
         let auto_save_mode = auto_save::Mode::parse(user_settings.text(auto_save::MODE));
@@ -1192,6 +1217,8 @@ impl NativeApplication {
             navigation_forward: Vec::new(),
             server_generation: 1,
             completion: None,
+            snippet: None,
+            completion_asked: Vec::new(),
             completion_request: None,
             completion_origin: None,
             actions: None,
@@ -1268,6 +1295,9 @@ impl NativeApplication {
             user_settings,
             policy: HighlightPolicy::default(),
             trim_trailing_whitespace,
+            format_on_save,
+            formatted_at: None,
+            save_after_format: false,
             auto_save_mode,
             auto_save_delay,
             auto_save_timer: auto_save::Timer::default(),
@@ -2270,6 +2300,12 @@ impl NativeApplication {
                 // the way.
                 if let Some(folder) = self.hot_exit_folder.as_ref() {
                     let _ = hot_exit::remove(folder, document.path());
+                }
+                // The file is formatted after it is written, and the formatted
+                // text is written again: a file that is saved is saved, even
+                // when the server is slow or says nothing at all.
+                if self.format_on_save {
+                    self.format_the_file_that_was_saved(tab);
                 }
             }
             Err(error) => {
@@ -3393,12 +3429,29 @@ impl NativeApplication {
     /// A view that shows rows of a host that is gone shows rows that are not
     /// true any more.
     fn restart_the_extension_host(&mut self) {
-        if let Some(session) = self.extension_host.take() {
-            session.shutdown();
-        }
+        self.stop_the_extension_host();
         self.extension_view_items.clear();
         self.extension_host_problem = None;
         self.start_extension_host();
+    }
+
+    /// Stops the host of the extensions, and the extensions with it.
+    ///
+    /// An extension that is loaded is asked to **deactivate** before the host
+    /// is stopped: an extension may hold a process of its own, and only the
+    /// host can let go of it.
+    ///
+    /// The extensions that could not stop are **said out loud**: an extension
+    /// that was not stopped may still be holding something.
+    fn stop_the_extension_host(&mut self) {
+        let Some(session) = self.extension_host.take() else {
+            return;
+        };
+        for outcome in session.shutdown() {
+            if let Some(error) = outcome.error {
+                self.note(&format!("扩展 {} 没有停下来：{error}", outcome.id));
+            }
+        }
     }
 
     /// What to say about the host of the extensions.
@@ -4185,6 +4238,7 @@ impl NativeApplication {
             max_lines: self.policy.max_lines,
             max_bytes: self.policy.max_bytes,
             trim_trailing_whitespace: self.trim_trailing_whitespace,
+            format_on_save: self.format_on_save,
             color_theme: self.theme.id.clone(),
             auto_save: self.auto_save_mode.id().to_owned(),
             auto_save_delay: self.auto_save_delay.as_millis() as f64,
@@ -4425,6 +4479,11 @@ impl NativeApplication {
             settings::TRIM_TRAILING_WHITESPACE => {
                 if let Some(flag) = value.flag() {
                     self.trim_trailing_whitespace = flag;
+                }
+            }
+            settings::FORMAT_ON_SAVE => {
+                if let Some(flag) = value.flag() {
+                    self.format_on_save = flag;
                 }
             }
             settings::COLOR_THEME => {
@@ -5624,6 +5683,10 @@ impl NativeApplication {
             Some(server) => server.drain_completions(),
             None => Vec::new(),
         };
+        let resolved = match self.server.as_ref() {
+            Some(server) => server.drain_resolved_items(),
+            None => Vec::new(),
+        };
         let locations = match self.server.as_ref() {
             Some(server) => server.drain_responses(),
             None => Vec::new(),
@@ -5691,6 +5754,23 @@ impl NativeApplication {
             if let Some(popup) = CompletionPopup::new(items, start) {
                 self.completion = Some(popup);
                 self.completion_origin = Some(origin);
+                // The list is a new one: the items of the old one were asked
+                // about, and these are not.
+                self.completion_asked.clear();
+                self.ask_to_resolve_the_picked_completion();
+                changed = true;
+            }
+        }
+        // The whole text about the items the person looked at.
+        for answer in resolved {
+            let Ok(item) = answer else {
+                continue;
+            };
+            let label = item.label.clone();
+            let Some(popup) = self.completion.as_mut() else {
+                continue;
+            };
+            if popup.resolve(&label, item) {
                 changed = true;
             }
         }
@@ -5715,10 +5795,9 @@ impl NativeApplication {
                     // The answer is only about the text that was there when
                     // it was asked for. A text that changed in the meantime
                     // is a different text, and the edits do not fit it.
-                    let Some(sent_at) = self.formatting.take() else {
-                        continue;
-                    };
-                    if self.apply_formatting(edits, sent_at) {
+                    if let Some(sent_at) = self.formatting.take()
+                        && self.apply_formatting(edits, sent_at)
+                    {
                         changed = true;
                     }
                 }
@@ -5728,6 +5807,15 @@ impl NativeApplication {
                     self.status = Some(format!("格式化失败：{error}"));
                     changed = true;
                 }
+            }
+            // The formatting was asked for because the file was saved: the
+            // formatted text is written to the disk now.
+            if self.save_after_format {
+                self.save_after_format = false;
+                if let Some(tab) = self.tabs.active().map(|tab| tab.id) {
+                    self.save_tab(tab);
+                }
+                changed = true;
             }
         }
 
@@ -6686,11 +6774,75 @@ impl NativeApplication {
         }
     }
 
+    /// Walks through the places of the snippet that is being filled in.
+    ///
+    /// The tab key goes to the next place and the shift+tab key to the one
+    /// before it. The place the caret goes to is picked, so that what is
+    /// typed stands in it instead of in front of it.
+    fn handle_snippet_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
+        if !matches!(key, Key::Named(NamedKey::Tab)) || self.snippet.is_none() {
+            return false;
+        }
+        let backwards = self.modifiers.shift_key();
+        let mut session = self.snippet.take().expect("the snippet is being filled in");
+        let place = if backwards {
+            session.previous()
+        } else {
+            session.next()
+        };
+        self.snippet = Some(session);
+        self.note_the_place_in_the_snippet();
+        let Some((start, end)) = place else {
+            return true;
+        };
+        let editor = &mut self.panes[front_tab(&self.groups)].editor;
+        editor.select_range(TextOffset(start), TextOffset(end));
+        true
+    }
+
+    /// Says in the status bar where in the snippet the caret is.
+    ///
+    /// A person filling in a snippet wants to know how many places are
+    /// left: the tab key walks through them, and the place that is being
+    /// filled in is the one that is picked.
+    fn note_the_place_in_the_snippet(&mut self) {
+        let Some(session) = self.snippet.as_ref() else {
+            return;
+        };
+        let total = session.placeholders().len();
+        let here = session.current() + 1;
+        self.status = Some(format!(
+            "片段 {here}/{total} · Tab 去下一个，Shift+Tab 回上一个"
+        ));
+    }
+
+    /// Keeps the places of the snippet where the text moved them to.
+    ///
+    /// The length of the document before the change says how much the text
+    /// moved, and the caret says where it moved.
+    fn keep_the_snippet_in_place(&mut self, before: usize) {
+        let Some(session) = self.snippet.as_mut() else {
+            return;
+        };
+        let editor = &self.panes[front_tab(&self.groups)].editor;
+        let after = editor.buffer().len().0;
+        if after == before {
+            return;
+        }
+        let delta = after as isize - before as isize;
+        let caret = editor.caret().0;
+        session.shift(caret, delta);
+    }
+
     /// Handles the keys that the language server takes.
     ///
     /// The list of completions takes the keys that move inside it, and
     /// Ctrl+Space asks the server what could come next.
     fn handle_lsp_key<T: AsRef<str>>(&mut self, key: &Key<T>) -> bool {
+        // The places of a snippet are filled in with the tab key.
+        if self.handle_snippet_key(key) {
+            return true;
+        }
         if self.hover.is_some() && matches!(key, Key::Named(NamedKey::Escape)) {
             self.hover = None;
             return true;
@@ -6713,16 +6865,28 @@ impl NativeApplication {
                 Key::Named(NamedKey::ArrowDown) => {
                     completion.select_next();
                     self.completion = Some(completion);
+                    self.ask_to_resolve_the_picked_completion();
                     return true;
                 }
                 Key::Named(NamedKey::ArrowUp) => {
                     completion.select_previous();
                     self.completion = Some(completion);
+                    self.ask_to_resolve_the_picked_completion();
                     return true;
                 }
                 Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Tab) => {
-                    if let Err(error) = completion.apply(&mut self.panes[front_tab(&self.groups)].editor) {
-                        self.status = Some(format!("无法插入补全：{error}"));
+                    let editor = &mut self.panes[front_tab(&self.groups)].editor;
+                    match completion.apply(editor) {
+                        // A snippet has places in it that the person fills in,
+                        // and the tab key walks through them.
+                        Ok(session) => {
+                            self.snippet = session;
+                            self.note_the_place_in_the_snippet();
+                        }
+                        Err(error) => {
+                            self.status = Some(format!("无法插入补全：{error}"));
+                            self.snippet = None;
+                        }
                     }
                     return true;
                 }
@@ -6989,6 +7153,11 @@ impl NativeApplication {
         };
         if changes.is_empty() {
             self.status = Some("这个文件已经排好了版".to_owned());
+            // The text is formatted: the server says there is nothing to
+            // change. It is not asked again until the text changes, or it
+            // would keep saying the same thing and the file would keep being
+            // written.
+            self.formatted_at = Some(self.panes[front_tab(&self.groups)].editor.version());
             return false;
         }
         if let Err(error) = self.panes[front_tab(&self.groups)].editor.replace_edits(changes) {
@@ -6996,6 +7165,9 @@ impl NativeApplication {
             self.status = Some(format!("格式化结果写不进去：{error}"));
             return false;
         }
+        // The text is formatted now: it is not formatted again until it
+        // changes.
+        self.formatted_at = Some(self.panes[front_tab(&self.groups)].editor.version());
         // The tab now says that it has changes that are not on disk, and the
         // server has to hear about the new text: its answers are about the
         // text that is on screen and not about the text as the file was
@@ -7004,6 +7176,37 @@ impl NativeApplication {
         self.tell_server_about_the_change();
         self.status = Some("已格式化".to_owned());
         true
+    }
+
+    /// Asks the server to format the file that was just saved.
+    ///
+    /// The file is written first and the formatting comes after it: a save
+    /// that waits for the server is a save that may never happen. The
+    /// formatted text is written to the disk when it comes.
+    fn format_the_file_that_was_saved(&mut self, tab: TabId) {
+        // The answer of the server is put into the file that is in front, so
+        // that is the file that can be formatted.
+        if self.tabs.index_of(tab) != Some(front_tab(&self.groups)) {
+            return;
+        }
+        let version = self.panes[front_tab(&self.groups)].editor.version();
+        // A file that has just been formatted is not formatted again: the
+        // server would say the same thing twice, and the second answer would
+        // be a change of the text that nobody asked for.
+        if self.formatted_at == Some(version) {
+            return;
+        }
+        // The server that is not there says so in the state line; the file is
+        // saved all the same, and that is what the person has to be told.
+        let said = self.status.clone();
+        self.request_format();
+        if self.formatting.is_some() {
+            // The answer is on its way: the file is written again when it
+            // comes.
+            self.save_after_format = true;
+        } else {
+            self.status = said;
+        }
     }
 
     /// Asks the server to format the line, when a character was typed that the
@@ -8040,6 +8243,37 @@ impl NativeApplication {
         self.find = Some(find);
     }
 
+    /// Asks the server for the whole text about the item that is picked.
+    ///
+    /// The server sends the items of a list with a short text about them, and
+    /// the whole text is only asked for when the person looks at the item. An
+    /// item is only asked about once.
+    fn ask_to_resolve_the_picked_completion(&mut self) {
+        let item = self
+            .completion
+            .as_ref()
+            .and_then(|popup| popup.selected_item().cloned());
+        let Some(item) = item else {
+            return;
+        };
+        if item.documentation.is_some() {
+            return;
+        }
+        if self.completion_asked.iter().any(|asked| *asked == item.label) {
+            return;
+        }
+        let Some(uri) = self.uri_of_the_open_file() else {
+            return;
+        };
+        let asked = match self.server.as_ref() {
+            Some(server) => server.request_completion_resolve(&uri, &item).is_ok(),
+            None => false,
+        };
+        if asked {
+            self.completion_asked.push(item.label);
+        }
+    }
+
     /// Asks the language server what could come next at the caret.
     ///
     /// This is what the editor does when it is started with `--complete`, so
@@ -8173,6 +8407,47 @@ impl NativeApplication {
         layout
     }
 
+    /// The numbers the checks under `tools/` read, in JSON.
+    ///
+    /// They are the places of the parts of the window and the sizes of the
+    /// things in it. A number that is written down twice — once in the editor
+    /// and once in a check — is a number that goes wrong.
+    fn the_numbers_of_the_layout(&self, layout: &WindowLayout) -> serde_json::Value {
+        let mut numbers = layout.as_json();
+        // The numbers that are not about the place of the parts of the window,
+        // but about how big the things in it are. They are written down once
+        // here as well, for the same reason: a number that is written down
+        // twice goes wrong.
+        if let Some(object) = numbers.as_object_mut() {
+            object.insert(
+                "sidebarTitleHeight".to_owned(),
+                serde_json::Value::from(sidebar::TITLE_HEIGHT),
+            );
+            object.insert(
+                "sidebarRowHeight".to_owned(),
+                serde_json::Value::from(sidebar::ROW_HEIGHT),
+            );
+            object.insert(
+                "lineHeight".to_owned(),
+                serde_json::Value::from(self.zoom.line_height()),
+            );
+            // The height of one activity on the bar of activities: the check
+            // clicks on the second one, and it has to know where the second
+            // one is.
+            object.insert(
+                "activityItemHeight".to_owned(),
+                serde_json::Value::from(activity_bar::ITEM_HEIGHT),
+            );
+            // The space on the left of the path: the check clicks on the
+            // first piece of the path, and it has to know where it starts.
+            object.insert(
+                "breadcrumbsPadding".to_owned(),
+                serde_json::Value::from(breadcrumbs::PADDING),
+            );
+        }
+        numbers
+    }
+
     /// Writes the layout out, when somebody asked for it.
     ///
     /// The checks under `tools/` count pixels in the window, and they have to
@@ -8186,7 +8461,8 @@ impl NativeApplication {
         let Some(path) = std::env::var_os("CODEWEAVER_LAYOUT_FILE") else {
             return;
         };
-        let text = layout.as_json().to_string();
+        let numbers = self.the_numbers_of_the_layout(layout);
+        let text = numbers.to_string();
         if self.layout_written.borrow().as_deref() == Some(text.as_str()) {
             return;
         }
@@ -8392,6 +8668,20 @@ impl NativeApplication {
                 }
             },
             Section::Builtin(Activity::Search) => {
+                // The boxes of the search stand at the top of the side bar:
+                // the places that were found are the rows under them.
+                let panel = match self.search.as_ref() {
+                    Some(search) => {
+                        let used = search::sidebar_boxes_height(search);
+                        Rect::new(
+                            panel.origin.x,
+                            panel.origin.y + used,
+                            panel.size.width,
+                            (panel.size.height - used).max(1.0),
+                        )
+                    }
+                    None => panel,
+                };
                 let mut rows = Vec::new();
                 if let Some(search) = self.search.as_ref() {
                     rows.push(sidebar::Row {
@@ -12231,6 +12521,12 @@ impl NativeApplication {
                         (extension_host::Subject::Activate(id), None) => {
                             format!("扩展 {id} 加载好了")
                         }
+                        (extension_host::Subject::Deactivate(id), Some(error)) => {
+                            format!("扩展 {id} 没有停下来：{error}")
+                        }
+                        (extension_host::Subject::Deactivate(id), None) => {
+                            format!("扩展 {id} 停下来了")
+                        }
                         (extension_host::Subject::Command(command), Some(error)) => {
                             format!("扩展命令 {command} 跑失败了：{error}")
                         }
@@ -12646,6 +12942,10 @@ impl ApplicationHandler for NativeApplication {
                 // reading, are written one last time: the caret moves without
                 // a change of the layout, so this is the moment it is known.
                 self.save_session();
+                // The extensions are stopped before the window goes: one of
+                // them may have a process of its own, and the host that runs
+                // it is the only one that can let go of it.
+                self.stop_the_extension_host();
                 event_loop.exit();
             }
             WindowEvent::Resized(_) => {
@@ -12684,6 +12984,9 @@ impl ApplicationHandler for NativeApplication {
                         // While the find bar is open, the composed text goes
                         // into the bar instead of the document.
                         let mut into_the_document = false;
+                        // The length of the document before the text goes in:
+                        // the places of a snippet move along with the text.
+                        let before = self.panes[front_tab(&self.groups)].editor.buffer().len().0;
                         if let Some(find) = self.find.as_mut() {
                             find.type_text(&self.panes[front_tab(&self.groups)].editor, &text);
                         } else if self.agent_panel_open && self.agent_input_focused {
@@ -12724,6 +13027,7 @@ impl ApplicationHandler for NativeApplication {
                             // The composed text is text of the document, so
                             // the server hears about it, and it may be asked
                             // to arrange it again.
+                            self.keep_the_snippet_in_place(before);
                             self.tell_server_about_the_change();
                             self.sync_dirty_flags();
                             self.format_on_type(&text);
@@ -13170,6 +13474,9 @@ impl ApplicationHandler for NativeApplication {
                 // only be asked about that after it has heard about the new
                 // text.
                 let mut typed: Option<String> = None;
+                // The length of the document before the key: the places of a
+                // snippet move along with the text.
+                let before = self.panes[front_tab(&self.groups)].editor.buffer().len().0;
                 let result = match event.logical_key.as_ref() {
                     Key::Named(NamedKey::Backspace) => self.panes[front_tab(&self.groups)].editor.backspace(),
                     Key::Named(NamedKey::Delete) => self.panes[front_tab(&self.groups)].editor.delete_forward(),
@@ -13280,6 +13587,8 @@ impl ApplicationHandler for NativeApplication {
                 if let Err(error) = result {
                     eprintln!("editor input transaction failed: {error}");
                 }
+                // The places of the snippet move along with the text.
+                self.keep_the_snippet_in_place(before);
                 // The text may have changed, so the layout is measured again
                 // and the caret is brought back on screen.
                 self.rebuild_layout(scale_factor);
@@ -14422,6 +14731,21 @@ fn build_scene(
             &mut ui_measurer,
             theme,
         );
+        // The boxes of the search stand at the top of the side bar, when the
+        // search is the section that is picked: a person who wants to replace
+        // something has to see the box the replacement is written in.
+        if chrome.sidebar.section == Section::Builtin(Activity::Search)
+            && let Some(panel) = chrome.search
+        {
+            search::draw_sidebar_boxes(
+                &mut scene,
+                viewport,
+                panel,
+                layout.sidebar_content(),
+                &mut ui_measurer,
+                theme,
+            );
+        }
     }
 
     // The status bar is at the bottom of the window.
@@ -16583,6 +16907,44 @@ mod tests {
     }
 
     #[test]
+    fn the_side_bar_of_the_search_leaves_room_for_the_boxes() {
+        let mut app = app_with_search();
+        let content = Rect::new(0.0, 28.0, 220.0, 600.0);
+        let rows = app.sidebar_rows(content);
+        assert!(!rows.is_empty(), "the side bar has something in it");
+        // The box the text is looked for in stands at the top of the side bar,
+        // and the places that were found are the rows under it.
+        let room = app
+            .search
+            .as_ref()
+            .map(search::sidebar_boxes_height)
+            .unwrap_or(0.0);
+        assert!(room > 0.0, "the search has a box");
+        assert!(
+            rows[0].rect.origin.y >= content.origin.y + room,
+            "the first row is under the box"
+        );
+    }
+
+    #[test]
+    fn the_side_bar_of_the_search_has_a_box_for_the_replacement() {
+        let mut app = app_with_search();
+        // The panel replaces as well as finds.
+        assert!(app.run_named_command("search.replaceInFiles"));
+        let panel = app.search.as_ref().expect("the panel of the search is open");
+        assert!(panel.is_replacing());
+        let room = search::sidebar_boxes_height(panel);
+        assert!(room > 40.0, "there are two boxes");
+
+        let content = Rect::new(0.0, 28.0, 220.0, 600.0);
+        let rows = app.sidebar_rows(content);
+        assert!(
+            rows[0].rect.origin.y >= content.origin.y + room,
+            "the first row is under both boxes"
+        );
+    }
+
+    #[test]
     fn a_market_that_is_not_written_in_the_settings_says_so() {
         let mut app = NativeApplication::new(None).expect("the application starts");
         assert!(app.run_named_command("extension.market"));
@@ -16923,6 +17285,59 @@ mod tests {
         // Picking it again hides the side bar.
         app.press_activity_bar(point, &layout);
         assert!(!app.sidebar.is_open(), "the side bar is hidden");
+    }
+
+    #[test]
+    fn the_layout_that_is_written_out_has_the_numbers_the_checks_need() {
+        let app = NativeApplication::new(None).expect("the application starts");
+        let layout = WindowLayout::of(Size::new(1280.0, 800.0), 0.0, true, &Shape::leaf());
+        let numbers = app.the_numbers_of_the_layout(&layout);
+
+        // The places of the parts of the window.
+        assert_eq!(numbers["textTop"], 88.0);
+        assert_eq!(numbers["textLeft"], 328.0);
+        assert_eq!(numbers["columns"][0]["gutter"]["x"], 272.0);
+        // The sizes of the things in it: a check that clicks on the second
+        // activity has to know how high one activity is.
+        assert_eq!(numbers["activityItemHeight"], 48.0);
+        assert_eq!(numbers["breadcrumbsPadding"], 12.0);
+        assert_eq!(numbers["sidebarTitleHeight"], 28.0);
+        assert_eq!(numbers["lineHeight"], 20.0);
+    }
+
+    #[test]
+    fn the_tab_key_walks_through_the_places_of_a_snippet() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        app.editor_mut().insert("abcdefgh").unwrap();
+        app.snippet = Some(
+            completion::SnippetSession::new(vec![
+                completion::SnippetPlaceholder {
+                    index: 1,
+                    start: 0,
+                    end: 3,
+                },
+                completion::SnippetPlaceholder {
+                    index: 2,
+                    start: 5,
+                    end: 8,
+                },
+            ])
+            .expect("a snippet with places in it has a session"),
+        );
+
+        // The tab key goes to the next place, and the place is picked.
+        assert!(app.handle_snippet_key(&named(NamedKey::Tab)));
+        assert_eq!(app.editor().selection_ranges(), [TextOffset(5)..TextOffset(8)]);
+        // The shift+tab key goes back to the one before it.
+        app.modifiers = ModifiersState::SHIFT;
+        assert!(app.handle_snippet_key(&named(NamedKey::Tab)));
+        assert_eq!(app.editor().selection_ranges(), [TextOffset(0)..TextOffset(3)]);
+    }
+
+    #[test]
+    fn the_tab_key_does_nothing_when_there_is_no_snippet() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        assert!(!app.handle_snippet_key(&named(NamedKey::Tab)));
     }
 
     #[test]
@@ -19713,6 +20128,73 @@ mod tests {
         // The answer is about a text that is not the text that is there.
         assert!(!app.apply_formatting(edits, before + 1));
         assert_eq!(app.editor().text(), "fn main( ){}\n", "the text is untouched");
+    }
+
+    #[test]
+    fn a_file_that_is_saved_is_written_even_when_the_server_cannot_format_it() {
+        let path = scratch("format-on-save.rs");
+        fs::write(&path, "fn main( ){}\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(path.clone())).expect("the application starts");
+        app.format_on_save = true;
+        let tab = app.tabs.active().map(|tab| tab.id).expect("there is a tab");
+        app.save_tab(tab);
+
+        // The file is on the disk. The formatting comes after it, and a server
+        // that says nothing does not keep the file from being saved.
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "fn main( ){}\n",
+            "the file is written"
+        );
+    }
+
+    #[test]
+    fn a_file_that_has_been_formatted_is_not_formatted_again() {
+        let path = scratch("format-on-save-twice.rs");
+        fs::write(&path, "fn main() {}\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(path.clone())).expect("the application starts");
+        let before = app.editor().version();
+        let edits = vec![TextEdit {
+            range: codeweaver_lsp::protocol::Range {
+                start: codeweaver_lsp::protocol::Position::new(0, 8),
+                end: codeweaver_lsp::protocol::Position::new(0, 11),
+            },
+            new_text: ") {".to_owned(),
+        }];
+        assert!(app.apply_formatting(edits, before), "the text changed");
+        assert_eq!(
+            app.formatted_at,
+            Some(app.editor().version()),
+            "the editor knows that the text is formatted"
+        );
+
+        // The text has not changed since it was formatted: the server would
+        // say the same thing again, and that would be a change nobody asked
+        // for.
+        let tab = app.tabs.active().map(|tab| tab.id).expect("there is a tab");
+        app.format_the_file_that_was_saved(tab);
+        assert!(
+            app.formatting.is_none(),
+            "the server is not asked to format the same text twice"
+        );
+    }
+
+    #[test]
+    fn a_file_that_the_server_says_is_already_formatted_is_not_formatted_again() {
+        let path = scratch("format-on-save-nothing.rs");
+        fs::write(&path, "fn main() {}\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(path.clone())).expect("the application starts");
+        let before = app.editor().version();
+        // The server says there is nothing to change.
+        assert!(!app.apply_formatting(Vec::new(), before));
+        assert_eq!(
+            app.formatted_at,
+            Some(app.editor().version()),
+            "the editor knows that the text is formatted"
+        );
     }
 
     #[test]

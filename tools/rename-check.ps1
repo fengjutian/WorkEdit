@@ -223,6 +223,16 @@ Write-Output "the file that is opened: $source"
 Write-Output "the file that is not opened: $other"
 
 $script:Factor = 1.0
+$script:Scale = 1.0
+
+# The places of the window are in the pixels of the window, and the picture
+# is in the pixels of the screen: the two are not the same on a screen that
+# is scaled. The places the editor writes out are in the pixels of the
+# window, so they are scaled on the way to the picture.
+function To-Screen([double]$logical) {
+    return [int]($logical * $script:Scale)
+}
+
 function To-Physical([double]$value) {
     if ($scriptIsAware) { return $value }
     return $value * $script:Factor
@@ -352,10 +362,10 @@ function Count-Difference($first, $second, [int]$left, [int]$top, [int]$width, [
 function Get-BodyRect($shot) {
     $body = $layout.columns[0].body
     return @{
-        Left = $shot.Left + [int](To-Physical $body.x)
-        Top = $shot.Top + [int](To-Physical $body.y)
-        Width = [int](To-Physical 400)
-        Height = [int](To-Physical 200)
+        Left = $shot.Left + (To-Screen $body.x)
+        Top = $shot.Top + (To-Screen $body.y)
+        Width = (To-Screen 400)
+        Height = (To-Screen 200)
     }
 }
 
@@ -367,10 +377,10 @@ function Get-BodyRect($shot) {
 function Get-DotRect($shot) {
     $strip = $layout.columns[0].tabBar
     return @{
-        Left = $shot.Left + [int](To-Physical $strip.x)
-        Top = $shot.Top + [int](To-Physical ($places.TabBarTop + 6))
-        Width = [int](To-Physical $strip.width)
-        Height = [int](To-Physical 20)
+        Left = $shot.Left + (To-Screen $strip.x)
+        Top = $shot.Top + (To-Screen ($places.TabBarTop + 6))
+        Width = (To-Screen $strip.width)
+        Height = (To-Screen 20)
     }
 }
 
@@ -393,6 +403,7 @@ function Start-Editor([string[]]$arguments) {
     # The first frame needs the GPU.
     Start-Sleep -Seconds 3
     $script:Factor = [Win32]::GetDpiForWindow($handle) / 96.0
+    $script:Scale = $script:Factor
     [Win32]::SetWindowPos($handle, $TOPMOST, 40, 40, 1200, 750, $SWP_SHOWWINDOW) | Out-Null
     Start-Sleep -Seconds 2
 
@@ -504,10 +515,10 @@ try {
         $asked = Save-Window $handle $shotAsked
         Write-Host "saved $shotAsked"
         $status = @{
-            Left = $asked.Left + [int](To-Physical 12)
-            Top = $asked.Top + [int](To-Physical $places.StatusBarTop)
-            Width = [int](To-Physical 690)
-            Height = [int](To-Physical $places.StatusBarHeight)
+            Left = $asked.Left + (To-Screen 12)
+            Top = $asked.Top + (To-Screen $places.StatusBarTop)
+            Width = (To-Screen 690)
+            Height = (To-Screen $places.StatusBarHeight)
         }
         $previewed = $false
         for ($attempt = 1; $attempt -le 8; $attempt++) {

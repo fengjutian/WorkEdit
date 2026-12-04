@@ -14,10 +14,17 @@
 # 4. The escape key closes the panel, and the document is back.
 # 5. The enter key runs the command that is picked: the panel of the settings
 #    is there, so the command ran.
-# 6. The escape key closes the panel of the settings, and the document is back.
+# 6. The escape key does not close the settings: the settings are a page of
+#    the editor, and a page is closed with the key that closes a tab, not
+#    with the escape key.
+# 7. The settings are in front of the document: they took its place.
 #
 # The keys are injected into the system, the way a keyboard would, because the
 # window reads the state of the modifiers from the keyboard itself.
+#
+# The places of the parts of the window are read from the file the editor
+# writes them into, and not written down here: a number that is written down
+# twice goes wrong.
 #
 # The script is written without a byte order mark on purpose: it has no
 # Chinese in it, and a script with Chinese in it has to have one, or Windows
@@ -29,6 +36,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -45,6 +59,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $appData 'CodeWeaver') | Ou
 
 $project = Join-Path $run 'palette-project'
 $source = Join-Path $project 'notes.txt'
+$shotBefore = Join-Path $logs 'command-palette-before.png'
 $shotOpen = Join-Path $logs 'command-palette-open.png'
 $shotNarrow = Join-Path $logs 'command-palette-narrow.png'
 $shotClosed = Join-Path $logs 'command-palette-closed.png'
@@ -321,6 +336,12 @@ function Count-Bright-In($shot, [int]$left, [int]$top, [int]$width, [int]$height
 # The panel is in the middle of the window, and its width is fixed, so where
 # it is depends on the size of the window. It is worked out from the size
 # that was measured, the way the code works it out.
+#
+# The numbers are the ones of the editor: the width of the panel, the height
+# of the line the text is written in, the padding around the list, the height
+# of one command of the list and how many of them are shown are in
+# crates/platform/src/ui/command_palette.rs (the constants WIDTH, ITEM_HEIGHT,
+# VISIBLE, PADDING and HEADER_HEIGHT, and the function panel_rect).
 function Get-PaletteRect($shot) {
     $logicalWidth = $shot.Width / $script:Scale
     $width = [Math]::Min(640.0, [Math]::Max(200.0, $logicalWidth - 40.0))
@@ -419,6 +440,20 @@ try {
         Start-Sleep -Seconds 2
 
         # Ctrl+Shift+P opens the panel of the commands.
+        #
+        # The window is looked at before the panel is opened: the editor has
+        # some of the ground of the panel on the screen of its own, and the
+        # panel that covers the window is told apart from that by how much
+        # of it there is.
+        $previous = Focus-Editor $handle
+        $beforeShot = Save-Window $handle $shotBefore
+        Write-Host "saved $shotBefore"
+        $layout = Get-LayoutOf $layoutFile ($beforeShot.Height / $script:Scale)
+        $places = Get-Places $layout
+        Write-Host "the text of the document starts at $($places.TextLeft),$($places.TextTop)"
+        $groundBefore = Count-In $beforeShot 0 0 $beforeShot.Width $beforeShot.Height $PALETTE_GROUND_RGB 6
+        Write-Host "pixels of the ground of the panel before it is open: $groundBefore"
+
         $previous = Focus-Editor $handle
         Send-Chord @($VK_CONTROL, $VK_SHIFT) $VK_P
         Start-Sleep -Seconds 2
@@ -465,9 +500,14 @@ try {
         $closedShot = Save-Window $handle $shotClosed
         Write-Host "saved $shotClosed"
         $left = Count-In $closedShot 0 0 $closedShot.Width $closedShot.Height $PALETTE_GROUND_RGB 6
-        $body = Count-Bright-In $closedShot (To-Screen 340) (To-Screen 58) (To-Screen 400) (To-Screen 200)
+        $body = Count-Bright-In $closedShot (To-Screen $places.TextLeft) (To-Screen $places.TextTop) (To-Screen 400) (To-Screen 200)
         Write-Host "pixels of the ground of the panel: $left, bright pixels of the document: $body"
-        Check 'the escape key closes the panel' ($left -lt ($area / 10)) "$left pixels of the ground of the panel are left"
+        # The panel covered the whole window with its ground while it was
+        # open. When it is closed the window has as much of that ground as
+        # it had before the panel was opened.
+        $closedBelow = $groundBefore + (($ground - $groundBefore) / 4)
+        Write-Host "the ground of the panel may go down to $closedBelow before the panel counts as closed"
+        Check 'the escape key closes the panel' ($left -lt $closedBelow) "$left pixels of the ground of the panel are left"
         Check 'the document is back' ($body -gt 20) "$body bright pixels of the document"
 
         # The enter key runs the command that is picked: the panel of the
@@ -489,7 +529,11 @@ try {
         Write-Host "pixels of the ground of the settings: $settings"
         Check 'the enter key runs the command that is picked' ($share -gt 0.30) ("{0:N2} of the window is the ground of the settings" -f $share)
 
-        # The escape key closes the panel of the settings.
+        # The escape key does not close the settings: the settings are a
+        # page of the editor and a page is closed with the key that closes
+        # a tab, not with the escape key. The escape key is for the search
+        # box of the page. The page stays, and it stays in front of the
+        # document.
         $previous = Focus-Editor $handle
         Send-Key $VK_ESCAPE
         Start-Sleep -Seconds 2
@@ -497,22 +541,30 @@ try {
         $afterShot = Save-Window $handle (Join-Path $logs 'command-palette-after.png')
         Write-Host "saved $(Join-Path $logs 'command-palette-after.png')"
         $left = Count-In $afterShot 0 0 $afterShot.Width $afterShot.Height $SETTINGS_GROUND_RGB 6
-        $body = Count-Bright-In $afterShot (To-Screen 340) (To-Screen 58) (To-Screen 400) (To-Screen 200)
-        Write-Host "pixels of the ground of the settings: $left, bright pixels of the document: $body"
-        Check 'the escape key closes the panel of the settings' ($left -lt ($area / 10)) "$left pixels of the ground of the settings are left"
-        Check 'the document is back after the command ran' ($body -gt 20) "$body bright pixels of the document"
+        $share = $left / ($afterShot.Width * $afterShot.Height)
+        Write-Host "pixels of the ground of the settings: $left"
+        Check 'the escape key does not close the settings' ($share -gt 0.30) ("{0:N2} of the window is still the settings" -f $share)
+
+        # The settings took the place of the document: the place of the
+        # document is the ground of the settings now.
+        $bodyGround = Count-In $afterShot (To-Screen $places.TextLeft) (To-Screen $places.TextTop) (To-Screen 400) (To-Screen 200) $SETTINGS_GROUND_RGB 2
+        $bodyArea = (To-Screen 400) * (To-Screen 200)
+        Write-Host "pixels of the ground of the settings in the place of the document: $bodyGround of $bodyArea"
+        Check 'the settings are in front of the document' ($bodyGround -gt ($bodyArea / 2)) "$bodyGround of $bodyArea pixels of the place of the document are the settings"
 
         $result = @{
             checks = $script:checks
             project = $project
             pixels = @{
                 ground = $ground
+                groundBefore = $groundBefore
                 listed = $listed
                 line = $line
                 narrowed = $narrowed
                 settings = $settings
+                settingsInFrontOfTheDocument = $bodyGround
             }
-            shots = @($shotOpen, $shotNarrow, $shotClosed, $shotRan)
+            shots = @($shotBefore, $shotOpen, $shotNarrow, $shotClosed, $shotRan)
         }
         [System.IO.File]::WriteAllText($report, ($result | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
         Write-Host "saved $report"

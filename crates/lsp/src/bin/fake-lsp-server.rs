@@ -65,7 +65,7 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
         (Some(id), "initialize") => {
             let mut capabilities = json!({
                 "textDocumentSync": 2,
-                "completionProvider": { "triggerCharacters": ["."] },
+                "completionProvider": { "triggerCharacters": ["."], "resolveProvider": true },
                 "inlayHintProvider": {}
             });
             // A root whose name ends with "quiet" gets a server that can do
@@ -99,6 +99,22 @@ fn handle(message: &Value, output: &mut impl Write, documents: &mut HashMap<Stri
                         { "label": "alpha", "kind": 3, "detail": "fn alpha()" },
                         { "label": "beta", "kind": 3, "detail": "fn beta()" }
                     ]
+                }
+            });
+            write(output, &answer);
+        }
+        (Some(id), "completionItem/resolve") => {
+            let answer = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "label": "alpha",
+                    "kind": 3,
+                    "detail": "fn alpha()",
+                    "documentation": {
+                        "kind": "markdown",
+                        "value": "The whole text about alpha."
+                    }
                 }
             });
             write(output, &answer);

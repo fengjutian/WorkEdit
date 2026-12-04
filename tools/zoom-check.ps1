@@ -345,11 +345,16 @@ function Measure-Text($shot, $places) {
 
     $gutterLeft = $shot.Left + (To-Screen $places.GutterLeft)
     $gutterWidth = To-Screen $places.GutterWidth
+    # The ground of the strip of the line numbers is the ground of that strip
+    # and not the ground of the text: the numbers are on the ground of the
+    # window, and the text is on the ground of the document. A number that is
+    # measured against the wrong ground is a number that is always there.
+    $gutterGround = Get-Ground $shot.Bitmap $gutterLeft $textTop $gutterWidth $textHeight
 
     return @{
         Ground = $ground
         Text = @(Get-Bands $shot.Bitmap $textLeft $textTop $textWidth $textHeight $ground)
-        Gutter = @(Get-Bands $shot.Bitmap $gutterLeft $textTop $gutterWidth $textHeight $ground)
+        Gutter = @(Get-Bands $shot.Bitmap $gutterLeft $textTop $gutterWidth $textHeight $gutterGround)
     }
 }
 

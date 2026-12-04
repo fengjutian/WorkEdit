@@ -195,6 +195,7 @@ impl WindowLayout {
             "activityBar": rect(self.activity_bar),
             "sidebar": rect(self.sidebar),
             "statusBar": rect(self.status_bar),
+            "agentPanel": rect(self.agent_panel),
             "minimap": column.and_then(|column| column.minimap).map(rect),
             "columns": self
                 .columns

@@ -43,6 +43,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -158,7 +162,7 @@ $VK_MINUS = 0xBD
 # editor, so the colours do not depend on the theme of the person who runs
 # the check.
 $GROUND_RGB = @(14, 16, 21)             # the ground of the panel, panel.background
-$BOX_RGB = @(28, 31, 41)                # the ground of the box that asks, editorWidget.background
+$BOX_RGB = @(77, 148, 245)              # the line on top of the box that asks, focusBorder
 $SELECTED_RGB = @(46, 77, 133)          # the row that is picked, list.activeSelectionBackground
 $CURRENT_RGB = @(107, 199, 143)         # the branch the program is on, codeweaver.git.added
 $REMOTE_NAME_RGB = @(237, 189, 107)     # the name of a remote, codeweaver.git.modified
@@ -166,8 +170,14 @@ $REMOTE_ADDRESS_RGB = @(158, 179, 219)  # the address of a remote, codeweaver.gi
 
 # The places of the panel, in the pixels of the window.
 #
-# The list of the branches is on the left, and the box that asks for something
-# floats over the text of the document.
+# The panel of the changes covers the window and draws its list at its own
+# left: the numbers below are the ones the panel itself uses (the list
+# starts 16 pixels from the left, the first row is 42 pixels from the top,
+# the rows are 22 pixels high, the list is 360 pixels wide, and so on).
+#
+# The place of the box that asks for something is not among them: that box
+# floats over the text of the document, and the editor says where the text
+# of the document is.
 $LIST_X = 16
 $LIST_WIDTH = 360
 $ROW_Y = 42
@@ -175,10 +185,6 @@ $ROW_HEIGHT = 22
 # The column that says which remote it is, and the address beside it.
 $REMOTE_NAME_WIDTH = 96
 $ADDRESS_X = 116
-$BOX_X = 244
-$BOX_Y = 86
-$BOX_WIDTH = 380
-$BOX_HEIGHT = 40
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -209,6 +215,10 @@ Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $logs 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 
 # The repository the editor looks at, and the remote it has.
 #
@@ -430,6 +440,20 @@ try {
     $handle = $editor.Handle
     $previous = [IntPtr]::Zero
     try {
+        # The editor says where every part of the window is. The layout file
+        # is written when the window is on the screen, so waiting for it is
+        # also the wait for the editor to be ready.
+        $layout = Get-WindowLayout $layoutFile
+        $places = Get-Places $layout
+        $columns = Get-Columns $layout
+        # The box that asks for something floats over the text of the
+        # document, in the top left corner of it.
+        $body = $columns[0].body
+        $BOX_X = $body.x + 8.0
+        $BOX_Y = $body.y + 8.0
+        $BOX_WIDTH = [Math]::Min(380.0, $body.width)
+        $BOX_HEIGHT = 40.0
+        Write-Host "the box that asks: $BOX_X,$BOX_Y, $BOX_WIDTH wide"
         Write-Host "editor window: $handle, scale $($script:Factor)"
         $previous = Focus-Editor $handle
         Start-Sleep -Seconds 2
@@ -453,7 +477,11 @@ try {
         $boxWidth = To-Screen $BOX_WIDTH
         $boxHeight = To-Screen $BOX_HEIGHT
 
-        $ground = Count-In $panel 0 0 $panel.Width $panel.Height $GROUND_RGB 4
+        # The ground of the panel and the ground of the window are close to
+        # one another, so the colour is looked for with little room around
+        # it: the ground of the window must not be counted as the ground of
+        # the panel.
+        $ground = Count-In $panel 0 0 $panel.Width $panel.Height $GROUND_RGB 2
         Write-Host "pixels of the ground of the panel: $ground"
         Check 'the panel covers the window' ($ground -gt 100000) "$ground pixels of the ground"
 
@@ -465,7 +493,7 @@ try {
         $branches = Save-Window $handle $shotBranches
         Write-Host "saved $shotBranches"
 
-        $ground = Count-In $branches 0 0 $branches.Width $branches.Height $GROUND_RGB 4
+        $ground = Count-In $branches 0 0 $branches.Width $branches.Height $GROUND_RGB 2
         Check 'the branches are on the screen' ($ground -gt 100000) "$ground pixels of the ground"
 
         # The branch the program is on is in green, with a mark in front of
@@ -498,9 +526,12 @@ try {
         $asking = Save-Window $handle $shotNew
         Write-Host "saved $shotNew"
 
-        $box = Count-In $asking $boxLeft $boxTop $boxWidth $boxHeight $BOX_RGB 4
-        Write-Host "pixels of the box that asks: $box"
-        Check 'the box that asks for the name of the branch is on the screen' ($box -gt 2000) "$box pixels of the box"
+        # The box is told apart by the line on top of it: the box itself is
+        # in the colour of the ground of the panel, so only that line says
+        # that the box is there.
+        $box = Count-In $asking $boxLeft $boxTop $boxWidth 2 $BOX_RGB 6
+        Write-Host "pixels of the line on top of the box that asks: $box"
+        Check 'the box that asks for the name of the branch is on the screen' ($box -gt 200) "$box pixels of the line on top of the box"
 
         # What is written in the box is the name of a branch.
         Send-Text 'the-new'
@@ -525,9 +556,9 @@ try {
         $pushing = Save-Window $handle $shotPush
         Write-Host "saved $shotPush"
 
-        $box = Count-In $pushing $boxLeft $boxTop $boxWidth $boxHeight $BOX_RGB 4
-        Write-Host "pixels of the box that asks about the push: $box"
-        Check 'the push is asked for first' ($box -gt 2000) "$box pixels of the box"
+        $box = Count-In $pushing $boxLeft $boxTop $boxWidth 2 $BOX_RGB 6
+        Write-Host "pixels of the line on top of the box that asks about the push: $box"
+        Check 'the push is asked for first' ($box -gt 200) "$box pixels of the line on top of the box"
 
         # The escape key leaves it alone: nothing is pushed.
         Send-Key $VK_ESCAPE
@@ -552,7 +583,7 @@ try {
         $command = Save-Window $handle $shotCommand
         Write-Host "saved $shotCommand"
 
-        $ground = Count-In $command 0 0 $command.Width $command.Height $GROUND_RGB 4
+        $ground = Count-In $command 0 0 $command.Width $command.Height $GROUND_RGB 2
         Write-Host "pixels of the ground of the panel: $ground"
         Check 'the command of the key opens the branches' ($ground -gt 100000) "$ground pixels of the ground"
 

@@ -14,9 +14,9 @@
 //! has to count bytes. That is the whole framing — the host is a program a
 //! person writes, and a reader of lines is something every language has.
 //!
-//! The editor asks for three things in the first version: `initialize`,
-//! `executeCommand` and `shutdown`. The host says three things: the answer to
-//! a request, `log` lines, and `showMessage`.
+//! The editor asks for a few things: `initialize`, `activate`,
+//! `executeCommand`, `deactivate` and `shutdown`. The host says three things:
+//! the answer to a request, `log` lines, and `showMessage`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,6 +27,12 @@ pub const JSON_RPC: &str = "2.0";
 pub const INITIALIZE: &str = "initialize";
 /// The method that asks the host to load an extension.
 pub const ACTIVATE: &str = "activate";
+/// The method that asks the host to stop one extension.
+///
+/// The host owns the extension, so the host is the one that calls the
+/// extension's own `deactivate`: the editor only says **which** extension
+/// is to be stopped, and waits for the answer.
+pub const DEACTIVATE: &str = "deactivate";
 /// The method that runs a command of an extension.
 pub const EXECUTE_COMMAND: &str = "executeCommand";
 /// The method the host uses to ask the editor for the roots of the workspace.
@@ -201,6 +207,14 @@ pub fn initialize_params(editor_version: &str, extensions: &[ExtensionSpec]) -> 
 
 /// What the editor tells the host to load.
 pub fn activate_params(id: &str, folder: &str, main: &str) -> Value {
+    json!({ "id": id, "folder": folder, "main": main })
+}
+
+/// What the editor tells the host to stop.
+///
+/// The folder and the program are the ones the extension was loaded from:
+/// the host may need them to find the module it has to unload.
+pub fn deactivate_params(id: &str, folder: &str, main: &str) -> Value {
     json!({ "id": id, "folder": folder, "main": main })
 }
 
@@ -448,6 +462,16 @@ mod tests {
     #[test]
     fn the_loading_of_an_extension_names_its_folder_and_program() {
         let params = activate_params("one", "C:/ext/one", "./main.js");
+        assert_eq!(params["id"], "one");
+        assert_eq!(params["folder"], "C:/ext/one");
+        assert_eq!(params["main"], "./main.js");
+    }
+
+    #[test]
+    fn the_stopping_of_an_extension_names_it_too() {
+        // The host has to know **which** extension is to be stopped: the
+        // extension itself is what has to let go of what it holds.
+        let params = deactivate_params("one", "C:/ext/one", "./main.js");
         assert_eq!(params["id"], "one");
         assert_eq!(params["folder"], "C:/ext/one");
         assert_eq!(params["main"], "./main.js");

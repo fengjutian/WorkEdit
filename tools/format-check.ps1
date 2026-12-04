@@ -25,6 +25,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -178,6 +182,10 @@ Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $logs 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 
 # The project the file belongs to.
 #
@@ -198,9 +206,16 @@ New-Item -ItemType Directory -Force -Path (Join-Path $project 'src') | Out-Null
 Write-Output "the file that is not laid out: $source"
 
 $script:Factor = 1.0
+$script:Scale = 1.0
 function To-Physical([double]$value) {
     if ($scriptIsAware) { return $value }
     return $value * $script:Factor
+}
+
+# The scale of the window: the editor draws in the pixels of the screen, and
+# its own places are given in the pixels of the window.
+function To-Screen([double]$logical) {
+    return [int]($logical * $script:Scale)
 }
 
 # Presses a key with modifiers.
@@ -305,21 +320,29 @@ function Count-Difference($first, $second, [int]$left, [int]$top, [int]$width, [
     return $count
 }
 
-# The area the text of the document is drawn in, in the picture.
-function Get-BodyRect($shot) {
-    $logical = $shot.Width / $script:Factor
-    $panelLogical = [Math]::Min([Math]::Max($logical * 0.34, 280), 520)
-    # The text of the document starts after the bar of activities, the side
-    # bar, the gap and the line numbers: 48 + 220 + 16 + 56.
-    $left = $shot.Left + [int](To-Physical 340)
-    $right = $shot.Left + $shot.Width - [int](To-Physical $panelLogical) - [int](To-Physical 16)
+# The place of an area of the window in the picture: the pixels of the window
+# become the pixels of the picture.
+function Region($shot, [double]$x, [double]$y, [double]$width, [double]$height) {
     return @{
-        Left = $left
-        # Below the strip of tabs and the row that says where the file is:
-        # 34 + 24.
-        Top = $shot.Top + [int](To-Physical 58)
-        Width = [Math]::Max($right - $left, 1)
-        Height = [int](To-Physical 200)
+        Left = [int]($shot.Left + (To-Screen $x))
+        Top = [int]($shot.Top + (To-Screen $y))
+        Width = [int](To-Screen $width)
+        Height = [int](To-Screen $height)
+    }
+}
+
+# The area the text of the document is drawn in, in the picture.
+#
+# The body is where the editor says the text is: to the right of the line
+# numbers and below the row that says where the file is. Only the first
+# lines of it are taken: the formatting changes those, and the rest of the
+# document is not what the check is about.
+function Get-BodyRect($shot, $body, [double]$lineHeight, [double]$lines) {
+    return @{
+        Left = $shot.Left + [int](To-Screen $body.x)
+        Top = $shot.Top + [int](To-Screen $body.y)
+        Width = [int](To-Screen $body.width)
+        Height = [int](To-Screen ($lines * $lineHeight))
     }
 }
 
@@ -342,6 +365,7 @@ function Start-Editor([string[]]$arguments) {
     # The first frame needs the GPU.
     Start-Sleep -Seconds 3
     $script:Factor = [Win32]::GetDpiForWindow($handle) / 96.0
+    $script:Scale = $script:Factor
     [Win32]::SetWindowPos($handle, $TOPMOST, 40, 40, 1200, 750, $SWP_SHOWWINDOW) | Out-Null
     Start-Sleep -Seconds 2
 
@@ -404,13 +428,45 @@ try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
         $previous = Focus-Editor $handle
 
+        # The editor has to be on the screen before it can be measured: the
+        # layout file is written when it is, so waiting for it is the wait
+        # for the editor.
+        $layout = Get-WindowLayout $layoutFile
+        $places = Get-Places $layout
+        $columns = Get-Columns $layout
+        Write-Host "the places of the window: the text at $($places.TextLeft),$($places.TextTop), a line is $($places.LineHeight) high"
+
         # The server needs a moment to load the project before it can lay a
-        # file out.
-        Start-Sleep -Seconds 8
+        # file out. The editor says on its error output that the server did
+        # not start at all, and the server writes there while it loads: the
+        # check waits until that output stops growing, so that the text
+        # before the formatting is taken when the server has settled.
+        $errorLog = Join-Path $logs 'format-app-err.log'
+        $last = -1
+        $quiet = 0
+        for ($attempt = 1; $attempt -le 60; $attempt++) {
+            Start-Sleep -Seconds 1
+            $said = ''
+            if (Test-Path $errorLog) {
+                $said = Get-Content -Path $errorLog -Raw -ErrorAction SilentlyContinue
+            }
+            if ($said -and $said -match 'could not start the language server') {
+                throw 'the language server did not start'
+            }
+            $size = if ($said) { $said.Length } else { 0 }
+            if ($size -eq $last) {
+                $quiet += 1
+                if ($quiet -ge 3) { break }
+            } else {
+                $quiet = 0
+                $last = $size
+            }
+        }
+        Write-Host "the output of the server stopped growing after $attempt seconds"
 
         $before = Save-Window $handle $shotBefore
         Write-Host "saved $shotBefore"
-        $body = Get-BodyRect $before
+        $body = Get-BodyRect $before $columns[0].body $places.LineHeight 12
 
         # Alt+Shift+F asks the server to format the file. The server may
         # still be loading the project, so the key is pressed again if
@@ -441,12 +497,20 @@ try {
         }
 
         # The file is marked as changed.
-        $dotTop = $formatted.Top + [int](To-Physical 5)
-        $dotHeight = [int](To-Physical 26)
-        $dotWidth = [int](To-Physical 220)
-        $dot = Count-Color $formatted.Bitmap $formatted.Left $dotTop $dotWidth $dotHeight $DIRTY_RGB 18
-        Write-Host "pixels of the dirty mark: $dot"
-        Check 'the formatted file is marked in the strip' ($dot -ge 3) "$dot pixels of the dirty mark"
+        #
+        # The mark of a file that has changes is at the right end of its tab,
+        # in the strip of the tabs. The strip is read from the layout of the
+        # editor, and the band that is looked at leaves out the line of the
+        # tab that is in front: that line is in the same colour as the mark.
+        $strip = $columns[0].tabBar
+        $markTop = $strip.y + 4.0
+        $markHeight = 24.0
+        $markRegion = Region $formatted $strip.x $markTop $strip.width $markHeight
+        $mark = Count-Color $formatted.Bitmap $markRegion.Left $markRegion.Top $markRegion.Width $markRegion.Height $DIRTY_RGB 18
+        $markRegionBefore = Region $before $strip.x $markTop $strip.width $markHeight
+        $markBefore = Count-Color $before.Bitmap $markRegionBefore.Left $markRegionBefore.Top $markRegionBefore.Width $markRegionBefore.Height $DIRTY_RGB 18
+        Write-Host "pixels of the dirty mark: $markBefore before the formatting, $mark after it"
+        Check 'the formatted file is marked in the strip' ($mark -ge $markBefore + 3) "$mark pixels of the dirty mark, $markBefore before the formatting"
 
         # One undo takes the whole formatting back.
         $previous = Focus-Editor $handle
@@ -468,9 +532,10 @@ try {
 
         $dotAfterUndo = 0
         if ($undone) {
-            $dotAfterUndo = Count-Color $undone.Bitmap $undone.Left $dotTop $dotWidth $dotHeight $DIRTY_RGB 18
+            $markRegionUndone = Region $undone $strip.x $markTop $strip.width $markHeight
+            $dotAfterUndo = Count-Color $undone.Bitmap $markRegionUndone.Left $markRegionUndone.Top $markRegionUndone.Width $markRegionUndone.Height $DIRTY_RGB 18
             Write-Host "pixels of the dirty mark after the undo: $dotAfterUndo"
-            Check 'the file is not marked as changed after the undo' ($dotAfterUndo -lt 3) "$dotAfterUndo pixels of the dirty mark"
+            Check 'the file is not marked as changed after the undo' ($dotAfterUndo -le $markBefore + 2) "$dotAfterUndo pixels of the dirty mark, $markBefore before the formatting"
         }
 
         $result = @{
@@ -481,6 +546,7 @@ try {
                 changedByFormatting = $changed
                 differentAfterUndo = $back
                 dirtyMark = $dot
+                dirtyMarkBefore = $markBefore
                 dirtyMarkAfterUndo = $dotAfterUndo
             }
             shots = @($shotBefore, $shotAfter, $shotUndone)

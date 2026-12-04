@@ -886,8 +886,7 @@ pub struct ServerCapabilities {
     pub inlay_hint_provider: Option<serde_json::Value>,
     /// Whether the server can complete code.
     #[serde(default, rename = "completionProvider")]
-    pub completion_provider: Option<serde_json::Value>,
-    /// How the server wants to be told about changes to a document.
+    pub completion_provider: Option<serde_json::Value>,    /// How the server wants to be told about changes to a document.
     #[serde(
         default,
         rename = "textDocumentSync",
@@ -936,6 +935,19 @@ impl ServerCapabilities {
     /// Whether the server offers lenses above the code.
     pub fn supports_code_lens(&self) -> bool {
         says_yes(self.code_lens_provider.as_ref())
+    }
+
+    /// Whether the server can say more about an item of a completion list.
+    ///
+    /// The server says it in the options of the completions it offers:
+    /// `resolveProvider` says that the whole text about an item comes when
+    /// the item is looked at.
+    pub fn supports_completion_resolve(&self) -> bool {
+        self.completion_provider
+            .as_ref()
+            .and_then(|provider| provider.get("resolveProvider"))
+            .and_then(|resolve| resolve.as_bool())
+            .unwrap_or(false)
     }
 }
 

@@ -91,6 +91,19 @@ jobs:
           path: .dev-logs/regression
           if-no-files-found: warn
 
+      - name: Keep the layout the editor wrote
+        if: always()
+        shell: pwsh
+        run: |
+          # The editor writes the places of the parts of the window into a
+          # file, and the checks read them from there. The file is the
+          # evidence of the numbers the checks measured against.
+          $layout = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check\layout.json'
+          if (Test-Path $layout) {
+            New-Item -ItemType Directory -Force -Path '.dev-logs' | Out-Null
+            Copy-Item $layout '.dev-logs/layout.json' -Force
+          }
+
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v4

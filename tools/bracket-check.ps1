@@ -21,10 +21,18 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 $project = Join-Path $run 'bracket-project'
 $source = Join-Path $project 'main.rs'
 $shotMatched = Join-Path $logs 'bracket-matched.png'
 $shotAlone = Join-Path $logs 'bracket-alone.png'
+$report = Join-Path $logs 'bracket-check.json'
 
 $sig = @'
 using System;
@@ -91,15 +99,10 @@ Write-Output "the script is scale aware: $scriptIsAware"
 $TOPMOST = [IntPtr](-1)
 $SWP_SHOWWINDOW = 0x0040
 
-# The places of the parts of the window, in the pixels of the window.
-$ACTIVITY_BAR = 48.0
-$SIDEBAR = 220.0
-$TEXT_X = $ACTIVITY_BAR + $SIDEBAR + 16.0 + 56.0
-$TEXT_Y = 34.0 + 24.0
-# The height of a line of text.
-$LINE = 22.0
-# The bar at the bottom of the window.
-$STATUS_HEIGHT = 24.0
+# The places of the parts of the window are in the file the editor writes
+# them into, and not in this script: the text of the document starts under
+# the tabs and the row that says where the file is, and to the right of the
+# line numbers.
 
 # The virtual keys the check presses.
 $VK_DOWN = 0x28
@@ -378,7 +381,11 @@ try {
         $before = Save-Window $handle $shotAlone
         Write-Host "saved $shotAlone"
 
-        $text = Region $before $TEXT_X $TEXT_Y 700 ($LINE * 3)
+        $layout = Get-LayoutOf $layoutFile ($before.Height / $script:Scale)
+        $places = Get-Places $layout
+        Write-Host "the text of the document starts at $($places.TextLeft),$($places.TextTop)"
+
+        $text = Region $before $places.TextLeft $places.TextTop 700 ($places.LineHeight * 3)
         $inkBefore = Count-Ink $before.Bitmap $text.Left $text.Top $text.Width $text.Height
         Write-Host "the text of the document: $inkBefore pixels of ink"
 
@@ -395,7 +402,7 @@ try {
         $matched = Save-Window $handle $shotMatched
         Write-Host "saved $shotMatched"
 
-        $bodyMatched = Region $matched $TEXT_X $TEXT_Y 700 ($LINE * 3)
+        $bodyMatched = Region $matched $places.TextLeft $places.TextTop 700 ($places.LineHeight * 3)
         $bracketsMatched = Count-Color $matched.Bitmap $bodyMatched.Left $bodyMatched.Top $bodyMatched.Width $bodyMatched.Height $BRACKET_RGB 16
         Write-Host "the block of the matching bracket: $bracketsMatched pixels"
 
@@ -411,7 +418,7 @@ try {
         $alone = Save-Window $handle $shotAlone
         Write-Host "saved $shotAlone"
 
-        $bodyAlone = Region $alone $TEXT_X $TEXT_Y 700 ($LINE * 3)
+        $bodyAlone = Region $alone $places.TextLeft $places.TextTop 700 ($places.LineHeight * 3)
         $bracketsAlone = Count-Color $alone.Bitmap $bodyAlone.Left $bodyAlone.Top $bodyAlone.Width $bodyAlone.Height $BRACKET_RGB 16
         Write-Host "the block of the matching bracket with the caret elsewhere: $bracketsAlone pixels"
 
@@ -419,13 +426,19 @@ try {
             ($bracketsAlone -eq 0) `
             "$bracketsAlone pixels of the colour of the bracket"
 
-        $textAfter = Region $alone $TEXT_X $TEXT_Y 700 ($LINE * 3)
+        $textAfter = Region $alone $places.TextLeft $places.TextTop 700 ($places.LineHeight * 3)
         $inkAfter = Count-Ink $alone.Bitmap $textAfter.Left $textAfter.Top $textAfter.Width $textAfter.Height
         Write-Host "the text of the document afterwards: $inkAfter pixels of ink"
 
         Check 'the text is still there after the caret has moved' `
             ($inkAfter -gt 50) `
             "$inkAfter pixels of ink in the body"
+
+        $passed = @($script:checks | Where-Object { $_.ok }).Count
+        $failed = @($script:checks | Where-Object { -not $_.ok }).Count
+        @{ checks = $script:checks; passed = $passed; failed = $failed } |
+            ConvertTo-Json -Depth 4 | Set-Content -Path $report -Encoding UTF8
+        Write-Host "the report is in $report"
     }
     finally {
         Stop-Process -Id $editor.Process.Id -Force -ErrorAction SilentlyContinue

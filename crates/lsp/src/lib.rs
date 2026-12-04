@@ -36,10 +36,10 @@ use serde_json::{Value, json};
 use crate::{
     framing::{FrameReader, serialize},
     protocol::{
-        CodeAction, CodeLens, CompletionList, Diagnostic, Position, Range, SemanticTokens,
-        SemanticTokensLegend, ServerCommand, SignatureHelp, TextChange, TextDocumentIdentifier,
-        TextDocumentItem, TextDocumentSyncKind, TextEdit, VersionedTextDocumentIdentifier,
-        WorkspaceEdit,
+        CodeAction, CodeLens, CompletionItem, CompletionList, Diagnostic, Position, Range,
+        SemanticTokens, SemanticTokensLegend, ServerCommand, SignatureHelp, TextChange,
+        TextDocumentIdentifier, TextDocumentItem, TextDocumentSyncKind, TextEdit,
+        VersionedTextDocumentIdentifier, WorkspaceEdit,
     },
 };
 
@@ -121,6 +121,9 @@ enum Pending {
     SignatureHelp(Sender<Result<SignatureHelp, LspError>>),
     /// The lenses the server offers above the code.
     CodeLenses(Sender<Result<Vec<CodeLens>, LspError>>),
+    /// The answer of a request that asks for more about one item of a
+    /// completion list.
+    ResolvedItem(Sender<Result<CompletionItem, LspError>>),
 }
 
 /// The document that was opened before the handshake was done.
@@ -159,6 +162,8 @@ pub struct Abilities {
     pub signature_help: bool,
     /// Whether the server offers lenses above the code.
     pub code_lens: bool,
+    /// Whether the server can say more about an item of a completion list.
+    pub completion_resolve: bool,
 }
 
 impl Abilities {
@@ -183,6 +188,11 @@ impl Abilities {
         self.code_lens
     }
 
+    /// Whether the server can say more about an item of a completion list.
+    pub fn supports_completion_resolve(&self) -> bool {
+        self.completion_resolve
+    }
+
     /// The legend of the semantic tokens the server paints with.
     pub fn semantic_tokens_legend(&self) -> Option<&SemanticTokensLegend> {
         self.semantic_tokens.as_ref()
@@ -199,6 +209,7 @@ impl Default for Abilities {
             semantic_tokens: None,
             signature_help: false,
             code_lens: false,
+            completion_resolve: false,
         }
     }
 }
@@ -242,6 +253,10 @@ pub struct Client {
     code_lenses: Receiver<Result<Vec<CodeLens>, LspError>>,
     /// Where the answers of the code lens requests go.
     code_lens_sender: Sender<Result<Vec<CodeLens>, LspError>>,
+    resolved_items: Receiver<Result<CompletionItem, LspError>>,
+    /// Where the answers of the requests that ask for more about one item of
+    /// a completion list go.
+    resolved_item_sender: Sender<Result<CompletionItem, LspError>>,
     running: Arc<AtomicBool>,
     /// Whether the handshake is done.
     ready: Arc<AtomicBool>,
@@ -291,6 +306,7 @@ impl Client {
         let (semantic_token_sender, semantic_tokens) = channel();
         let (signature_help_sender, signature_helps) = channel();
         let (code_lens_sender, code_lenses) = channel();
+        let (resolved_item_sender, resolved_items) = channel();
         let client_completions = completion_sender.clone();
         let client_responses = response_sender.clone();
         let client_formattings = formatting_sender.clone();
@@ -302,6 +318,7 @@ impl Client {
         let client_semantic_tokens = semantic_token_sender.clone();
         let client_signature_helps = signature_help_sender.clone();
         let client_code_lenses = code_lens_sender.clone();
+        let client_resolved_items = resolved_item_sender.clone();
         let pending: Arc<Mutex<HashMap<i64, Pending>>> = Arc::new(Mutex::new(HashMap::new()));
         let next_id = Arc::new(Mutex::new(1));
         let running = Arc::new(AtomicBool::new(true));
@@ -371,6 +388,8 @@ impl Client {
             signature_help_sender: client_signature_helps,
             code_lenses,
             code_lens_sender: client_code_lenses,
+            resolved_items,
+            resolved_item_sender: client_resolved_items,
             running,
             ready,
             abilities,
@@ -889,6 +908,46 @@ impl Client {
         Ok(id)
     }
 
+    /// Asks the server for more about one item of a completion list.
+    ///
+    /// The server sends the items of a list with a short text about them, and
+    /// the whole text is only asked for when the person looks at the item.
+    /// The answer arrives later: it is in [`Client::drain_resolved_items`].
+    pub fn request_completion_resolve(
+        &self,
+        uri: &str,
+        item: &CompletionItem,
+    ) -> Result<i64, LspError> {
+        if !self.supports_completion_resolve() {
+            return Err(LspError::Protocol(
+                "the server does not say more about an item of a completion list".to_owned(),
+            ));
+        }
+        let id = self.next_id();
+        self.pending
+            .lock()
+            .expect("the pending lock is not poisoned")
+            .insert(id, Pending::ResolvedItem(self.resolved_item_sender.clone()));
+
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "completionItem/resolve",
+            "params": {
+                "textDocument": TextDocumentIdentifier { uri: uri.to_owned() },
+                "item": item,
+            },
+        });
+        if let Err(error) = self.write(&message) {
+            self.pending
+                .lock()
+                .expect("the pending lock is not poisoned")
+                .remove(&id);
+            return Err(error);
+        }
+        Ok(id)
+    }
+
     /// Returns every event that arrived since the last call.
     pub fn drain_events(&self) -> Vec<LspEvent> {
         self.events.try_iter().collect()
@@ -981,6 +1040,12 @@ impl Client {
         self.code_lenses.try_iter().collect()
     }
 
+    /// Returns the items that arrived since the last call, with the whole
+    /// text about them.
+    pub fn drain_resolved_items(&self) -> Vec<Result<CompletionItem, LspError>> {
+        self.resolved_items.try_iter().collect()
+    }
+
     /// What the server said it can do when it was greeted.
     ///
     /// A server that has not answered the handshake yet can do nothing.
@@ -1015,6 +1080,13 @@ impl Client {
         self.abilities
             .get()
             .is_some_and(|abilities| abilities.supports_code_lens())
+    }
+
+    /// Whether the server can say more about an item of a completion list.
+    pub fn supports_completion_resolve(&self) -> bool {
+        self.abilities
+            .get()
+            .is_some_and(|abilities| abilities.supports_completion_resolve())
     }
 
     /// The next id of a request.
@@ -1123,6 +1195,7 @@ fn handshake(
             semantic_tokens: capabilities.semantic_tokens_legend(),
             signature_help: capabilities.supports_signature_help(),
             code_lens: capabilities.supports_code_lens(),
+            completion_resolve: capabilities.supports_completion_resolve(),
             sync_kind: capabilities.text_document_sync,
             inlay_hints: matches!(
                 capabilities.inlay_hint_provider,
@@ -1244,6 +1317,9 @@ fn read_loop(
             Pending::CodeLenses(sender) => {
                 let _ = sender.send(Err(LspError::Closed));
             }
+            Pending::ResolvedItem(sender) => {
+                let _ = sender.send(Err(LspError::Closed));
+            }
             Pending::Completion(_) => {}
         }
     }
@@ -1352,6 +1428,12 @@ fn dispatch(
                 Pending::CodeLenses(sender) => {
                     let _ = sender.send(outcome.and_then(|value| {
                         crate::protocol::read_code_lenses(value).map_err(LspError::Protocol)
+                    }));
+                }
+                Pending::ResolvedItem(sender) => {
+                    let _ = sender.send(outcome.and_then(|value| {
+                        serde_json::from_value(value)
+                            .map_err(|error| LspError::Protocol(error.to_string()))
                     }));
                 }
                 Pending::Answer(sender) => {

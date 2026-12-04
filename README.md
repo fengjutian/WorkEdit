@@ -27,12 +27,16 @@ GPUI 的单向状态更新、帧调度和组件化思想，但不依赖 GPUI，�
 - ACP 客户端：JSON-RPC 2.0 over stdio，接入 CodeWeaver 的 agent endpoint；
 - Agent 面板：流式回复、工具调用、权限审批、取消；
 - 文件打开与保存：`workspace` 服务层，保存时拒绝覆盖外部改动；
+- 保存时格式化：设置里的 `editor.formatOnSave` 打开后，文件写进磁盘之后
+  语言服务器会把它排好版，排好的样子再写回去；文件先落盘，格式化后到，不会卡住保存；
 - 自动保存：`files.autoSave` 可以选 `afterDelay`（停手一会儿）、`onFocusChange`
   （键盘离开编辑器）或 `onWindowChange`（窗口失去焦点）；
 - 崩溃恢复：没保存的文件每 5 秒留一份备份，编辑器再次启动时放回编辑器；
 - 语言服务器的语义 token（`textDocument/semanticTokens/full`）、签名提示
   （`textDocument/signatureHelp`）和代码透镜（`textDocument/codeLens`）；
 - 扩展市场：设置里写 `extensions.marketplaces`，安装框里写扩展的 id 就能装；
+- 全局搜索住在侧边栏里：查找框和替换框都在侧边栏顶上，结果按文件分组，
+  替换框在 `Ctrl+Shift+H` 打开——之前它在侧边栏里是看不见的；
 - 窗口级回归：`tools/run-window-regression.ps1` 串行跑 `tools/` 下的检查，
   GitHub Actions 里手动触发（`.github/workflows/window-regression.yml`）；
 - `app -> platform -> render` 的单向依赖边界。
@@ -106,6 +110,18 @@ cargo run
 文件保存之后，它的备份就被删掉。设置页（`Ctrl+,`）的“文件”分类里 `files.hotExit`
 可以关掉这个行为（`off`），默认是 `onExit`。
 
+## 代码片段的占位符
+
+语言服务器给的补全里带占位符时（`insertTextFormat` 是 2，语法和 VS Code 的片段一样），
+编辑器把片段展开，把光标停在第一个要填的地方，**Tab 键走到下一个占位符**，
+`Shift+Tab` 走回上一个。走到哪个占位符，哪个就被选中——敲的字替掉它，而不是插在它前面。
+
+占位符的位置跟着文本走：在第一个占位符里敲的字，会把后面那几个一起往后挪。
+
+补全列表里的项只有一行短说明。**选中其中一项时**，编辑器会向服务器要这一项的完整说明
+（`completionItem/resolve`），服务器说了它能做这件事（`resolveProvider`）才会问——
+问来的说明就显示在列表的下面。
+
 端到端自检（真实端点 + mock 运行时）：
 
 ```powershell
@@ -139,8 +155,10 @@ cargo run -p codeweaver-platform --example file_agent_check
 **Tab 换分类**：市场给扩展写了 `categories` 时，Tab 在“所有分类”和每一个分类之间轮着换，
 列表只留那个分类里的扩展；框上面写着现在是哪个分类。
 
-扩展装好了可以**停用**（`停用`/`启用`在扩展面板里点扩展名）。协议里还没有 `deactivate`，
-所以停用的做法是**把宿主重启一次**，让它不再加载那个扩展：停用了却还在跑，是不能有的事。
+扩展装好了可以**停用**（`停用`/`启用`在扩展面板里点扩展名）。协议里有 `deactivate` 了，
+所以停用的做法是**先请宿主把加载过的扩展停掉**，**等它回答**之后才重启宿主——
+扩展要放下的东西（自己起的后台进程、自己开的文件）由它自己放。
+扩展没写 `deactivate` 也行，宿主会说它没有可停的东西；停不下来的会写进日志。
 
 ## 窗口级回归
 

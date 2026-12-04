@@ -24,4 +24,4 @@ mod session;
 
 pub use client::{Client, HostError};
 pub use protocol::{Message, Notification, Request, Response, RpcError};
-pub use session::{HostEvent, HostSession, LoadedExtension, Subject};
+pub use session::{Deactivation, HostEvent, HostSession, LoadedExtension, Subject};

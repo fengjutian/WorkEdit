@@ -190,6 +190,15 @@ while ($bytes -lt 1500000) {
 Write-Output "the big file is $bytes bytes and $($lines.Count) lines"
 
 $script:Factor = 1.0
+$script:Scale = 1.0
+
+# The places of the window are in the pixels of the window, and the picture
+# is in the pixels of the screen: the two are not the same on a screen that
+# is scaled.
+function To-Screen([double]$logical) {
+    return [int]($logical * $script:Scale)
+}
+
 function To-Physical([double]$value) {
     if ($scriptIsAware) { return $value }
     return $value * $script:Factor
@@ -310,10 +319,10 @@ function Count-Colored($picture, [int]$left, [int]$top, [int]$width, [int]$heigh
 function Get-BodyRect($shot) {
     $body = $layout.columns[0].body
     return @{
-        Left = $shot.Left + [int](To-Physical $body.x)
-        Top = $shot.Top + [int](To-Physical $body.y)
-        Width = [int](To-Physical $body.width)
-        Height = [int](To-Physical 200)
+        Left = $shot.Left + [int](To-Screen $body.x)
+        Top = $shot.Top + [int](To-Screen $body.y)
+        Width = [int](To-Screen $body.width)
+        Height = [int](To-Screen 200)
     }
 }
 
@@ -324,10 +333,10 @@ function Get-BodyRect($shot) {
 function Get-TextRect($shot) {
     $body = Get-BodyRect $shot
     return @{
-        Left = $body.Left + [int](To-Physical 24)
-        Top = $body.Top + [int](To-Physical 30)
-        Width = [Math]::Max($body.Width - [int](To-Physical 40), 1)
-        Height = [Math]::Max($body.Height - [int](To-Physical 40), 1)
+        Left = $body.Left + [int](To-Screen 24)
+        Top = $body.Top + [int](To-Screen 30)
+        Width = [Math]::Max($body.Width - [int](To-Screen 40), 1)
+        Height = [Math]::Max($body.Height - [int](To-Screen 40), 1)
     }
 }
 
@@ -338,10 +347,10 @@ function Get-TextRect($shot) {
 function Get-TabStripRect($shot) {
     $strip = $layout.columns[0].tabBar
     return @{
-        Left = $shot.Left + [int](To-Physical $strip.x)
-        Top = $shot.Top + [int](To-Physical $places.TabBarTop)
-        Width = [int](To-Physical 600)
-        Height = [int](To-Physical $places.TabBarHeight)
+        Left = $shot.Left + [int](To-Screen $strip.x)
+        Top = $shot.Top + [int](To-Screen $places.TabBarTop)
+        Width = [int](To-Screen 600)
+        Height = [int](To-Screen $places.TabBarHeight)
     }
 }
 
@@ -351,10 +360,10 @@ function Get-TabStripRect($shot) {
 # and under the title of the section.
 function Get-SideBarRect($shot) {
     return @{
-        Left = $shot.Left + [int](To-Physical ($places.SidebarLeft + 4))
-        Top = $shot.Top + [int](To-Physical ($places.MenuBarHeight + $SIDEBAR_TITLE))
-        Width = [int](To-Physical ($places.SidebarWidth - 8))
-        Height = [int](To-Physical 300)
+        Left = $shot.Left + [int](To-Screen ($places.SidebarLeft + 4))
+        Top = $shot.Top + [int](To-Screen ($places.MenuBarHeight + $SIDEBAR_TITLE))
+        Width = [int](To-Screen ($places.SidebarWidth - 8))
+        Height = [int](To-Screen 300)
     }
 }
 
@@ -369,11 +378,11 @@ function Get-SideBarRect($shot) {
 function Get-SearchBoxPoints($shot) {
     $column = $layout.columns[0].tabBar.x
     $pageTop = $places.TabBarTop + $places.TabBarHeight
-    $x = $shot.Left + [int](To-Physical ($column + 24 + 200))
-    $top = $shot.Top + [int](To-Physical ($pageTop + 9))
+    $x = $shot.Left + [int](To-Screen ($column + 24 + 200))
+    $top = $shot.Top + [int](To-Screen ($pageTop + 9))
     return @{
-        Inside = @{ X = $x; Y = $top + [int](To-Physical 20) }
-        Below = @{ X = $x; Y = $top + [int](To-Physical 32) }
+        Inside = @{ X = $x; Y = $top + [int](To-Screen 20) }
+        Below = @{ X = $x; Y = $top + [int](To-Screen 32) }
     }
 }
 
@@ -403,6 +412,7 @@ function Start-Editor([string[]]$arguments) {
     # The first frame needs the GPU.
     Start-Sleep -Seconds 3
     $script:Factor = [Win32]::GetDpiForWindow($handle) / 96.0
+    $script:Scale = $script:Factor
     [Win32]::SetWindowPos($handle, $TOPMOST, 40, 40, 1200, 750, $SWP_SHOWWINDOW) | Out-Null
     Start-Sleep -Seconds 2
 

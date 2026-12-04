@@ -30,6 +30,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -140,16 +147,10 @@ $SIDEBAR_RGB = @(5, 5, 6)            # the ground of the side bar, sideBar.backg
 $MARK_RGB = @(77, 148, 245)          # the bar that marks the activity that is on screen, activityBar.activeBorder
 $STATUS_TEXT_RGB = @(199, 209, 230)  # the text of the status bar, statusBar.foreground
 
-# The places of the parts of the window, in the pixels of the window.
-$ACTIVITY_BAR_WIDTH = 48.0
-$SIDEBAR_WIDTH = 220.0
-$GUTTER_WIDTH = 56.0
-$STATUS_BAR_HEIGHT = 24.0
-$ITEM_HEIGHT = 48.0
-# The row that says where the file is sits between the tabs and the text, so
-# the line numbers start below it.
-$TAB_BAR_HEIGHT = 34.0
-$BREADCRUMB_HEIGHT = 24.0
+# The places of the parts of the window are in the file the editor writes
+# them into, and not in this script: the bar with the activities, the side
+# bar, the line numbers and the bar at the bottom all move when the window
+# does, and a number that is written down twice goes wrong.
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -315,24 +316,28 @@ function Count-Bright-In($shot, [int]$left, [int]$top, [int]$width, [int]$height
 }
 
 # Where the parts of the window are, in the pixels of the window.
-function Get-Places($shot) {
-    $logicalWidth = $shot.Width / $script:Scale
-    $logicalHeight = $shot.Height / $script:Scale
+#
+# The places come from the file the editor wrote them into: the bar with the
+# activities, the side bar, the line numbers and the bar at the bottom all
+# move when the window does.
+function Get-WindowPlaces($layout, $shot) {
     return @{
-        LogicalWidth = $logicalWidth
-        LogicalHeight = $logicalHeight
-        # The bar with the activities is on the left, the full height.
-        ActivityRight = $ACTIVITY_BAR_WIDTH
+        LogicalHeight = $shot.Height / $script:Scale
+        # The bar with the activities is on the left, under the menu.
+        ActivityRight = $layout.ActivityBarWidth
+        ActivityTop = $layout.ActivityTop
+        ActivityItemHeight = $layout.ActivityItemHeight
         # The side bar is next to it.
-        SideBarLeft = $ACTIVITY_BAR_WIDTH
-        SideBarRight = $ACTIVITY_BAR_WIDTH + $SIDEBAR_WIDTH
+        SideBarLeft = $layout.SidebarLeft
+        SideBarWidth = $layout.SidebarWidth
         # The line numbers are on the left of the text, below the row that
         # says where the file is.
-        GutterLeft = $ACTIVITY_BAR_WIDTH + $SIDEBAR_WIDTH + 16.0
-        GutterRight = $ACTIVITY_BAR_WIDTH + $SIDEBAR_WIDTH + 16.0 + $GUTTER_WIDTH
-        GutterTop = $TAB_BAR_HEIGHT + $BREADCRUMB_HEIGHT
+        GutterLeft = $layout.GutterLeft
+        GutterRight = $layout.GutterLeft + $layout.GutterWidth
+        GutterTop = $layout.GutterTop
         # The status bar is at the bottom of the window.
-        StatusTop = $logicalHeight - $STATUS_BAR_HEIGHT
+        StatusTop = $layout.StatusBarTop
+        StatusHeight = $layout.StatusBarHeight
     }
 }
 
@@ -410,48 +415,55 @@ try {
 
         $startShot = Save-Window $handle $shotStart
         Write-Host "saved $shotStart"
-        $places = Get-Places $startShot
+        $layout = Get-LayoutOf $layoutFile ($startShot.Height / $script:Scale)
+        $places = Get-WindowPlaces $layout $startShot
+        Write-Host "the bar with the activities starts at $($places.ActivityTop), the line numbers at $($places.GutterTop)"
 
         # 1. The bar with the activities is on the left of the window.
-        $barPixels = Count-In $startShot 0 0 (To-Screen $places.ActivityRight) (To-Screen ($places.LogicalHeight - $STATUS_BAR_HEIGHT)) $BAR_RGB 6
-        $barArea = (To-Screen $places.ActivityRight) * (To-Screen ($places.LogicalHeight - $STATUS_BAR_HEIGHT))
+        $barPixels = Count-In $startShot 0 0 (To-Screen $places.ActivityRight) (To-Screen ($places.LogicalHeight - $places.StatusHeight)) $BAR_RGB 6
+        $barArea = (To-Screen $places.ActivityRight) * (To-Screen ($places.LogicalHeight - $places.StatusHeight))
         $barShare = $barPixels / $barArea
         Write-Host "pixels of the ground of the bar with the activities: $barPixels of $barArea"
         Check 'the bar with the activities is on the left' ($barShare -gt 0.60) ("{0:N2} of the strip is the ground of the bar" -f $barShare)
 
         # 2. The activity that is on screen is marked with a bar of colour.
-        $markFirst = Count-In $startShot 0 0 (To-Screen 4.0) (To-Screen $ITEM_HEIGHT) $MARK_RGB 10
-        $markSecond = Count-In $startShot 0 (To-Screen $ITEM_HEIGHT) (To-Screen 4.0) (To-Screen $ITEM_HEIGHT) $MARK_RGB 10
+        $markFirst = Count-In $startShot 0 (To-Screen $places.ActivityTop) (To-Screen 4.0) (To-Screen $places.ActivityItemHeight) $MARK_RGB 10
+        $markSecond = Count-In $startShot 0 (To-Screen ($places.ActivityTop + $places.ActivityItemHeight)) (To-Screen 4.0) (To-Screen $places.ActivityItemHeight) $MARK_RGB 10
         Write-Host "pixels of the mark: $markFirst on the first activity, $markSecond on the second"
         Check 'the activity that is on screen is marked' (($markFirst -gt 20) -and ($markSecond -lt 5)) "$markFirst pixels of the mark on the first activity"
 
         # 6. The line numbers are on the left of the text.
-        $numbers = Count-Bright-In $startShot (To-Screen $places.GutterLeft) (To-Screen $places.GutterTop) (To-Screen $GUTTER_WIDTH) (To-Screen 80.0) 60
+        $numbers = Count-Bright-In $startShot (To-Screen $places.GutterLeft) (To-Screen $places.GutterTop) (To-Screen ($places.GutterRight - $places.GutterLeft)) (To-Screen 80.0) 60
         Write-Host "pixels of the line numbers: $numbers"
         Check 'the line numbers are drawn' ($numbers -gt 10) "$numbers pixels of the numbers of the lines"
 
         # 7. The status bar is at the bottom of the window, and it says something.
-        $statusText = Count-In $startShot 0 (To-Screen $places.StatusTop) (To-Screen 600.0) (To-Screen $STATUS_BAR_HEIGHT) $STATUS_TEXT_RGB 14
+        $statusText = Count-In $startShot 0 (To-Screen $places.StatusTop) (To-Screen 600.0) (To-Screen $places.StatusHeight) $STATUS_TEXT_RGB 14
         Write-Host "pixels of the text of the status bar: $statusText"
         Check 'the status bar is at the bottom' ($statusText -gt 30) "$statusText pixels of the text of the status bar"
 
         # 3. Clicking the second activity picks it: the mark moves to it.
+        #
+        # The second activity stands under the first one, and the bar of
+        # activities starts under the menu: the click has to be in the middle
+        # of the second one, and not in the first one that is already picked.
+        $secondActivityY = $places.ActivityTop + $places.ActivityItemHeight + ($places.ActivityItemHeight / 2.0)
         Focus-Editor $handle
-        Click-At $handle 24.0 ($ITEM_HEIGHT + 24.0)
+        Click-At $handle ($places.ActivityRight / 2.0) $secondActivityY
         $pickedShot = Save-Window $handle $shotPicked
         Write-Host "saved $shotPicked"
-        $markFirstAfter = Count-In $pickedShot 0 0 (To-Screen 4.0) (To-Screen $ITEM_HEIGHT) $MARK_RGB 10
-        $markSecondAfter = Count-In $pickedShot 0 (To-Screen $ITEM_HEIGHT) (To-Screen 4.0) (To-Screen $ITEM_HEIGHT) $MARK_RGB 10
+        $markFirstAfter = Count-In $pickedShot 0 (To-Screen $places.ActivityTop) (To-Screen 4.0) (To-Screen $places.ActivityItemHeight) $MARK_RGB 10
+        $markSecondAfter = Count-In $pickedShot 0 (To-Screen ($places.ActivityTop + $places.ActivityItemHeight)) (To-Screen 4.0) (To-Screen $places.ActivityItemHeight) $MARK_RGB 10
         Write-Host "pixels of the mark after the click: $markFirstAfter on the first activity, $markSecondAfter on the second"
         Check 'clicking another activity picks it' (($markSecondAfter -gt 20) -and ($markFirstAfter -lt 5)) "$markSecondAfter pixels of the mark on the second activity"
 
         # 4. Clicking the same activity again hides the side bar.
-        $sideBarBefore = Count-In $pickedShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $SIDEBAR_WIDTH) (To-Screen 100.0) $SIDEBAR_RGB 6
+        $sideBarBefore = Count-In $pickedShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 6
         Focus-Editor $handle
-        Click-At $handle 24.0 ($ITEM_HEIGHT + 24.0)
+        Click-At $handle ($places.ActivityRight / 2.0) $secondActivityY
         $hiddenShot = Save-Window $handle $shotHidden
         Write-Host "saved $shotHidden"
-        $sideBarAfter = Count-In $hiddenShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $SIDEBAR_WIDTH) (To-Screen 100.0) $SIDEBAR_RGB 6
+        $sideBarAfter = Count-In $hiddenShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 6
         Write-Host "pixels of the ground of the side bar: $sideBarBefore before, $sideBarAfter after"
         Check 'picking the same activity again hides the side bar' (($sideBarBefore -gt 1000) -and ($sideBarAfter -lt 100)) "the ground of the side bar went from $sideBarBefore pixels to $sideBarAfter pixels"
 
@@ -461,7 +473,7 @@ try {
         Start-Sleep -Seconds 2
         $shownShot = Save-Window $handle $shotShown
         Write-Host "saved $shotShown"
-        $sideBarShown = Count-In $shownShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $SIDEBAR_WIDTH) (To-Screen 100.0) $SIDEBAR_RGB 6
+        $sideBarShown = Count-In $shownShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 6
         Write-Host "pixels of the ground of the side bar after Ctrl+B: $sideBarShown"
         Check 'Ctrl+B shows the side bar again' ($sideBarShown -gt 1000) "$sideBarShown pixels of the ground of the side bar"
 

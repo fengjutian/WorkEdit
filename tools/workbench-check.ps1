@@ -184,6 +184,7 @@ $layoutFile = New-LayoutFile (Join-Path $work 'layout.json')
 $env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 
 $script:Factor = 1.0
+$script:Scale = 1.0
 # The mouse messages carry the physical pixels of the screen.
 function To-Physical([double]$value) {
     if ($scriptIsAware) { return $value }
@@ -193,7 +194,7 @@ function To-Physical([double]$value) {
 # The screen is bigger than the window when the screen is scaled: the editor
 # draws in logical pixels and the screen has physical ones.
 function To-Screen([double]$logical) {
-    return [int]($logical * $script:Factor)
+    return [int]($logical * $script:Scale)
 }
 
 # Presses a key.
@@ -368,6 +369,7 @@ function Start-Editor([string[]]$arguments) {
     # The first frame needs the GPU.
     Start-Sleep -Seconds 3
     $script:Factor = [Win32]::GetDpiForWindow($handle) / 96.0
+    $script:Scale = $script:Factor
     [Win32]::SetWindowPos($handle, $TOPMOST, 40, 40, 1200, 750, $SWP_SHOWWINDOW) | Out-Null
     Start-Sleep -Seconds 2
 
@@ -430,10 +432,10 @@ try {
         $left = $treeShot.Left
         $top = $treeShot.Top
         # The tree is in the side bar, under the title of the section.
-        $treeX = $left + [int](To-Physical $treeLeft)
-        $treeY = $top + [int](To-Physical $treeTop)
-        $treeHeight = [int](To-Physical ($TREE_ROW_HEIGHT * 3))
-        $treeWidth = [int](To-Physical $places.SidebarWidth)
+        $treeX = $left + [int](To-Screen $treeLeft)
+        $treeY = $top + [int](To-Screen $treeTop)
+        $treeHeight = [int](To-Screen ($TREE_ROW_HEIGHT * 3))
+        $treeWidth = [int](To-Screen $places.SidebarWidth)
         $bright = Count-Bright $picture $treeX $treeY $treeWidth $treeHeight
         Write-Host "bright pixels in the tree: $bright"
         Check 'the tree of files is drawn' ($bright -ge 20) "$bright bright pixels in the tree"
@@ -442,10 +444,10 @@ try {
         # in the whole width of the window: the activity that is on screen has
         # a bar of the same colour on its left, and that bar is there whether
         # a tab is in front or not.
-        $barX = $left + [int](To-Physical $tabLeft)
-        $barTop = $top + [int](To-Physical $places.TabBarTop)
-        $barWidth = [int](To-Physical ($places.ClientWidth - $tabLeft))
-        $barHeight = [int](To-Physical 3)
+        $barX = $left + [int](To-Screen $tabLeft)
+        $barTop = $top + [int](To-Screen $places.TabBarTop)
+        $barWidth = [int](To-Screen ($places.ClientWidth - $tabLeft))
+        $barHeight = [int](To-Screen 3)
         $barBefore = Left-Of-Color $picture $barX $barTop $barWidth $barHeight $ACTIVE_RGB 14
         Write-Host "the bar of the tab in front starts at: $barBefore"
         Check 'the tab in front is marked' ($barBefore -ge 0) "the bar starts at $barBefore"
@@ -465,8 +467,8 @@ try {
         $picture = $tabShot.Bitmap
         $left = $tabShot.Left
         $top = $tabShot.Top
-        $barX = $left + [int](To-Physical $tabLeft)
-        $barTop = $top + [int](To-Physical $places.TabBarTop)
+        $barX = $left + [int](To-Screen $tabLeft)
+        $barTop = $top + [int](To-Screen $places.TabBarTop)
         $barAfter = Left-Of-Color $picture $barX $barTop $barWidth $barHeight $ACTIVE_RGB 14
         Write-Host "the bar of the tab in front starts at: $barAfter"
         $moved = ($barAfter -ge 0) -and ($barAfter -gt $barBefore + 20)
@@ -492,10 +494,10 @@ try {
         # strip of the tabs and not in the bar of activities: the activity
         # that is on screen has a bar of the same colour on its left, and that
         # bar is there whether the file has changes or not.
-        $dotX = $arrowShot.Left + [int](To-Physical $tabLeft)
-        $dotTop = $arrowShot.Top + [int](To-Physical ($places.TabBarTop + 4))
-        $dotWidth = [int](To-Physical ($places.ClientWidth - $tabLeft))
-        $dotHeight = [int](To-Physical ($places.TabBarHeight - 6))
+        $dotX = $arrowShot.Left + [int](To-Screen $tabLeft)
+        $dotTop = $arrowShot.Top + [int](To-Screen ($places.TabBarTop + 4))
+        $dotWidth = [int](To-Screen ($places.ClientWidth - $tabLeft))
+        $dotHeight = [int](To-Screen ($places.TabBarHeight - 6))
 
         # The file is not changed yet, so there is no dirty mark yet.
         $dotBefore = Count-Color $arrowPicture $dotX $dotTop $dotWidth $dotHeight $DIRTY_RGB 18
@@ -518,10 +520,10 @@ try {
         $top = $dirtyShot.Top
         # The dot is drawn in the strip of the tabs, below the bar of the tab
         # that is in front.
-        $dotX = $left + [int](To-Physical $tabLeft)
-        $dotTop = $top + [int](To-Physical ($places.TabBarTop + 4))
-        $dotWidth = [int](To-Physical ($places.ClientWidth - $tabLeft))
-        $dotHeight = [int](To-Physical ($places.TabBarHeight - 6))
+        $dotX = $left + [int](To-Screen $tabLeft)
+        $dotTop = $top + [int](To-Screen ($places.TabBarTop + 4))
+        $dotWidth = [int](To-Screen ($places.ClientWidth - $tabLeft))
+        $dotHeight = [int](To-Screen ($places.TabBarHeight - 6))
         $dot = Count-Color $picture $dotX $dotTop $dotWidth $dotHeight $DIRTY_RGB 18
         Write-Host "pixels of the dirty mark: $dot"
         Check 'a changed file is marked in the strip' ($dot -ge 3) "$dot pixels of the dirty mark"

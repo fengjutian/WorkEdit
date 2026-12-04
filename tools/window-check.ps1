@@ -214,6 +214,15 @@ Copy-Item -Path $rustFixture -Destination $rustSample -Force
 # The scale of the monitor the editor is on, and the way from the
 # coordinates of the script to the physical pixels of the screen.
 $script:Factor = 1.0
+$script:Scale = 1.0
+
+# The places of the window are in the pixels of the window, and the
+# picture is in the pixels of the screen: the two are not the same on a
+# screen that is scaled.
+function To-Screen([double]$logical) {
+    return [int]($logical * $script:Scale)
+}
+
 function To-Physical([double]$value) {
     if ($scriptIsAware) { return $value }
     return $value * $script:Factor
@@ -315,6 +324,7 @@ function Start-Editor([string[]]$arguments) {
     # The first frame needs the GPU.
     Start-Sleep -Seconds 3
     $script:Factor = [Win32]::GetDpiForWindow($handle) / 96.0
+    $script:Scale = $script:Factor
     # Windows restores the window to wherever it was the last time, which
     # can be a monitor that is not connected any more. An off-screen window
     # has no client area to capture, and the real cursor would land on it
@@ -400,17 +410,17 @@ try {
             [Win32]::SetCursorPos(10, 10) | Out-Null
             Start-Sleep -Milliseconds 300
             $dragLine = 2
-            $x = [int](To-Physical $places.TextLeft)
-            $y = [int](To-Physical ($places.TextTop + $LINE_HEIGHT * $dragLine))
+            $x = [int](To-Screen $places.TextLeft)
+            $y = [int](To-Screen ($places.TextTop + $LINE_HEIGHT * $dragLine))
             Send-Mouse $handle $WM_MOUSEMOVE $x $y 0
             Start-Sleep -Milliseconds 200
             Send-Mouse $handle $WM_LBUTTONDOWN $x $y 0
             Start-Sleep -Milliseconds 200
             foreach ($dx in 40, 90, 140, 200) {
-                Send-Mouse $handle $WM_MOUSEMOVE ([int](To-Physical ($places.TextLeft + $dx))) $y $MK_LBUTTON
+                Send-Mouse $handle $WM_MOUSEMOVE ([int](To-Screen ($places.TextLeft + $dx))) $y $MK_LBUTTON
                 Start-Sleep -Milliseconds 150
             }
-            Send-Mouse $handle $WM_LBUTTONUP ([int](To-Physical ($places.TextLeft + 200))) $y 0
+            Send-Mouse $handle $WM_LBUTTONUP ([int](To-Screen ($places.TextLeft + 200))) $y 0
             Start-Sleep -Milliseconds 800
 
             $shot_result = Save-Window $handle $shot
@@ -433,10 +443,10 @@ try {
         }
         Write-Output 'the selection is drawn'
 
-        $findLeft = $left + [int](To-Physical $findLeftX)
-        $findTop = $top + [int](To-Physical $findTopY)
-        $findWidth = [int](To-Physical $findWidthX)
-        $findHeight = [int](To-Physical $findHeightY)
+        $findLeft = $left + [int](To-Screen $findLeftX)
+        $findTop = $top + [int](To-Screen $findTopY)
+        $findWidth = [int](To-Screen $findWidthX)
+        $findHeight = [int](To-Screen $findHeightY)
         $accentBefore = Count-Color $picture $findLeft $findTop $findWidth $findHeight $ACCENT_RGB 14
         Write-Output "accent pixels where the find bar will be: $accentBefore"
         if ($accentBefore -gt 5) {
@@ -474,10 +484,10 @@ try {
         $findWidthX = $findRight - $findLeftX
         $findHeightY = 40.0
 
-        $findLeft = $left + [int](To-Physical $findLeftX)
-        $findTop = $top + [int](To-Physical $findTopY)
-        $findWidth = [int](To-Physical $findWidthX)
-        $findHeight = [int](To-Physical $findHeightY)
+        $findLeft = $left + [int](To-Screen $findLeftX)
+        $findTop = $top + [int](To-Screen $findTopY)
+        $findWidth = [int](To-Screen $findWidthX)
+        $findHeight = [int](To-Screen $findHeightY)
         $accent = Count-Color $findPicture $findLeft $findTop $findWidth $findHeight $ACCENT_RGB 14
         Write-Output "accent pixels in the find bar: $accent"
         if ($accent -lt 40) {

@@ -27,6 +27,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -157,6 +161,10 @@ Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $logs 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 
 # The project the file belongs to.
 #
@@ -175,9 +183,16 @@ New-Item -ItemType Directory -Force -Path (Join-Path $project 'src') | Out-Null
 Write-Output "the file that is opened: $source"
 
 $script:Factor = 1.0
+$script:Scale = 1.0
 function To-Physical([double]$value) {
     if ($scriptIsAware) { return $value }
     return $value * $script:Factor
+}
+
+# The scale of the window: the editor draws in the pixels of the screen, and
+# its own places are given in the pixels of the window.
+function To-Screen([double]$logical) {
+    return [int]($logical * $script:Scale)
 }
 
 # Presses a key with modifiers.
@@ -260,12 +275,18 @@ function Count-Color($picture, [int]$left, [int]$top, [int]$width, [int]$height,
 }
 
 # The band at the bottom of the window, where the output panel is drawn.
-function Get-PanelRect($shot) {
+#
+# The band is as high as the room the editor keeps at the bottom for the
+# panel: the editor says how much room that is, and the check does not have
+# to know it.
+function Get-PanelRect($shot, $places) {
+    $height = $places.BottomHeight
     return @{
         Left = $shot.Left
-        Top = $shot.Top + $shot.Height - [int](To-Physical 200)
+        # The panel is above the bar at the bottom of the window.
+        Top = $shot.Top + [int](To-Screen ($places.StatusBarTop - $height))
         Width = $shot.Width
-        Height = [int](To-Physical 200)
+        Height = [int](To-Screen $height)
     }
 }
 
@@ -288,6 +309,7 @@ function Start-Editor([string[]]$arguments) {
     # The first frame needs the GPU.
     Start-Sleep -Seconds 3
     $script:Factor = [Win32]::GetDpiForWindow($handle) / 96.0
+    $script:Scale = $script:Factor
     [Win32]::SetWindowPos($handle, $TOPMOST, 40, 40, 1200, 750, $SWP_SHOWWINDOW) | Out-Null
     Start-Sleep -Seconds 2
 
@@ -351,10 +373,16 @@ try {
         $previous = Focus-Editor $handle
         Start-Sleep -Seconds 2
 
+        # The editor says how much room it keeps at the bottom of the window
+        # for the output panel: the room is the panel, and the text of the
+        # document does not go under it.
+        $places = Get-Places (Get-WindowLayout $layoutFile)
+        Write-Host "the room at the bottom of the window: $($places.BottomHeight)"
+
         $before = Save-Window $handle $shotBefore
         Write-Host "saved $shotBefore"
-        $panel = Get-PanelRect $before
-        $panelBefore = Count-Color $before.Bitmap $panel.Left $panel.Top $panel.Width $panel.Height $PANEL_RGB 10
+        $panel = Get-PanelRect $before $places
+        $panelBefore = Count-Color $before.Bitmap $panel.Left $panel.Top $panel.Width $panel.Height $PANEL_RGB 2
         Write-Host "pixels of the panel before the task: $panelBefore"
 
         # Ctrl+Shift+B builds the project.
@@ -364,30 +392,46 @@ try {
         $after = $null
         $panelAfter = 0
         $textAfter = 0
+        $placesAfter = $places
         for ($attempt = 1; $attempt -le 6; $attempt++) {
             Start-Sleep -Seconds 4
+            # The editor writes its layout again when the room at the bottom
+            # changes: the panel is there when the room is there.
+            $placesAfter = Get-Places (Get-WindowLayout $layoutFile)
             $shot = Save-Window $handle $shotAfter
-            $panelAfter = Count-Color $shot.Bitmap $panel.Left $panel.Top $panel.Width $panel.Height $PANEL_RGB 10
+            $panel = Get-PanelRect $shot $placesAfter
+            $panelAfter = Count-Color $shot.Bitmap $panel.Left $panel.Top $panel.Width $panel.Height $PANEL_RGB 2
             $textAfter = Count-Color $shot.Bitmap $panel.Left $panel.Top $panel.Width $panel.Height $TEXT_RGB 14
-            Write-Host "attempt ${attempt}: $panelAfter pixels of the panel, $textAfter pixels of text in it"
-            if ($panelAfter -gt 500 -and $textAfter -gt 30) {
+            Write-Host "attempt ${attempt}: the room at the bottom is $($placesAfter.BottomHeight), $panelAfter pixels of the panel, $textAfter pixels of text in it"
+            if ($placesAfter.BottomHeight -ge 100 -and $panelAfter -gt 500 -and $textAfter -gt 30) {
                 $after = $shot
                 break
             }
             $shot.Bitmap.Dispose()
         }
-        Check 'the output panel is drawn' ($null -ne $after) "$panelAfter pixels of the panel"
+        Check 'the output panel is drawn' ($null -ne $after) "the room at the bottom of the window is $($placesAfter.BottomHeight), $panelAfter pixels of the panel"
         Check 'what the task said is in the panel' ($textAfter -gt 30) "$textAfter pixels of text in the panel"
 
         # Esc closes the panel, and the text of the document takes the room
         # back.
         $previous = Focus-Editor $handle
         Send-Chord @() $VK_ESCAPE
-        Start-Sleep -Seconds 2
+        # The editor writes its layout again when the room at the bottom is
+        # gone: the check waits for that.
+        $placesClosed = $placesAfter
+        for ($attempt = 1; $attempt -le 8; $attempt++) {
+            $placesClosed = Get-Places (Get-WindowLayout $layoutFile)
+            if ($placesClosed.BottomHeight -le 0) { break }
+            Start-Sleep -Milliseconds 500
+        }
         $closed = Save-Window $handle $shotClosed
-        $panelClosed = Count-Color $closed.Bitmap $panel.Left $panel.Top $panel.Width $panel.Height $PANEL_RGB 10
-        Write-Host "pixels of the panel after the escape: $panelClosed"
-        Check 'the escape key closes the output panel' ($panelClosed -lt 500) "$panelClosed pixels of the panel"
+        $panelClosed = 0
+        if ($placesClosed.BottomHeight -gt 0) {
+            $panel = Get-PanelRect $closed $placesClosed
+            $panelClosed = Count-Color $closed.Bitmap $panel.Left $panel.Top $panel.Width $panel.Height $PANEL_RGB 2
+        }
+        Write-Host "the room at the bottom of the window after the escape: $($placesClosed.BottomHeight), $panelClosed pixels of the panel"
+        Check 'the escape key closes the output panel' ($placesClosed.BottomHeight -le 0 -and $panelClosed -lt 500) "the room at the bottom of the window is $($placesClosed.BottomHeight), $panelClosed pixels of the panel"
 
         $result = @{
             checks = $script:checks
@@ -397,6 +441,11 @@ try {
                 panelAfter = $panelAfter
                 textAfter = $textAfter
                 panelAfterEscape = $panelClosed
+            }
+            room = @{
+                before = $places.BottomHeight
+                after = $placesAfter.BottomHeight
+                afterEscape = $placesClosed.BottomHeight
             }
             shots = @($shotBefore, $shotAfter, $shotClosed)
         }

@@ -26,6 +26,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -128,15 +132,9 @@ $GROUND_RGB = @(16, 18, 24)      # the ground of the map, minimap.background
 $LINE_RGB = @(71, 79, 97)        # the lines of the file that are not on screen, codeweaver.minimap.line
 $VISIBLE_RGB = @(133, 143, 163)  # the lines that are on screen, codeweaver.minimap.visibleLine
 
-# The places of the parts of the window, in the pixels of the window.
-$ACTIVITY_BAR_WIDTH = 48.0
-$SIDEBAR_WIDTH = 220.0
-$MINIMAP_WIDTH = 90.0
-$STATUS_BAR_HEIGHT = 24.0
-$TAB_BAR_HEIGHT = 34.0
-# The row that says where the file is sits between the tabs and the text, so
-# the map of the document starts below it.
-$BREADCRUMB_HEIGHT = 24.0
+# The places of the parts of the window are not written down here: the editor
+# says where the map of the document is, and the check reads it out of the
+# layout file once the editor is on the screen.
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -162,6 +160,10 @@ Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $logs 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 
 # The file that is opened. It has to be long enough for the map to fill its
 # strip: a short file leaves the lower part of the strip empty.
@@ -274,21 +276,6 @@ function Count-In($shot, [int]$left, [int]$top, [int]$width, [int]$height, [int[
     return Count-Color $shot.Bitmap ($shot.Left + $left) ($shot.Top + $top) $width $height $rgb $tolerance
 }
 
-# Where the map of the document is, in the pixels of the window.
-function Get-Places($shot) {
-    $logicalWidth = $shot.Width / $script:Scale
-    $logicalHeight = $shot.Height / $script:Scale
-    # The panel of the agent is on the right, and the map is in front of it.
-    $agentWidth = [Math]::Min(520.0, [Math]::Max(280.0, $logicalWidth * 0.34))
-    $right = $logicalWidth - $agentWidth - 16.0
-    return @{
-        LogicalWidth = $logicalWidth
-        LogicalHeight = $logicalHeight
-        MapLeft = $right - $MINIMAP_WIDTH
-        MapTop = $TAB_BAR_HEIGHT + $BREADCRUMB_HEIGHT
-        MapHeight = $logicalHeight - $TAB_BAR_HEIGHT - $BREADCRUMB_HEIGHT - $STATUS_BAR_HEIGHT
-    }
-}
 
 function Start-Editor([string[]]$arguments) {
     Get-Process -Name codeweaver-editor -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -362,16 +349,28 @@ try {
         Focus-Editor $handle
         Start-Sleep -Seconds 2
 
+        # The editor says where the map of the document is: it is in the
+        # layout it writes out. A column that is too narrow for the map has
+        # none, and the check has nothing to measure then.
+        $places = Get-Places (Get-WindowLayout $layoutFile)
+        if ($places.MinimapWidth -le 0) {
+            throw 'the window is too narrow for the map of the document'
+        }
         $startShot = Save-Window $handle $shotStart
         Write-Host "saved $shotStart"
-        $places = Get-Places $startShot
-        $mapLeft = (To-Screen $places.MapLeft)
-        $mapTop = (To-Screen $places.MapTop)
-        $mapWidth = (To-Screen $MINIMAP_WIDTH)
-        $mapHeight = (To-Screen $places.MapHeight)
+        $mapLeft = (To-Screen $places.MinimapLeft)
+        $mapTop = (To-Screen $places.MinimapTop)
+        $mapWidth = (To-Screen $places.MinimapWidth)
+        $mapHeight = (To-Screen $places.MinimapHeight)
+        Write-Host "the map of the document: $mapLeft,$mapTop, $mapWidth wide and $mapHeight high"
 
         # 1. The strip of the map is drawn on the right of the text.
-        $ground = Count-In $startShot $mapLeft $mapTop $mapWidth $mapHeight $GROUND_RGB 6
+        #
+        # The ground of the map and the ground of the window are close to one
+        # another, so the colour is looked for with little room around it:
+        # the ground of the window must not be counted as the ground of the
+        # map.
+        $ground = Count-In $startShot $mapLeft $mapTop $mapWidth $mapHeight $GROUND_RGB 2
         $area = $mapWidth * $mapHeight
         $share = $ground / $area
         Write-Host "pixels of the ground of the map: $ground of $area"
@@ -393,7 +392,7 @@ try {
         $brightBottomBefore = Count-In $startShot $mapLeft ($mapTop + $half) $mapWidth $half $VISIBLE_RGB 8
 
         Focus-Editor $handle
-        Click-At $handle ($places.MapLeft + 10.0) ($places.MapTop + $places.MapHeight * 0.75)
+        Click-At $handle ($places.MinimapLeft + 10.0) ($places.MinimapTop + $places.MinimapHeight * 0.75)
         $afterShot = Save-Window $handle $shotAfter
         Write-Host "saved $shotAfter"
         $brightTopAfter = Count-In $afterShot $mapLeft $mapTop $mapWidth $half $VISIBLE_RGB 8

@@ -40,6 +40,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -164,24 +168,26 @@ $PATH_RGB = @(219, 227, 240)       # the path of the file, list.foreground
 $NEW_RGB = @(237, 189, 107)        # the state of a file that is not staged, codeweaver.git.modified
 $STAGED_RGB = @(107, 199, 143)     # the state of a file that is staged, codeweaver.git.added
 $ADDED_RGB = @(133, 209, 148)      # the line that was put in, codeweaver.git.untracked
-$BOX_RGB = @(28, 31, 41)           # the ground of the box that asks, editorWidget.background
+$BOX_RGB = @(77, 148, 245)         # the line on top of the box that asks, focusBorder
 $COMMIT_ID_RGB = @(107, 199, 143)  # the number that names a commit, codeweaver.git.added
 
 # The places of the panel, in the pixels of the window.
 #
-# The list of the files is on the left, the difference on the right, and the
-# box that asks for the message of the commit floats over the text of the
-# document.
+# The panel of the changes covers the window and draws its list at its own
+# left: the numbers below are the ones the panel itself uses (the list
+# starts 16 pixels from the left, the first row is 42 pixels from the top,
+# the rows are 22 pixels high, the list is 360 pixels wide, the difference
+# is 32 pixels further to the right, and so on).
+#
+# The place of the box that asks for the message of the commit is not among
+# them: that box floats over the text of the document, and the editor says
+# where the text of the document is.
 $LIST_X = 16
 $LIST_WIDTH = 360
 $ROW_Y = 42
 $ROW_HEIGHT = 22
 $LABEL_WIDTH = 92
 $DIFF_X = 392
-$BOX_X = 244
-$BOX_Y = 86
-$BOX_WIDTH = 380
-$BOX_HEIGHT = 40
 # The column that says which commit it is, and the message beside it.
 $COMMIT_ID_WIDTH = 72
 $MESSAGE_X = 92
@@ -218,6 +224,10 @@ Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $logs 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 
 # The repository the editor looks at.
 #
@@ -425,6 +435,20 @@ try {
     $handle = $editor.Handle
     $previous = [IntPtr]::Zero
     try {
+        # The editor says where every part of the window is. The layout file
+        # is written when the window is on the screen, so waiting for it is
+        # also the wait for the editor to be ready.
+        $layout = Get-WindowLayout $layoutFile
+        $places = Get-Places $layout
+        $columns = Get-Columns $layout
+        # The box that asks for the message of the commit floats over the
+        # text of the document, in the top left corner of it.
+        $body = $columns[0].body
+        $BOX_X = $body.x + 8.0
+        $BOX_Y = $body.y + 8.0
+        $BOX_WIDTH = [Math]::Min(380.0, $body.width)
+        $BOX_HEIGHT = 40.0
+        Write-Host "the box that asks: $BOX_X,$BOX_Y, $BOX_WIDTH wide"
         Write-Host "editor window: $handle, scale $($script:Factor)"
         $previous = Focus-Editor $handle
         Start-Sleep -Seconds 2
@@ -453,7 +477,11 @@ try {
         $messageWidth = To-Screen $MESSAGE_WIDTH
         $secondRowTop = To-Screen $SECOND_ROW_Y
 
-        $ground = Count-In $panel 0 0 $panel.Width $panel.Height $GROUND_RGB 4
+        # The ground of the panel and the ground of the window are close to
+        # one another, so the colour is looked for with little room around
+        # it: the ground of the window must not be counted as the ground of
+        # the panel.
+        $ground = Count-In $panel 0 0 $panel.Width $panel.Height $GROUND_RGB 2
         Write-Host "pixels of the ground of the panel: $ground"
         Check 'the panel covers the window' ($ground -gt 100000) "$ground pixels of the ground"
 
@@ -515,9 +543,12 @@ try {
 
         $boxShot = Save-Window $handle $shotBox
         Write-Host "saved $shotBox"
-        $box = Count-In $boxShot $boxLeft $boxTop $boxWidth $boxHeight $BOX_RGB 6
-        Write-Host "pixels of the box that asks for the message: $box"
-        Check 'the letter C asks for the message of the commit' ($box -gt 500) "$box pixels of the box"
+        # The box is told apart by the line on top of it: the box itself is
+        # in the colour of the ground of the panel, so only that line says
+        # that the box is there.
+        $box = Count-In $boxShot $boxLeft $boxTop $boxWidth 2 $BOX_RGB 6
+        Write-Host "pixels of the line on top of the box that asks for the message: $box"
+        Check 'the letter C asks for the message of the commit' ($box -gt 200) "$box pixels of the line on top of the box"
 
         # The message is written and the commit is made.
         #
@@ -589,7 +620,7 @@ try {
 
         $filesShot = Save-Window $handle $shotFiles
         Write-Host "saved $shotFiles"
-        $stillGround = Count-In $filesShot 0 0 $filesShot.Width $filesShot.Height $GROUND_RGB 4
+        $stillGround = Count-In $filesShot 0 0 $filesShot.Width $filesShot.Height $GROUND_RGB 2
         Write-Host "pixels of the ground after the escape in the commits: $stillGround"
         Check 'the escape key in the commits keeps the panel open' ($stillGround -gt 100000) "$stillGround pixels of the ground"
 
@@ -604,7 +635,7 @@ try {
 
         $closed = Save-Window $handle $shotClosed
         Write-Host "saved $shotClosed"
-        $closedGround = Count-In $closed 0 0 $closed.Width $closed.Height $GROUND_RGB 4
+        $closedGround = Count-In $closed 0 0 $closed.Width $closed.Height $GROUND_RGB 2
         Write-Host "pixels of the ground after the escape: $closedGround"
         Check 'the escape key closes the panel' ($closedGround -lt 10000) "$closedGround pixels of the ground"
 

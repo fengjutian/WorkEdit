@@ -13,18 +13,25 @@ use std::process::{Command, Stdio};
 
 use crate::theme::Palette;
 
-fn expand_vscode_snippet(source: &str) -> anyhow::Result<(String, Option<(usize, usize)>)> {
+fn expand_vscode_snippet(source: &str) -> anyhow::Result<(String, Vec<SnippetPlaceholder>)> {
     const PARSER: &str = include_str!("../../../../vendor/vscode-snippet/snippetParser.cjs");
     const BRIDGE: &str = r#"
 const snippet = new exports.SnippetParser().parse(source);
 const text = snippet.toString();
-const first = snippet.placeholders.reduce((best, next) => {
-    if (!best || (next.index > 0 && (best.index === 0 || next.index < best.index))) return next;
-    return best;
-}, undefined);
-const offset = first ? snippet.offset(first) : -1;
 const bytes = end => Buffer.byteLength(text.slice(0, end), 'utf8');
-console.log(JSON.stringify([text, offset < 0 ? null : [bytes(offset), bytes(offset + first.toString().length)]]));
+// Every placeholder, by its number: the first one with that number is the
+// one the person fills in, and the others are copies of it. The numbers are
+// the order they are filled in: 1 is the first, and 0 is the place where the
+// caret ends up when there is nothing left.
+const seen = new Map();
+for (const placeholder of snippet.placeholders) {
+    if (seen.has(placeholder.index)) continue;
+    const start = snippet.offset(placeholder);
+    const value = placeholder.toString();
+    seen.set(placeholder.index, [placeholder.index, bytes(start), bytes(start + value.length)]);
+}
+const placeholders = [...seen.values()].sort((a, b) => a[0] - b[0]);
+console.log(JSON.stringify([text, placeholders]));
 "#;
     let mut command = Command::new("node");
     command.arg("-")
@@ -41,7 +48,119 @@ console.log(JSON.stringify([text, offset < 0 ? null : [bytes(offset), bytes(offs
     let output = child.wait_with_output()?;
     anyhow::ensure!(output.status.success(), "Node snippet parser exited with {}", output.status);
     written?;
-    Ok(serde_json::from_slice(&output.stdout)?)
+    let (text, placeholders): (String, Vec<(i64, usize, usize)>) =
+        serde_json::from_slice(&output.stdout)?;
+    Ok((
+        text,
+        placeholders
+            .into_iter()
+            .map(|(index, start, end)| SnippetPlaceholder { index, start, end })
+            .collect(),
+    ))
+}
+
+/// One placeholder of a snippet.
+///
+/// A placeholder is a place in the text that the person fills in: the caret
+/// stands in it, and what is typed stands in it instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SnippetPlaceholder {
+    /// The number of the placeholder.
+    ///
+    /// The first one is 1. The number 0 is the place where the caret ends up
+    /// when there is nothing left to fill in.
+    pub index: i64,
+    /// Where the placeholder starts, in the bytes of the document.
+    pub start: usize,
+    /// Where it ends.
+    pub end: usize,
+}
+
+/// The placeholders of a snippet that is being filled in.
+///
+/// The tab key walks through them: the caret goes to the next one, the text
+/// that is typed stands in it instead, and the placeholders after it move
+/// along with the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnippetSession {
+    placeholders: Vec<SnippetPlaceholder>,
+    /// Which placeholder the caret is in, counted from the first one.
+    current: usize,
+}
+
+impl SnippetSession {
+    /// Starts a session for the placeholders of a snippet.
+    ///
+    /// The placeholders are in the bytes of the document. A snippet without
+    /// placeholders has no session: there is nothing to walk through.
+    pub fn new(placeholders: Vec<SnippetPlaceholder>) -> Option<Self> {
+        if placeholders.is_empty() {
+            return None;
+        }
+        // The caret stands in the first place that is to be filled in: the
+        // one with the smallest number above zero, or the last one when
+        // there is none.
+        let current = placeholders
+            .iter()
+            .position(|placeholder| placeholder.index > 0)
+            .unwrap_or(placeholders.len() - 1);
+        Some(SnippetSession {
+            placeholders,
+            current,
+        })
+    }
+
+    /// The placeholders, in the order they are filled in.
+    pub fn placeholders(&self) -> &[SnippetPlaceholder] {
+        &self.placeholders
+    }
+
+    /// Which placeholder the caret is in, counted from the first one.
+    pub fn current(&self) -> usize {
+        self.current
+    }
+
+    /// The next placeholder: the caret goes there.
+    ///
+    /// The last one stays the last one: the tab key does not go past the end
+    /// of the snippet.
+    pub fn next(&mut self) -> Option<(usize, usize)> {
+        if self.current + 1 < self.placeholders.len() {
+            self.current += 1;
+        }
+        self.placeholders.get(self.current).map(|p| (p.start, p.end))
+    }
+
+    /// The placeholder before this one: the caret goes there.
+    pub fn previous(&mut self) -> Option<(usize, usize)> {
+        self.current = self.current.saturating_sub(1);
+        self.placeholders.get(self.current).map(|p| (p.start, p.end))
+    }
+
+    /// Moves the placeholders along with the text that changed.
+    ///
+    /// The text of the document moves the placeholders: what is typed in one
+    /// of them makes the ones after it stand further along.
+    ///
+    /// The caret says where the text changed, and the delta says how much
+    /// longer or shorter the document became.
+    pub fn shift(&mut self, caret: usize, delta: isize) {
+        for placeholder in &mut self.placeholders {
+            if placeholder.start >= caret {
+                placeholder.start = moved(placeholder.start, delta);
+                placeholder.end = moved(placeholder.end, delta);
+            } else if placeholder.end > caret {
+                // The caret is inside this placeholder: the text was typed in
+                // it, and it ends where the caret is.
+                placeholder.end = caret;
+            }
+        }
+    }
+}
+
+/// A place in the text after the text has moved.
+fn moved(place: usize, delta: isize) -> usize {
+    (place as isize + delta).max(0) as usize
 }
 
 /// The width of the list.
@@ -90,6 +209,19 @@ impl CompletionPopup {
         self.items.get(self.selected)
     }
 
+    /// Puts the whole text about an item into the list.
+    ///
+    /// The server sends the items of a list with a short text about them, and
+    /// the whole text comes when the item is looked at. The item that is
+    /// named is the one that is replaced; the list says whether it was there.
+    pub fn resolve(&mut self, label: &str, item: CompletionItem) -> bool {
+        let Some(entry) = self.items.iter_mut().find(|entry| entry.label == label) else {
+            return false;
+        };
+        *entry = item;
+        true
+    }
+
     /// Picks the item after this one, going round to the first one.
     pub fn select_next(&mut self) {
         if self.items.is_empty() {
@@ -114,9 +246,13 @@ impl CompletionPopup {
     ///
     /// The word that is being completed is replaced by the text of the item,
     /// and the caret goes after it.
-    pub fn apply(&self, editor: &mut Editor) -> anyhow::Result<()> {
+    ///
+    /// A snippet is a text with places in it that the person fills in, and
+    /// the answer says where those places are: the tab key walks through
+    /// them afterwards.
+    pub fn apply(&self, editor: &mut Editor) -> anyhow::Result<Option<SnippetSession>> {
         let Some(item) = self.selected_item() else {
-            return Ok(());
+            return Ok(None);
         };
         let (start, end, source) = if let Some(edit) = &item.text_edit {
             use codeweaver_lsp::positions::{offset_at, position_at};
@@ -134,16 +270,36 @@ impl CompletionPopup {
         } else {
             (self.start, editor.caret().0, item.insert_text())
         };
-        let (text, selection) = if item.insert_text_format == Some(2) {
+        let (text, placeholders) = if item.insert_text_format == Some(2) {
             expand_vscode_snippet(source)?
         } else {
-            (source.to_owned(), None)
+            (source.to_owned(), Vec::new())
         };
         editor.replace_ranges(vec![TextOffset(start)..TextOffset(end)], &text)?;
-        if let Some((from, to)) = selection {
-            editor.select_range(TextOffset(start + from), TextOffset(start + to));
+        // The places of the snippet are in the text of the snippet; they are
+        // in the document once the text is put in.
+        let placeholders = placeholders
+            .into_iter()
+            .map(|placeholder| SnippetPlaceholder {
+                index: placeholder.index,
+                start: start + placeholder.start,
+                end: start + placeholder.end,
+            })
+            .collect::<Vec<_>>();
+        // The caret stands in the first place that is to be filled in: the
+        // one with the smallest number above zero, or the last one when
+        // there is none.
+        let first = placeholders
+            .iter()
+            .position(|placeholder| placeholder.index > 0)
+            .or_else(|| placeholders.len().checked_sub(1));
+        if let Some(first) = first {
+            editor.select_range(
+                TextOffset(placeholders[first].start),
+                TextOffset(placeholders[first].end),
+            );
         }
-        Ok(())
+        Ok(SnippetSession::new(placeholders))
     }
 }
 
@@ -324,8 +480,25 @@ mod tests {
     }
 
     #[test]
-    fn only_the_items_that_match_are_kept() {
-        let items = vec![item("alpha"), item("beta"), item("alphabet")];
+    fn the_whole_text_about_an_item_goes_into_the_list() {
+        let mut popup = CompletionPopup::new(vec![item("alpha"), item("beta")], 0).unwrap();
+        assert!(
+            popup.selected_item().and_then(CompletionItem::documentation_text).is_none(),
+            "the list has no text about the item yet"
+        );
+        let mut resolved = item("alpha");
+        resolved.documentation = Some(serde_json::json!("The whole text about alpha."));
+        assert!(popup.resolve("alpha", resolved));
+        assert!(
+            popup.selected_item().and_then(CompletionItem::documentation_text).is_some(),
+            "the text about the item is there now"
+        );
+        // An item that is not in the list is not put into it.
+        assert!(!popup.resolve("gamma", item("gamma")));
+    }
+
+    #[test]
+    fn only_the_items_that_match_are_kept() {        let items = vec![item("alpha"), item("beta"), item("alphabet")];
         let kept = matching(items, "alph");
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[0].label, "alpha");
@@ -347,6 +520,61 @@ mod tests {
         assert_eq!(popup.selected(), 1);
         popup.apply(&mut editor).unwrap();
         assert_eq!(editor.text(), "let other = 1;\n");
+    }
+
+    /// A snippet with two places in it: the first one is filled in, and the
+    /// second one is where the caret goes when the tab key is pressed.
+    fn a_session() -> SnippetSession {
+        SnippetSession::new(vec![
+            SnippetPlaceholder {
+                index: 1,
+                start: 4,
+                end: 7,
+            },
+            SnippetPlaceholder {
+                index: 2,
+                start: 10,
+                end: 13,
+            },
+        ])
+        .expect("a snippet with places in it has a session")
+    }
+
+    #[test]
+    fn the_tab_key_walks_through_the_places_of_the_snippet() {
+        let mut session = a_session();
+        // The caret stands in the first place that is to be filled in.
+        assert_eq!(session.current(), 0);
+        assert_eq!(session.next(), Some((10, 13)));
+        // The last place stays the last place.
+        assert_eq!(session.next(), Some((10, 13)));
+        assert_eq!(session.previous(), Some((4, 7)));
+        assert_eq!(session.previous(), Some((4, 7)));
+    }
+
+    #[test]
+    fn a_snippet_without_places_has_no_session() {
+        assert!(SnippetSession::new(Vec::new()).is_none());
+    }
+
+    #[test]
+    fn the_places_of_the_snippet_move_with_the_text() {
+        let mut session = a_session();
+        // The text in front of the places grows by two bytes.
+        session.shift(0, 2);
+        assert_eq!(session.placeholders()[1].start, 12);
+        assert_eq!(session.placeholders()[1].end, 15);
+        // The text in front of them grows by one more byte.
+        session.shift(0, 1);
+        assert_eq!(session.placeholders()[1].start, 13);
+        assert_eq!(session.placeholders()[1].end, 16);
+        // The caret is inside the first place: what was typed in it ends
+        // where the caret is.
+        session.shift(8, -2);
+        assert_eq!(session.placeholders()[0].start, 7);
+        assert_eq!(session.placeholders()[0].end, 8);
+        // The place after it moves along with the text.
+        assert_eq!(session.placeholders()[1].start, 11);
     }
 
     #[test]

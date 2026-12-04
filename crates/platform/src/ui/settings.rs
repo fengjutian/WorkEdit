@@ -42,6 +42,9 @@ pub const MAX_BYTES: &str = "editor.maxTokenizationFileSize";
 /// The name of the setting that says whether the spaces at the end of a line
 /// are taken away when the file is saved.
 pub const TRIM_TRAILING_WHITESPACE: &str = "files.trimTrailingWhitespace";
+/// The name of the setting that says whether the language server formats the
+/// file when it is saved.
+pub const FORMAT_ON_SAVE: &str = "editor.formatOnSave";
 /// The name of the setting that says which theme the editor is drawn with.
 pub const COLOR_THEME: &str = "workbench.colorTheme";
 /// The name of the setting that says when the editor saves a file by itself.
@@ -247,6 +250,8 @@ pub struct Values {
     /// Whether the spaces at the end of a line are taken away when a file is
     /// saved.
     pub trim_trailing_whitespace: bool,
+    /// Whether the language server formats the file when it is saved.
+    pub format_on_save: bool,
     /// The id of the theme the editor is drawn with.
     pub color_theme: String,
     /// When the editor saves a file by itself.
@@ -289,6 +294,16 @@ pub fn catalog(values: &Values) -> Vec<Setting> {
             category: "general",
             control: Control::Toggle {
                 value: values.trim_trailing_whitespace,
+            },
+            default: Value::Flag(false),
+        },
+        Setting {
+            id: FORMAT_ON_SAVE,
+            title: "保存时格式化",
+            description: "文件写进磁盘之后，语言服务器会把它排好版，排好的样子再写回去。",
+            category: "general",
+            control: Control::Toggle {
+                value: values.format_on_save,
             },
             default: Value::Flag(false),
         },
@@ -1323,6 +1338,7 @@ mod tests {
             max_lines: 50_000,
             max_bytes: 1_000_000,
             trim_trailing_whitespace: false,
+            format_on_save: false,
             color_theme: "Dark 2026".to_owned(),
             auto_save: "off".to_owned(),
             auto_save_delay: 1000.0,
@@ -1341,6 +1357,7 @@ mod tests {
                 .iter()
                 .any(|setting| setting.id == TRIM_TRAILING_WHITESPACE)
         );
+        assert!(settings.iter().any(|setting| setting.id == FORMAT_ON_SAVE));
         assert!(settings.iter().any(|setting| setting.id == COLOR_THEME));
         assert!(settings.iter().any(|setting| setting.id == AUTO_SAVE));
         assert!(settings.iter().any(|setting| setting.id == AUTO_SAVE_DELAY));
@@ -1429,7 +1446,7 @@ mod tests {
     #[test]
     fn writing_in_the_search_box_narrows_the_list_down() {
         let mut page = Page::new(catalog(&values()));
-        assert_eq!(page.visible().len(), 8);
+        assert_eq!(page.visible().len(), 9);
         page.type_text("字号");
         let visible = page.visible();
         assert_eq!(visible.len(), 1);
@@ -1449,11 +1466,15 @@ mod tests {
         let mut page = Page::new(catalog(&values()));
         page.pick_category(Some(0));
         let visible = page.visible();
-        assert_eq!(visible.len(), 2, "the general settings are the two of them");
+        assert_eq!(visible.len(), 3, "the general settings are the three of them");
         assert_eq!(page.setting(COLOR_THEME).unwrap().title, "颜色主题");
         assert_eq!(
             page.setting(TRIM_TRAILING_WHITESPACE).unwrap().title,
             "保存时删除行尾空格"
+        );
+        assert_eq!(
+            page.setting(FORMAT_ON_SAVE).unwrap().title,
+            "保存时格式化"
         );
         assert!(
             visible.iter().all(|index| {
@@ -1469,7 +1490,7 @@ mod tests {
         page.move_selection(-1);
         assert_eq!(page.selected_index(), Some(0));
         page.move_selection(9);
-        assert_eq!(page.selected_index(), Some(7));
+        assert_eq!(page.selected_index(), Some(8));
     }
 
     #[test]
@@ -1528,7 +1549,7 @@ mod tests {
         let mut page = Page::new(catalog(&values()));
         page.type_text("字号");
         page.clear_search();
-        assert_eq!(page.visible().len(), 8);
+        assert_eq!(page.visible().len(), 9);
     }
 
     #[test]

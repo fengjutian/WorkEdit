@@ -24,6 +24,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -123,11 +130,9 @@ $SETTING_RGB = @(242, 179, 77)   # the mark of a settings file, codeweaver.fileI
 $TEXT_RGB = @(112, 199, 143)     # the mark of a piece of text, codeweaver.fileIcon.text
 $PICTURE_RGB = @(209, 128, 219)  # the mark of a picture, codeweaver.fileIcon.picture
 
-# The places of the parts of the window, in the pixels of the window.
-$ACTIVITY_BAR_WIDTH = 48.0
-$SIDEBAR_WIDTH = 220.0
-$SIDEBAR_TITLE_HEIGHT = 28.0
-$STATUS_BAR_HEIGHT = 24.0
+# The places of the parts of the window are in the file the editor writes
+# them into, and not in this script: the tree of files is in the side bar,
+# under the title of the section.
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -313,11 +318,14 @@ try {
 
         # The tree of files is on the right of the bar of activities, below the
         # title of the section.
-        $logicalHeight = $windowShot.Height / $script:Scale
-        $treeLeft = (To-Screen $ACTIVITY_BAR_WIDTH)
-        $treeTop = (To-Screen $SIDEBAR_TITLE_HEIGHT)
-        $treeWidth = (To-Screen $SIDEBAR_WIDTH)
-        $treeHeight = (To-Screen ($logicalHeight - $SIDEBAR_TITLE_HEIGHT - $STATUS_BAR_HEIGHT))
+        $layout = Get-LayoutOf $layoutFile ($windowShot.Height / $script:Scale)
+        $places = Get-Places $layout
+        $treeTopInWindow = $places.SidebarTop + $places.SidebarTitleHeight
+        $treeLeft = (To-Screen $places.SidebarLeft)
+        $treeTop = (To-Screen $treeTopInWindow)
+        $treeWidth = (To-Screen $places.SidebarWidth)
+        $treeHeight = (To-Screen ($places.StatusBarTop - $treeTopInWindow))
+        Write-Host "the tree of files is at $($places.SidebarLeft),$treeTopInWindow"
 
         $code = Count-In $windowShot $treeLeft $treeTop $treeWidth $treeHeight $CODE_RGB 8
         Write-Host "pixels of the mark of the file of code: $code"

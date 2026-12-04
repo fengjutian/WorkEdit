@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use codeweaver_lsp::protocol::{Position, Range, TextChange};
+use codeweaver_lsp::protocol::{CompletionItem, Position, Range, TextChange};
 use codeweaver_lsp::{Client, LspEvent, ServerConfig};
 
 /// Starts the fake server.
@@ -160,6 +160,40 @@ fn the_completions_of_the_server_arrive() {
     assert_eq!(list.items[0].label, "alpha");
     assert_eq!(list.items[0].insert_text(), "alpha");
     assert_eq!(list.items[1].label, "beta");
+}
+
+#[test]
+fn the_whole_text_about_an_item_arrives() {
+    let client = client();
+    client
+        .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
+        .expect("the document opens");
+
+    let item = CompletionItem {
+        label: "alpha".to_owned(),
+        detail: Some("fn alpha()".to_owned()),
+        documentation: None,
+        kind: Some(3),
+        insert_text: None,
+        insert_text_format: None,
+        text_edit: None,
+        sort_text: None,
+        filter_text: None,
+    };
+    client
+        .request_completion_resolve("file:///tmp/main.rs", &item)
+        .expect("the request goes through");
+
+    let answer = wait_for(|| {
+        let mut answers = client.drain_resolved_items();
+        (!answers.is_empty()).then(|| answers.remove(0))
+    });
+    let item = answer.expect("the server answered");
+    assert_eq!(item.label, "alpha");
+    assert!(
+        item.documentation.is_some(),
+        "the whole text about the item comes with the answer"
+    );
 }
 
 #[test]

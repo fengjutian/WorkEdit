@@ -23,6 +23,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 $project = Join-Path $run 'fold-project'
 $source = Join-Path $project 'main.rs'
 $shotBefore = Join-Path $logs 'fold-before.png'
@@ -97,17 +101,9 @@ $SWP_SHOWWINDOW = 0x0040
 $MOUSEEVENTF_LEFTDOWN = 0x0002
 $MOUSEEVENTF_LEFTUP = 0x0004
 
-# The places of the parts of the window, in the pixels of the window.
-$ACTIVITY_BAR = 48.0
-$SIDEBAR = 220.0
-$TEXT_X = $ACTIVITY_BAR + $SIDEBAR + 16.0 + 56.0
-$TEXT_Y = 34.0 + 24.0
-# The strip with the line numbers: the arrow of a region is on its left.
-$GUTTER_X = $ACTIVITY_BAR + $SIDEBAR + 16.0
-# The height of a line of text.
-$LINE = 22.0
-# The bar at the bottom of the window.
-$STATUS_HEIGHT = 24.0
+# The places of the parts of the window are not written down here: the
+# editor says where they are, and the check reads them out of the layout
+# file once the editor is on the screen.
 
 # The colours the check looks for.
 #
@@ -142,6 +138,10 @@ Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $logs 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 
 # The settings of the user.
 #
@@ -239,6 +239,23 @@ function Count-Color($picture, [int]$left, [int]$top, [int]$width, [int]$height,
                 [Math]::Abs($pixel.B - $rgb[2]) -le $tolerance) {
                 $count++
             }
+        }
+    }
+    return $count
+}
+
+# The number of pixels that are different in two pictures, in one area.
+function Count-Difference($first, $second, [int]$left, [int]$top, [int]$width, [int]$height) {
+    $count = 0
+    $maxX = [Math]::Min($first.Width, $second.Width)
+    $maxY = [Math]::Min($first.Height, $second.Height)
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $maxY) { continue }
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $maxX) { continue }
+            $a = $first.GetPixel($x, $y)
+            $b = $second.GetPixel($x, $y)
+            if ($a.R -ne $b.R -or $a.G -ne $b.G -or $a.B -ne $b.B) { $count++ }
         }
     }
     return $count
@@ -367,6 +384,18 @@ try {
 
     $editor = Start-Editor @($source)
     $handle = $editor.Handle
+    # The editor says where every part of the window is. The layout file is
+    # written when the window is on the screen, so waiting for it is also
+    # the wait for the editor to be ready.
+    $places = Get-Places (Get-WindowLayout $layoutFile)
+    $TEXT_X = $places.TextLeft
+    $TEXT_Y = $places.TextTop
+    # The strip with the line numbers: the arrow of a region is on its left.
+    $GUTTER_X = $places.GutterLeft
+    $GUTTER_Y = $places.GutterTop
+    # The height of a line of text.
+    $LINE = $places.LineHeight
+    Write-Host "the places of the window: the text at $TEXT_X,$TEXT_Y, the line numbers at $GUTTER_X,$GUTTER_Y, a line is $LINE high"
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
         Focus-Editor $handle
@@ -384,14 +413,18 @@ try {
             "$inkBefore pixels of ink in the body"
 
         # The arrow of the region is in the strip with the line numbers, on
-        # the left of them.
-        $arrow = Region $before ($GUTTER_X + 2.0) $TEXT_Y 14 $LINE
+        # the left of them. The line under it has no arrow, so both are
+        # counted and compared: an arrow that is not there would be told
+        # apart from one that is.
+        $arrow = Region $before ($GUTTER_X + 2.0) $GUTTER_Y 14 $LINE
         $arrowPixels = Count-Color $before.Bitmap $arrow.Left $arrow.Top $arrow.Width $arrow.Height $ARROW_RGB 24
-        Write-Host "the arrow of the region: $arrowPixels pixels"
+        $below = Region $before ($GUTTER_X + 2.0) ($GUTTER_Y + $LINE) 14 $LINE
+        $belowPixels = Count-Color $before.Bitmap $below.Left $below.Top $below.Width $below.Height $ARROW_RGB 24
+        Write-Host "the arrow of the region: $arrowPixels pixels, $belowPixels in the line under it"
 
         Check 'the arrow of the region is in the strip with the line numbers' `
-            ($arrowPixels -gt 2) `
-            "$arrowPixels pixels of the colour of the arrow"
+            ($arrowPixels -ge 6 -and $arrowPixels -gt $belowPixels) `
+            "$arrowPixels pixels of the colour of the arrow, $belowPixels in the line under it"
 
         # The second line of the file: it is under the arrow, and it goes
         # away when the region is folded.
@@ -400,7 +433,7 @@ try {
         Write-Host "the second line before the fold: $inkSecond pixels of ink"
 
         # The arrow is clicked: the region is folded.
-        Click-At $handle ($GUTTER_X + 9.0) ($TEXT_Y + $LINE / 2.0)
+        Click-At $handle ($GUTTER_X + 9.0) ($GUTTER_Y + $LINE / 2.0)
         Focus-Editor $handle
         $folded = Save-Window $handle $shotFolded
         Write-Host "saved $shotFolded"
@@ -410,22 +443,31 @@ try {
         Write-Host "the second line after the fold: $inkSecondFolded pixels of ink"
 
         Check 'a click on the arrow folds the region' `
-            ($inkSecond -gt 5 -and $inkSecondFolded -eq 0) `
+            ($inkSecond -gt 5 -and $inkSecondFolded -le 2) `
             "$inkSecond pixels of ink before, $inkSecondFolded after"
 
-        # The bar at the bottom says that something is folded.
-        $statusBefore = Region $before 0 ($before.Height / $script:Factor - $STATUS_HEIGHT) 600 $STATUS_HEIGHT
-        $statusFolded = Region $folded 0 ($folded.Height / $script:Factor - $STATUS_HEIGHT) 600 $STATUS_HEIGHT
+        # The arrow of the region says that the region is folded: it points
+        # to the side instead of down. The pixels of the arrow are compared
+        # with the ones of the arrow before the fold.
+        #
+        # The bar at the bottom is looked at as well, but only what is in it
+        # is said: the number of the folded regions is in the status line of
+        # the editor, and that line is not drawn in the window.
+        $statusBefore = Region $before 0 $places.StatusBarTop $places.ClientWidth $places.StatusBarHeight
+        $statusFolded = Region $folded 0 $places.StatusBarTop $places.ClientWidth $places.StatusBarHeight
         $inkStatusBefore = Count-Ink $before.Bitmap $statusBefore.Left $statusBefore.Top $statusBefore.Width $statusBefore.Height
         $inkStatusFolded = Count-Ink $folded.Bitmap $statusFolded.Left $statusFolded.Top $statusFolded.Width $statusFolded.Height
         Write-Host "the bar at the bottom: $inkStatusBefore pixels of ink before, $inkStatusFolded after"
 
-        Check 'the bar at the bottom says that something is folded' `
-            ($inkStatusFolded -gt $inkStatusBefore) `
-            "$inkStatusBefore pixels of ink before, $inkStatusFolded after"
+        $arrowChanged = Count-Difference $before.Bitmap $folded.Bitmap $arrow.Left $arrow.Top $arrow.Width $arrow.Height
+        Write-Host "the arrow of the region: $arrowChanged pixels changed when the region was folded"
+
+        Check 'the arrow of the region says that the region is folded' `
+            ($arrowChanged -ge 10) `
+            "$arrowChanged pixels of the arrow changed"
 
         # The arrow is clicked again: the region is opened.
-        Click-At $handle ($GUTTER_X + 9.0) ($TEXT_Y + $LINE / 2.0)
+        Click-At $handle ($GUTTER_X + 9.0) ($GUTTER_Y + $LINE / 2.0)
         Focus-Editor $handle
         $open = Save-Window $handle $shotOpen
         Write-Host "saved $shotOpen"

@@ -36,6 +36,8 @@ const BOX_HEIGHT: f32 = 40.0;
 const LIST_TOP: f32 = 66.0;
 /// The place of the box of the replacement, from the top of the window.
 const REPLACE_TOP: f32 = BOX_TOP + BOX_HEIGHT + 8.0;
+/// The gap between the box of the text and the box of the replacement.
+const BOX_GAP: f32 = 8.0;
 /// How much lower the list is when the panel replaces as well as finds.
 const REPLACE_ROOM: f32 = 48.0;
 /// The height of one row of the list of the places.
@@ -594,6 +596,62 @@ pub fn draw_background(scene: &mut FrameScene, viewport: Rect, theme: &Palette) 
     scene.push_quad(viewport, theme.window.panel_background, viewport);
 }
 
+/// How much room the boxes of the search take in the side bar.
+///
+/// The box the text is looked for in is always there; the box the replacement
+/// is written in is there when the panel replaces as well as finds.
+pub fn sidebar_boxes_height(panel: &SearchPanel) -> f32 {
+    if panel.is_replacing() {
+        BOX_HEIGHT + BOX_GAP + BOX_HEIGHT
+    } else {
+        BOX_HEIGHT
+    }
+}
+
+/// Draws the boxes of the search at the top of the side bar.
+///
+/// The search lives in the side bar when the section of the search is the one
+/// that is picked: the places that were found are rows of the side bar. The
+/// boxes are still drawn, at the top of it: a person who wants to replace
+/// something has to see the box the replacement is written in.
+pub fn draw_sidebar_boxes(
+    scene: &mut FrameScene,
+    viewport: Rect,
+    panel: &SearchPanel,
+    area: Rect,
+    measurer: &mut dyn TextMeasurer,
+    theme: &Palette,
+) {
+    let width = (area.size.width - 16.0).max(1.0);
+    let left = area.origin.x + 8.0;
+    draw_box(
+        scene,
+        viewport,
+        Rect::new(left, area.origin.y, width, BOX_HEIGHT),
+        BoxText {
+            label: &panel.field().title(),
+            text: panel.needle(),
+            focused: panel.focus() == SearchFocus::Input,
+        },
+        measurer,
+        theme,
+    );
+    if panel.is_replacing() {
+        draw_box(
+            scene,
+            viewport,
+            Rect::new(left, area.origin.y + BOX_HEIGHT + BOX_GAP, width, BOX_HEIGHT),
+            BoxText {
+                label: &panel.replace_field().title(),
+                text: panel.replacement(),
+                focused: panel.focus() == SearchFocus::Replace,
+            },
+            measurer,
+            theme,
+        );
+    }
+}
+
 /// What is written in one of the boxes of the panel.
 struct BoxText<'a> {
     /// The name of the box.
@@ -612,15 +670,14 @@ struct BoxText<'a> {
 fn draw_box(
     scene: &mut FrameScene,
     viewport: Rect,
-    top: f32,
-    width: f32,
+    box_: Rect,
     box_text: BoxText<'_>,
     measurer: &mut dyn TextMeasurer,
     theme: &Palette,
 ) {
     let label = box_text.label;
     let text = box_text.text;
-    let box_ = Rect::new(BOX_LEFT, top, width, BOX_HEIGHT);
+    let box_ = Rect::new(box_.origin.x, box_.origin.y, box_.size.width, BOX_HEIGHT);
     scene.push_quad(box_, theme.window.list_background, viewport);
     scene.push_quad(
         Rect::new(box_.origin.x, box_.origin.y, box_.size.width, 1.0),
@@ -785,8 +842,7 @@ pub fn draw_panel(
     draw_box(
         scene,
         viewport,
-        BOX_TOP,
-        width,
+        Rect::new(BOX_LEFT, BOX_TOP, width, BOX_HEIGHT),
         BoxText {
             label: &panel.field().title(),
             text: panel.needle(),
@@ -829,8 +885,7 @@ pub fn draw_panel(
         draw_box(
             scene,
             viewport,
-            REPLACE_TOP,
-            width,
+            Rect::new(BOX_LEFT, REPLACE_TOP, width, BOX_HEIGHT),
             BoxText {
                 label: &panel.replace_field().title(),
                 text: panel.replacement(),
@@ -844,8 +899,12 @@ pub fn draw_panel(
         draw_box(
             scene,
             viewport,
-            REPLACE_TOP + if panel.is_replacing() { REPLACE_ROOM } else { 0.0 },
-            width,
+            Rect::new(
+                BOX_LEFT,
+                REPLACE_TOP + if panel.is_replacing() { REPLACE_ROOM } else { 0.0 },
+                width,
+                BOX_HEIGHT,
+            ),
             BoxText {
                 label: "路径（逗号分隔，! 排除）",
                 text: panel.path.text(),
@@ -1027,6 +1086,46 @@ mod tests {
         assert_eq!(panel.needle(), "needle");
         assert_eq!(panel.replacement(), "");
         assert_eq!(panel.replace_field().title(), "替换");
+    }
+
+    #[test]
+    fn the_boxes_of_the_search_are_drawn_at_the_top_of_the_side_bar() {
+        use codeweaver_render::TextShaper;
+        use crate::editor_view::ShaperMeasurer;
+
+        let mut panel = SearchPanel::with_replace(vec![PathBuf::from("C:\\project")], "needle");
+        // The replacement is written in the second box.
+        panel.handle_key(&named(NamedKey::Tab), None, false, false);
+        panel.handle_key(&named(NamedKey::Tab), None, false, false);
+        panel.type_text("other");
+        assert_eq!(panel.replacement(), "other");
+
+        let mut scene = FrameScene::default();
+        let mut shaper = TextShaper::new();
+        let mut measurer = ShaperMeasurer::new(&mut shaper, TextFamily::SansSerif);
+        let theme = crate::theme::builtin::registry().default_theme().palette;
+        let area = Rect::new(48.0, 58.0, 220.0, 600.0);
+        let viewport = Rect::new(0.0, 0.0, 1280.0, 800.0);
+        draw_sidebar_boxes(&mut scene, viewport, &panel, area, &mut measurer, &theme);
+
+        // The ground of the box of the text is at the top of the side bar.
+        assert!(
+            scene.quads
+                .iter()
+                .any(|quad| quad.bounds.origin.y == area.origin.y
+                    && quad.bounds.size.height == BOX_HEIGHT),
+            "the box stands at the top of the side bar"
+        );
+        // The text that is looked for, and the text that replaces it, are
+        // both written down.
+        assert!(
+            scene.glyph_runs.iter().any(|run| run.text.contains("needle")),
+            "the text that is looked for is written in the box"
+        );
+        assert!(
+            scene.glyph_runs.iter().any(|run| run.text.contains("other")),
+            "the text that replaces it is written in the other box"
+        );
     }
 
     #[test]

@@ -13,6 +13,13 @@
 //! * `--die` — the host exits before it says anything;
 //! * `--bad-line` — the host writes a line that is not a message first;
 //! * `--fail-activate` — the host cannot load an extension, and says so;
+//! * `--fail-deactivate` — the host cannot stop an extension, and says so;
+//! * `--no-deactivate` — the host does not know the method at all, the way
+//!   an older host does not;
+//! * `--slow-shutdown` — the host takes its time before it answers the
+//!   order to stop;
+//! * `--marker <file>` — the host writes that file when it is asked to stop,
+//!   so that a check can see that it was still alive;
 //! * `--ask-editor` — the host **asks the editor** for the roots of the
 //!   workspace before it answers a command, the way a real host does when an
 //!   extension asks for them.
@@ -28,6 +35,10 @@ pub fn run() {
     if arguments.iter().any(|argument| argument == "--die") {
         return;
     }
+    let fails_activate = arguments.iter().any(|argument| argument == "--fail-activate");
+    let fails_deactivate = arguments.iter().any(|argument| argument == "--fail-deactivate");
+    let no_deactivate = arguments.iter().any(|argument| argument == "--no-deactivate");
+    let slow_shutdown = arguments.iter().any(|argument| argument == "--slow-shutdown");
     let say = |message: Value| {
         let mut out = std::io::stdout();
         let _ = writeln!(out, "{message}");
@@ -121,7 +132,7 @@ pub fn run() {
                     .and_then(|params| params.get("id"))
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                if arguments.iter().any(|argument| argument == "--fail-activate") {
+                if fails_activate {
                     json!({
                         "jsonrpc": "2.0",
                         "id": id,
@@ -132,6 +143,39 @@ pub fn run() {
                         "jsonrpc": "2.0",
                         "id": id,
                         "result": { "ok": true, "extension": extension, "commands": [] },
+                    })
+                }
+            }
+            "deactivate" => {
+                // The host lets go of the extension: it is what the editor
+                // waits for before it stops the host.
+                let extension = message
+                    .get("params")
+                    .and_then(|params| params.get("id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if no_deactivate {
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32601, "message": "no such method: deactivate" },
+                    })
+                } else if fails_deactivate {
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32000, "message": "the extension could not be stopped" },
+                    })
+                } else {
+                    say(json!({
+                        "jsonrpc": "2.0",
+                        "method": "log",
+                        "params": { "level": "info", "message": format!("deactivated {extension}") },
+                    }));
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": { "ok": true, "deactivated": extension },
                     })
                 }
             }
@@ -162,6 +206,17 @@ pub fn run() {
                 })
             }
             "shutdown" => {
+                // The host takes its time before it answers: this is the way
+                // a check sees that the editor **waits** for the answer
+                // instead of killing the host in the middle of its work.
+                if slow_shutdown {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                if let Some(index) = arguments.iter().position(|argument| argument == "--marker")
+                    && let Some(path) = arguments.get(index + 1)
+                {
+                    let _ = std::fs::write(path, "the host was asked to stop");
+                }
                 say(json!({ "jsonrpc": "2.0", "id": id, "result": { "ok": true } }));
                 return;
             }

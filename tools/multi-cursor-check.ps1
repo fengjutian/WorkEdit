@@ -26,6 +26,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+# The places of the parts of the window are read from the editor itself: the
+# editor writes its layout into a file, and the check reads the numbers from
+# there. A number that is written down twice is a number that goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -132,14 +136,12 @@ $VK_ESCAPE = 0x1B
 # the check.
 $SELECTION_RGB = @(51, 84, 140)  # the selected text, editor.selectionBackground
 
-# The places of the parts of the window, in the pixels of the window.
+# The places of the parts of the window are not written down here: the editor
+# says where the text of the document is, and the check reads it out of the
+# layout file once the editor is on the screen.
 #
-# The bar of the activities (48), the side bar (220), the gap (16) and the
-# line numbers (56) are before the text; the strip of tabs (34) and the row
-# that says where the file is (24) are above it.
-$TEXT_LEFT = 340.0
-$TEXT_TOP = 58.0
-$LINE_HEIGHT = 22.0
+# The width of the area that is looked at is the one of the check: it is wide
+# enough for the words of the file.
 $LINE_WIDTH = 400.0
 
 if (-not (Test-Path $exe)) {
@@ -166,6 +168,10 @@ Copy-Item $exe $runExe -Force
 Write-Output "the editor runs from $runExe"
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+# The file the editor writes its layout into. The layout of this run is the
+# one that counts, so the file of the run before is thrown away.
+$layoutFile = New-LayoutFile (Join-Path $logs 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 
 # The files of the check: the word "alpha" is in the first line and in the
 # third one, so the word cursor has somewhere to go.
@@ -375,6 +381,14 @@ try {
 
     $editor = Start-Editor @($source)
     $handle = $editor.Handle
+    # The editor says where the text of the document is. The layout file is
+    # written when the window is on the screen, so waiting for it is also
+    # the wait for the editor to be ready.
+    $places = Get-Places (Get-WindowLayout $layoutFile)
+    $TEXT_LEFT = $places.TextLeft
+    $TEXT_TOP = $places.TextTop
+    $LINE_HEIGHT = $places.LineHeight
+    Write-Host "the places of the window: the text at $TEXT_LEFT,$TEXT_TOP, a line is $LINE_HEIGHT high"
     try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
         Focus-Editor $handle

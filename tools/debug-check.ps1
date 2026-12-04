@@ -44,6 +44,13 @@ $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $adapter = Join-Path $root 'target\debug\fake-dap-adapter.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -165,33 +172,44 @@ $FRAME_RGB = @(209, 219, 237)       # the text of a frame of the stack, codeweav
 $MARKER_RGB = @(77, 148, 245)       # the mark of the frame that is picked, focusBorder
 $STRING_RGB = @(173, 209, 107)      # the text inside quotes, the string of the theme
 
-# The places of the panel, in the pixels of the window.
+# The places of the panel of the debugger and of the breakpoint in the
+# margin, in the pixels of the window.
 #
-# The panel is at the bottom of the window, under the text of the document,
-# and the breakpoint is in the margin of the text, on the left.
+# None of these numbers is written down by hand. The places of the window
+# are the ones the editor writes into its layout file, and the places inside
+# the panel of the debugger come from the constants of the editor.
 #
-# The panel is 220 pixels high and the window is 750: the panel starts at
-# 530. Its title is at 538, the headings of the two columns are at 562, and
-# the first row of them is at 580. The column of the stack is on the left:
-# the mark of the frame that is picked is at 12, and the text of the frames
-# is at 24. The column of the variables is at 328.
+# The panel of the debugger is at the bottom of the window, over the status
+# bar. It is as high as the editor says: DEBUG_PANEL_HEIGHT, which is the
+# room of the bottom panel without the strip of its tabs
+# (crates/platform/src/services/debug.rs, line 28, and
+# crates/platform/src/lib.rs, line 6489). Its top is the height of the
+# window less the status bar less its own height (the rectangle of the
+# panel, crates/platform/src/services/debug.rs, lines 1089 to 1094).
 #
-# The adapter answers with three frames and two variables, so what the
-# adapter said starts under the taller of the two columns, at 634.
-$PANEL_HEIGHT = 220
-$BREAKPOINT_X = 224
-$BREAKPOINT_Y = 84
-$MARKER_X = 12
-$FRAME_X = 24
-$FRAME_Y = 580
-$VARIABLE_X = 328
-$VARIABLE_Y = 580
-$OUTPUT_Y = 634
+# Inside the panel: the first row of the two columns is ROW_TOP below the
+# top of the panel, and a row is ROW_HEIGHT high (the same file, lines 36 and
+# 30). The mark of the frame that is picked stands in the column of the
+# stack, STACK_LEFT from the left of the window (line 38), and the text of a
+# frame is twelve pixels to the right of it (line 1165). The column of the
+# variables is VARIABLE_LEFT from the left (line 42), on the same rows as the
+# stack (line 1249).
+#
+# What the adapter said is under the two columns, under the taller of them
+# (crates/platform/src/services/debug.rs, line 1287). The adapter of the check
+# answers with three frames and two variables
+# (crates/dap/src/bin/fake-dap-adapter.rs, lines 149 to 153), so the columns
+# are three rows high.
+$DEBUG_PANEL_HEIGHT = 220  # crates/platform/src/services/debug.rs, line 28
+$ROW_HEIGHT = 18            # crates/platform/src/services/debug.rs, line 30
+$ROW_TOP = 50               # crates/platform/src/services/debug.rs, line 36
+$STACK_LEFT = 12            # crates/platform/src/services/debug.rs, line 38
+$FRAME_TEXT_LEFT = 12       # the text of a frame: debug.rs, line 1165
+$VARIABLE_LEFT = 328        # crates/platform/src/services/debug.rs, line 42
+$OUTPUT_LEFT = 12           # what the adapter said: debug.rs, line 1295
+$OUTPUT_ROWS = 3            # three frames: fake-dap-adapter.rs, line 149
 
-# The first row of the text of the document, where the string of the file of
-# the frame is drawn.
-$BODY_X = 340
-$BODY_Y = 58
+# The width of the block of the text of the document that is looked at.
 $BODY_WIDTH = 540
 
 # The flags of the mouse of Windows.
@@ -507,7 +525,40 @@ try {
 
         $breakpointShot = Save-Window $handle $shotBreakpoint
         Write-Host "saved $shotBreakpoint"
-        $dot = Count-In $breakpointShot (To-Screen $BREAKPOINT_X) (To-Screen $BREAKPOINT_Y) (To-Screen 20) (To-Screen 20) $BREAKPOINT_RGB 14
+
+        # The places of the parts of the window are the ones the editor says
+        # they are. The layout file is written when the window changes, and
+        # the window is resized before it is looked at, so the layout that is
+        # read is the one of the window that is on the screen now.
+        $layout = Get-LayoutOf $layoutFile ($breakpointShot.Height / $script:Scale)
+        $places = Get-Places $layout
+        Write-Host "the text of the document starts at $($places.TextLeft),$($places.TextTop)"
+
+        # The panel of the debugger is over the status bar, at the bottom of
+        # the window.
+        $panelTop = $places.ClientHeight - $places.StatusBarHeight - $DEBUG_PANEL_HEIGHT
+        # The first row of the two columns of the panel.
+        $frameRowY = $panelTop + $ROW_TOP
+        # The mark of the frame that is picked, and the text of the frames.
+        $markerX = $STACK_LEFT
+        $frameX = $STACK_LEFT + $FRAME_TEXT_LEFT
+        # The column of the variables stands on the same rows as the stack.
+        $variableX = $VARIABLE_LEFT
+        $variableY = $frameRowY
+        # What the adapter said is under the two columns.
+        $outputY = $panelTop + $ROW_TOP + $OUTPUT_ROWS * $ROW_HEIGHT
+        # The breakpoint is in the margin of the text: it is drawn four pixels
+        # to the right of the line numbers and six pixels below the line it
+        # is on (crates/platform/src/lib.rs, line 14259). It is on the line of
+        # the caret, and the caret is at the start of the file when the file
+        # is opened, so it is on the first line of it.
+        $breakpointX = $places.GutterLeft + 4
+        $breakpointY = $places.TextTop + 6
+        # The text of the document starts where the editor says it starts.
+        $bodyX = $places.TextLeft
+        $bodyY = $places.TextTop
+
+        $dot = Count-In $breakpointShot (To-Screen $breakpointX) (To-Screen $breakpointY) (To-Screen 20) (To-Screen 20) $BREAKPOINT_RGB 14
         Write-Host "pixels of the breakpoint in the margin: $dot"
         Check 'the breakpoint is drawn in the margin' ($dot -gt 10) "$dot pixels of the breakpoint"
 
@@ -524,8 +575,8 @@ try {
 
         $conditionalShot = Save-Window $handle $shotConditional
         Write-Host "saved $shotConditional"
-        $amber = Count-In $conditionalShot (To-Screen $BREAKPOINT_X) (To-Screen $BREAKPOINT_Y) (To-Screen 20) (To-Screen 20) $CONDITIONAL_RGB 14
-        $red = Count-In $conditionalShot (To-Screen $BREAKPOINT_X) (To-Screen $BREAKPOINT_Y) (To-Screen 20) (To-Screen 20) $BREAKPOINT_RGB 14
+        $amber = Count-In $conditionalShot (To-Screen $breakpointX) (To-Screen $breakpointY) (To-Screen 20) (To-Screen 20) $CONDITIONAL_RGB 14
+        $red = Count-In $conditionalShot (To-Screen $breakpointX) (To-Screen $breakpointY) (To-Screen 20) (To-Screen 20) $BREAKPOINT_RGB 14
         Write-Host "pixels of the breakpoint with a condition: $amber of the other colour, $red of the plain one"
         Check 'a breakpoint with a condition is drawn in another colour' ($amber -gt 10 -and $red -lt 10) `
             "$amber pixels of the conditional breakpoint, $red pixels of the plain one"
@@ -537,8 +588,8 @@ try {
 
         $movedShot = Save-Window $handle $shotMoved
         Write-Host "saved $shotMoved"
-        $below = Count-In $movedShot (To-Screen $BREAKPOINT_X) (To-Screen ($BREAKPOINT_Y + 22)) (To-Screen 20) (To-Screen 20) $CONDITIONAL_RGB 14
-        $above = Count-In $movedShot (To-Screen $BREAKPOINT_X) (To-Screen $BREAKPOINT_Y) (To-Screen 20) (To-Screen 20) $CONDITIONAL_RGB 14
+        $below = Count-In $movedShot (To-Screen $breakpointX) (To-Screen ($breakpointY + $places.LineHeight)) (To-Screen 20) (To-Screen 20) $CONDITIONAL_RGB 14
+        $above = Count-In $movedShot (To-Screen $breakpointX) (To-Screen $breakpointY) (To-Screen 20) (To-Screen 20) $CONDITIONAL_RGB 14
         Write-Host "pixels of the breakpoint: $below on the line below, $above on the line above"
         Check 'the breakpoint follows the text above it' ($below -gt 10 -and $above -lt 10) "$below pixels below, $above pixels above"
 
@@ -549,7 +600,7 @@ try {
 
         $undoneShot = Save-Window $handle $shotUndone
         Write-Host "saved $shotUndone"
-        $back = Count-In $undoneShot (To-Screen $BREAKPOINT_X) (To-Screen $BREAKPOINT_Y) (To-Screen 20) (To-Screen 20) $CONDITIONAL_RGB 14
+        $back = Count-In $undoneShot (To-Screen $breakpointX) (To-Screen $breakpointY) (To-Screen 20) (To-Screen 20) $CONDITIONAL_RGB 14
         Write-Host "pixels of the breakpoint after the undo: $back"
         Check 'the breakpoint goes back with the undo' ($back -gt 10) "$back pixels of the breakpoint"
 
@@ -563,8 +614,8 @@ try {
         for ($attempt = 1; $attempt -le 6; $attempt++) {
             Start-Sleep -Seconds 3
             $shot = Save-Window $handle $shotStopped
-            $variables = Count-In $shot (To-Screen $VARIABLE_X) (To-Screen $VARIABLE_Y) (To-Screen 500) (To-Screen 20) $VARIABLE_RGB 14
-            $said = Count-In $shot (To-Screen 12) (To-Screen $OUTPUT_Y) (To-Screen 500) (To-Screen 100) $OUTPUT_RGB 14
+            $variables = Count-In $shot (To-Screen $variableX) (To-Screen $variableY) (To-Screen 500) (To-Screen 20) $VARIABLE_RGB 14
+            $said = Count-In $shot (To-Screen $OUTPUT_LEFT) (To-Screen $outputY) (To-Screen 500) (To-Screen 100) $OUTPUT_RGB 14
             Write-Host "attempt ${attempt}: $variables pixels of variables, $said pixels of what the adapter said"
             if ($variables -gt 20) {
                 $stoppedShot = $shot
@@ -574,7 +625,7 @@ try {
         }
         Check 'the variables of the frame are in the panel' ($variables -gt 20) "$variables pixels of the variables"
 
-        $ground = Count-In $stoppedShot 0 ([int]($stoppedShot.Height - (To-Screen $PANEL_HEIGHT))) $stoppedShot.Width (To-Screen $PANEL_HEIGHT) $GROUND_RGB 4
+        $ground = Count-In $stoppedShot 0 (To-Screen $panelTop) $stoppedShot.Width (To-Screen $DEBUG_PANEL_HEIGHT) $GROUND_RGB 4
         Write-Host "pixels of the ground of the panel: $ground"
         Check 'the panel of the debugger is at the bottom' ($ground -gt 5000) "$ground pixels of the ground"
 
@@ -582,39 +633,39 @@ try {
 
         # The stack of the program is in the panel, and the frame that is
         # picked is marked.
-        $stack = Count-In $stoppedShot (To-Screen $FRAME_X) (To-Screen $FRAME_Y) (To-Screen 280) (To-Screen 40) $FRAME_RGB 14
+        $stack = Count-In $stoppedShot (To-Screen $frameX) (To-Screen $frameRowY) (To-Screen 280) (To-Screen 40) $FRAME_RGB 14
         Write-Host "pixels of the frames of the stack: $stack"
         Check 'the stack of the program is in the panel' ($stack -gt 20) "$stack pixels of the frames"
 
-        $marked = Count-In $stoppedShot (To-Screen $MARKER_X) (To-Screen $FRAME_Y) (To-Screen 6) (To-Screen 18) $MARKER_RGB 14
+        $marked = Count-In $stoppedShot (To-Screen $markerX) (To-Screen $frameRowY) (To-Screen 6) (To-Screen 18) $MARKER_RGB 14
         Write-Host "pixels of the mark of the frame that is picked: $marked"
         Check 'the frame that is picked is marked' ($marked -gt 5) "$marked pixels of the mark"
 
         # A click on the second frame of the stack picks that frame: the
         # mark moves to the frame that was clicked on.
         $previous = Focus-Editor $handle
-        Click-At $handle 40 ($FRAME_Y + 18)
+        Click-At $handle 40 ($frameRowY + $ROW_HEIGHT)
         Start-Sleep -Seconds 2
 
         $pickedShot = Save-Window $handle $shotPicked
         Write-Host "saved $shotPicked"
-        $markedSecond = Count-In $pickedShot (To-Screen $MARKER_X) (To-Screen ($FRAME_Y + 18)) (To-Screen 6) (To-Screen 18) $MARKER_RGB 14
-        $markedFirst = Count-In $pickedShot (To-Screen $MARKER_X) (To-Screen $FRAME_Y) (To-Screen 6) (To-Screen 18) $MARKER_RGB 14
+        $markedSecond = Count-In $pickedShot (To-Screen $markerX) (To-Screen ($frameRowY + $ROW_HEIGHT)) (To-Screen 6) (To-Screen 18) $MARKER_RGB 14
+        $markedFirst = Count-In $pickedShot (To-Screen $markerX) (To-Screen $frameRowY) (To-Screen 6) (To-Screen 18) $MARKER_RGB 14
         Write-Host "pixels of the mark: $markedFirst on the first frame, $markedSecond on the second one"
         Check 'a click picks the frame that was clicked on' ($markedSecond -gt 5 -and $markedFirst -lt 5) `
             "$markedSecond pixels on the second frame, $markedFirst on the first one"
 
         # A double click on the frame takes the person to the place of that
         # frame in the code: the file of the frame is opened.
-        $before = Count-In $pickedShot (To-Screen $BODY_X) (To-Screen $BODY_Y) (To-Screen $BODY_WIDTH) (To-Screen 22) $STRING_RGB 16
+        $before = Count-In $pickedShot (To-Screen $bodyX) (To-Screen $bodyY) (To-Screen $BODY_WIDTH) (To-Screen $places.LineHeight) $STRING_RGB 16
         Write-Host "pixels of the string of the file that is on the screen: $before"
         $previous = Focus-Editor $handle
-        Double-Click-At $handle 40 ($FRAME_Y + 18)
+        Double-Click-At $handle 40 ($frameRowY + $ROW_HEIGHT)
         Start-Sleep -Seconds 3
 
         $jumpedShot = Save-Window $handle $shotJumped
         Write-Host "saved $shotJumped"
-        $after = Count-In $jumpedShot (To-Screen $BODY_X) (To-Screen $BODY_Y) (To-Screen $BODY_WIDTH) (To-Screen 22) $STRING_RGB 16
+        $after = Count-In $jumpedShot (To-Screen $bodyX) (To-Screen $bodyY) (To-Screen $BODY_WIDTH) (To-Screen $places.LineHeight) $STRING_RGB 16
         Write-Host "pixels of the string of the file that is on the screen: $before before, $after after the double click"
         Check 'a double click opens the file of the frame' ($after -gt 15 -and $before -lt 15) `
             "$after pixels of the string after, $before before"
@@ -627,7 +678,7 @@ try {
 
         $steppedShot = Save-Window $handle $shotStepped
         Write-Host "saved $shotStepped"
-        $stepped = Count-In $steppedShot (To-Screen $VARIABLE_X) (To-Screen $VARIABLE_Y) (To-Screen 500) (To-Screen 20) $VARIABLE_RGB 14
+        $stepped = Count-In $steppedShot (To-Screen $variableX) (To-Screen $variableY) (To-Screen 500) (To-Screen 20) $VARIABLE_RGB 14
         Write-Host "pixels of the variables after the step: $stepped"
         Check 'the program stops again after a step' ($stepped -gt 20) "$stepped pixels of the variables"
 
@@ -643,7 +694,7 @@ try {
 
         $evaluatedShot = Save-Window $handle $shotEvaluated
         Write-Host "saved $shotEvaluated"
-        $evaluated = Count-In $evaluatedShot (To-Screen 12) (To-Screen $OUTPUT_Y) (To-Screen 500) (To-Screen 100) $OUTPUT_RGB 14
+        $evaluated = Count-In $evaluatedShot (To-Screen $OUTPUT_LEFT) (To-Screen $outputY) (To-Screen 500) (To-Screen 100) $OUTPUT_RGB 14
         Write-Host "pixels of what the panel says: $said before, $evaluated after"
         Check 'the worth of the expression is in the panel' ($evaluated -gt $said) `
             "$evaluated pixels after, $said before"

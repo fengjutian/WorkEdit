@@ -154,3 +154,39 @@ fn a_line_that_is_not_a_message_is_reported() {
     );
     client.shutdown();
 }
+
+/// A file the fake host writes when it is asked to stop.
+///
+/// It is written **in the crate's own folder**: the temporary folder of the
+/// machine is not writable by a binary that was built here.
+fn a_marker() -> std::path::PathBuf {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-scratch");
+    std::fs::create_dir_all(&folder).expect("the folder is there");
+    folder.join(format!(
+        "the-host-was-asked-to-stop-{}.txt",
+        std::process::id()
+    ))
+}
+
+#[test]
+fn the_host_is_given_the_chance_to_answer_before_it_is_killed() {
+    // The editor used to kill the host a moment after asking it to stop: a
+    // host that was still letting go of something was killed in the middle
+    // of it.
+    let marker = a_marker();
+    let _ = std::fs::remove_file(&marker);
+    let client = Client::start(
+        HOST,
+        &[
+            "--slow-shutdown".to_owned(),
+            "--marker".to_owned(),
+            marker.display().to_string(),
+        ],
+    )
+    .expect("the fake host starts");
+    client.shutdown();
+    assert!(
+        marker.exists(),
+        "the host was still alive when it was asked to stop"
+    );
+}

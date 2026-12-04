@@ -286,3 +286,75 @@ fn a_host_that_is_gone_is_seen() {
         "the host is gone"
     );
 }
+
+/// Loads an extension, so that the host has one to stop.
+fn an_extension_is_loaded(session: &mut HostSession) {
+    let extension = LoadedExtension::new("one", "C:/ext/one", "./main.js");
+    session
+        .run_command("one.go", &extension)
+        .expect("the command is asked for");
+    wait_for(session, |events| {
+        answered(events, &Subject::Activate("one".to_owned())).is_some()
+    });
+}
+
+#[test]
+fn an_extension_that_is_loaded_is_stopped_before_the_host_is_stopped() {
+    // An extension may hold a process of its own: only the host can let go
+    // of it, so the editor asks for the stopping first.
+    let mut session = a_session(&[], &[]);
+    an_extension_is_loaded(&mut session);
+
+    let outcomes = session.shutdown();
+    assert_eq!(outcomes.len(), 1, "the extension was asked to stop");
+    let outcome = &outcomes[0];
+    assert_eq!(outcome.id, "one", "the extension that was loaded");
+    assert_eq!(outcome.error, None, "the extension stopped: {outcome:?}");
+}
+
+#[test]
+fn an_extension_that_cannot_stop_says_why() {
+    // The host answers that it could not stop the extension: the editor has
+    // to say that out loud, because the extension may still be holding
+    // something.
+    let mut session = a_session(&["--fail-deactivate".to_owned()], &[]);
+    an_extension_is_loaded(&mut session);
+
+    let outcomes = session.shutdown();
+    assert_eq!(outcomes.len(), 1, "the extension was asked to stop");
+    let error = outcomes[0]
+        .error
+        .clone()
+        .expect("the extension did not stop");
+    assert!(error.contains("could not be stopped"), "got {error}");
+}
+
+#[test]
+fn a_host_that_does_not_know_the_stopping_is_told_so() {
+    // An older host does not know the method: the editor does not wait for
+    // an answer that will never come, and it says that the extension was
+    // not stopped.
+    let mut session = a_session(&["--no-deactivate".to_owned()], &[]);
+    an_extension_is_loaded(&mut session);
+
+    let outcomes = session.shutdown();
+    assert_eq!(outcomes.len(), 1, "the extension was asked to stop");
+    let error = outcomes[0]
+        .error
+        .clone()
+        .expect("the extension did not stop");
+    assert!(error.contains("no such method"), "got {error}");
+}
+
+#[test]
+fn an_extension_that_was_never_loaded_is_not_stopped() {
+    // Nothing was loaded, so there is nothing to stop: the host is asked to
+    // stop, and nothing else.
+    let mut session = a_session(&[], &[]);
+    wait_for(&mut session, |events| {
+        answered(events, &Subject::Handshake).is_some()
+    });
+
+    let outcomes = session.shutdown();
+    assert!(outcomes.is_empty(), "nothing was loaded: {outcomes:?}");
+}

@@ -24,7 +24,7 @@ pub const HEIGHT: f32 = 24.0;
 /// person is, the text is what they are working on.
 const FONT_SIZE: f32 = 12.0;
 /// The space on the left of the path.
-const PADDING: f32 = 12.0;
+pub const PADDING: f32 = 12.0;
 /// The space between two pieces of the path.
 const GAP: f32 = 10.0;
 /// The text between two pieces.

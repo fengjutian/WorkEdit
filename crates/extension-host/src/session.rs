@@ -18,6 +18,10 @@
 //!   host's business — only it knows which file to load — so the editor asks
 //!   for it and waits for the answer. A command that waits for an extension
 //!   that never comes is told why, instead of waiting for ever.
+//! * **An extension is stopped before the host is.** An extension may hold a
+//!   process of its own and a file of its own; only the host can let go of
+//!   them, so the editor asks for the stopping first and waits for the
+//!   answer. The host that runs the extensions is stopped afterwards.
 //! * **The host may ask the editor something.** The conversation goes both
 //!   ways: the host asks for the roots of the workspace, for the text of a
 //!   file, and the editor answers — the answer carries the number of the
@@ -28,11 +32,20 @@
 //!   nonsense is a host the person has to fix.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::protocol::{self, ExtensionSpec, Message};
 use crate::{Client, HostError};
+
+/// How long the whole goodbye is given: the extensions are deactivated and
+/// the host is stopped inside this time.
+///
+/// A host that does not answer is a host that is not there any more: the
+/// editor must not wait for it, and it must not kill it before the
+/// extensions had their chance to let go of what they hold.
+const GOODBYE_TIMEOUT: Duration = Duration::from_millis(1200);
 
 /// The extension a command belongs to: what the host needs to load it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,8 +76,19 @@ pub enum Subject {
     Handshake,
     /// Loading an extension, named by its id.
     Activate(String),
+    /// Stopping an extension, named by its id.
+    Deactivate(String),
     /// Running a command, named by its id.
     Command(String),
+}
+
+/// What happened to one extension when the host was stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deactivation {
+    /// The id of the extension.
+    pub id: String,
+    /// Why it could not be stopped, when it could not.
+    pub error: Option<String>,
 }
 
 /// What the host said.
@@ -107,11 +131,15 @@ pub struct HostSession {
     client: Client,
     /// The requests that are waiting for an answer.
     waiting: BTreeMap<u64, Subject>,
-    /// The extensions the host has loaded.
-    activated: BTreeSet<String>,
+    /// The extensions the host has loaded, with the place they came from.
+    ///
+    /// The folder and the program are kept because the extension has to be
+    /// **stopped** the same way it was loaded: the host needs to know which
+    /// module it has to let go of.
+    activated: BTreeMap<String, LoadedExtension>,
     /// The extensions the host is loading right now, and the request that
     /// asks for it.
-    activating: BTreeMap<String, u64>,
+    activating: BTreeMap<String, (u64, LoadedExtension)>,
     /// The commands that wait for their extension to be loaded.
     queued: BTreeMap<String, Vec<String>>,
 }
@@ -138,7 +166,7 @@ impl HostSession {
         Ok(HostSession {
             client,
             waiting,
-            activated: BTreeSet::new(),
+            activated: BTreeMap::new(),
             activating: BTreeMap::new(),
             queued: BTreeMap::new(),
         })
@@ -161,7 +189,7 @@ impl HostSession {
         command: &str,
         extension: &LoadedExtension,
     ) -> Result<(), String> {
-        if self.activated.contains(&extension.id) {
+        if self.activated.contains_key(&extension.id) {
             self.send_execute(command)?;
             return Ok(());
         }
@@ -180,7 +208,8 @@ impl HostSession {
                 protocol::activate_params(&extension.id, &extension.folder, &extension.main),
             )
             .map_err(|error| format!("扩展 {} 加载不了：{error}", extension.id))?;
-        self.activating.insert(extension.id.clone(), id);
+        self.activating
+            .insert(extension.id.clone(), (id, extension.clone()));
         self.waiting.insert(id, Subject::Activate(extension.id.clone()));
         self.queued
             .entry(extension.id.clone())
@@ -196,7 +225,8 @@ impl HostSession {
     /// rows in the view. Loading an extension that is loaded already is not a
     /// mistake: the host is not asked twice.
     pub fn load(&mut self, extension: &LoadedExtension) -> Result<(), String> {
-        if self.activated.contains(&extension.id) || self.activating.contains_key(&extension.id) {
+        if self.activated.contains_key(&extension.id) || self.activating.contains_key(&extension.id)
+        {
             return Ok(());
         }
         let id = self
@@ -206,7 +236,8 @@ impl HostSession {
                 protocol::activate_params(&extension.id, &extension.folder, &extension.main),
             )
             .map_err(|error| format!("扩展 {} 加载不了：{error}", extension.id))?;
-        self.activating.insert(extension.id.clone(), id);
+        self.activating
+            .insert(extension.id.clone(), (id, extension.clone()));
         self.waiting.insert(id, Subject::Activate(extension.id.clone()));
         Ok(())
     }
@@ -243,9 +274,11 @@ impl HostSession {
                         .error
                         .map(|error| format!("{}（{}）", error.message, error.code));
                     if let Subject::Activate(extension) = &subject {
-                        self.activating.remove(extension);
-                        if error.is_none() {
-                            self.activated.insert(extension.clone());
+                        let loaded = self.activating.remove(extension);
+                        if error.is_none()
+                            && let Some((_, loaded)) = loaded
+                        {
+                            self.activated.insert(extension.clone(), loaded);
                         }
                     }
                     events.push(HostEvent::Answer {
@@ -322,9 +355,81 @@ impl HostSession {
         }
     }
 
-    /// Asks the host to stop.
-    pub fn shutdown(self) {
-        self.client.shutdown();
+    /// Asks the host to stop, and the extensions that are loaded to stop with
+    /// it.
+    ///
+    /// An extension that is loaded is asked to **deactivate** first: it may
+    /// have a process of its own to stop and a file of its own to close, and
+    /// only the host can do that. The host is stopped afterwards, so that the
+    /// extension had its chance before the host that runs it was gone.
+    ///
+    /// The wait is **bounded**: a host that does not answer is a host that is
+    /// not there any more, and the editor must not wait for it for ever.
+    ///
+    /// What happened to each extension is given back: an extension that was
+    /// not stopped may still be holding something, and that has to be said
+    /// out loud.
+    pub fn shutdown(mut self) -> Vec<Deactivation> {
+        let deadline = Instant::now() + GOODBYE_TIMEOUT;
+        let mut pending: BTreeSet<String> = BTreeSet::new();
+        // The extensions that are loaded, and the ones that are being loaded
+        // right now: a host that is asked to stop an extension it is still
+        // loading stops it when the loading is done.
+        let known: Vec<LoadedExtension> = self
+            .activated
+            .values()
+            .chain(self.activating.values().map(|(_, extension)| extension))
+            .cloned()
+            .collect();
+        for extension in known {
+            let Ok(id) = self.client.request(
+                protocol::DEACTIVATE,
+                protocol::deactivate_params(&extension.id, &extension.folder, &extension.main),
+            ) else {
+                continue;
+            };
+            self.waiting
+                .insert(id, Subject::Deactivate(extension.id.clone()));
+            pending.insert(extension.id.clone());
+        }
+        let mut outcomes = Vec::new();
+        while !pending.is_empty() && Instant::now() < deadline {
+            let mut gone = false;
+            for event in self.pump() {
+                match event {
+                    HostEvent::Answer {
+                        subject: Subject::Deactivate(extension),
+                        error,
+                        ..
+                    } => {
+                        pending.remove(&extension);
+                        outcomes.push(Deactivation {
+                            id: extension,
+                            error,
+                        });
+                    }
+                    HostEvent::Gone => gone = true,
+                    _ => {}
+                }
+            }
+            if gone {
+                // The host is not there any more: waiting for it would be
+                // waiting for ever.
+                break;
+            }
+            if !pending.is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // The ones that did not answer are said out loud too.
+        for extension in pending {
+            outcomes.push(Deactivation {
+                id: extension,
+                error: Some("宿主没有回答".to_owned()),
+            });
+        }
+        self.client.shutdown_before(deadline);
+        outcomes
     }
 
     /// Answers a question of the host.

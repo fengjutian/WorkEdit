@@ -299,11 +299,43 @@ WASM 组件的扩展作者用，跟这份契约**不是一回事**。
 | **发现** | 扫两个文件夹：用户的（`%APPDATA%\CodeWeaver\extensions`）和工程的（`<根>\.codeweaver\extensions`）。**先读到的那个赢**，后读到的同名扩展被跳过，并且说清楚是哪两份 | `discovery.rs` 的 `discover` |
 | **激活** | 编辑器把**开着而且有 `main`** 的扩展告诉 host（`initialize`）；跑一条命令之前，先请 host 加载这个扩展（`activate`，带着 id、文件夹、程序） | `platform` 的 `specs_of`、`loaded_of` |
 | **运行** | 编辑器请 host 跑一条命令（`executeCommand`，带着命令 id 和参数）。host 想要改编辑器的东西，就反过来问编辑器 | `protocol.rs` |
-| **停用** | ⚠️ **没有 `deactivate`，但是真的会停**：在扩展页把它**关掉**，编辑器**把 host 重启一次**，让它不再加载这个扩展——扩展的代码确实不再跑了。代价是 host 里别的扩展也跟着重启一次 | `platform` 的 `toggle_extension`、`restart_the_extension_host` |
+| **停用** | 扩展可以导出 `deactivate()`。编辑器在**关窗口**与**重启 host** 之前，先请 host 停掉每一个**加载过的**扩展（`deactivate`，带着 id、文件夹、程序），**等它回答**之后才停 host。扩展没有 `deactivate` 也行：host 会说它没有可停的东西 | `protocol.rs` 的 `DEACTIVATE`、`session.rs` 的 `shutdown` |
 | **卸载** | 把扩展的文件夹删掉。**只删用户目录里的**：工程里的扩展是使用者自己的源码，删了是惊吓，编辑器会拒绝，并且告诉他「关掉就行」 | `install.rs` 的 `uninstall` |
 
 还有一条：**没有 `main` 的扩展起不来**。它的命令会出现在命令面板里，
 但按下去会说清楚为什么跑不了，不会什么都不做。
+
+### `deactivate`：扩展自己收尾
+
+```js
+let timer = 0;
+
+export function activate(context) {
+  timer = setInterval(() => context.log("still here"), 1000);
+  context.registerCommand("one.go", async () => "ran");
+}
+
+export function deactivate() {
+  clearInterval(timer);
+}
+```
+
+编辑器**要停 host 的时候**（关窗口、或者在扩展页把某个扩展关掉导致 host 重启），
+先给每一个**加载过的**扩展发一条 `deactivate`，**等它回答**，然后才停 host。
+扩展要放下的东西——一个自己起的后台进程、一个打开着的文件——只有它自己能放。
+
+三条规矩：
+
+1. **停不下来是要说的**：`deactivate` 抛错了、或者宿主没有回答，编辑器把这件事
+   写进日志（`扩展 X 没有停下来：……`）。停不下来的扩展可能还攥着东西。
+2. **等待是有头的**：整个收尾最多等 **1.2 秒**，宿主不回答就走——不能让窗口
+   卡在一个不说话的宿主上。
+3. **没有 `deactivate` 不是错**：宿主会说它没有可停的东西（`deactivated: false`），
+   扩展照常停掉。
+
+**编辑器不等宿主回答就杀它**这件事已经没有了：以前 `shutdown` 一发出去，
+300 毫秒后进程就被杀掉，扩展连收尾的机会都没有。现在是先等回答，再关输入，
+再等它自己退出，最后才杀。
 
 ### 隔离边界
 
@@ -452,10 +484,9 @@ install_from_registry(市场地址, 扩展 id, 扩展目录, 已装的扩展, �
 | 2 | **扩展声明权限** | 清单里没有 `permissions` 字段。白名单是编辑器的边界，不是扩展的请求 |
 | 3 | **起进程** | 协议里没有这个方法 |
 | 4 | **访问网络** | 协议里没有这个方法 |
-| 5 | **优雅地停用一个跑着的扩展** | 协议里没有 `deactivate`。停用是**把 host 重启一次**（见第四节），不是扩展自己收尾 |
-| 6 | **每个扩展一个进程** | 隔离的粒度是 host。一个扩展崩了会带走同一个 host 上的别的扩展 |
-| 7 | **升级已装的扩展** | 同一个 id 再装一次会被拒（"已经装过了"）。没有更新、没有降级 |
-| 8 | **语言服务器、调试适配器** | 这两样不在 v0.1 契约里。仓库里的 `crates/zed-extension-api`（WASM/WIT）是另一套，而且**没有接进编辑器** |
+| 5 | **每个扩展一个进程** | 隔离的粒度是 host。一个扩展崩了会带走同一个 host 上的别的扩展 |
+| 6 | **升级已装的扩展** | 同一个 id 再装一次会被拒（"已经装过了"）。没有更新、没有降级 |
+| 7 | **语言服务器、调试适配器** | 这两样不在 v0.1 契约里。仓库里的 `crates/zed-extension-api`（WASM/WIT）是另一套，而且**没有接进编辑器** |
 
 ---
 

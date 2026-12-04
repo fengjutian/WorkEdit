@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::protocol::{self, Message};
+use crate::protocol::{self, Message, Response};
 
 /// How long the host is given to stop before it is killed.
 const STOP_TIMEOUT: Duration = Duration::from_millis(300);
+/// How long the host is given to answer a request of its own stopping.
+const ANSWER_TIMEOUT: Duration = Duration::from_millis(800);
 
 /// Something went wrong while talking to the host.
 #[derive(Debug, thiserror::Error)]
@@ -43,6 +45,12 @@ pub struct Client {
     stdin: Option<ChildStdin>,
     /// What the host has said, one line at a time.
     lines: Receiver<Result<String, String>>,
+    /// The messages that were read but not looked at yet.
+    ///
+    /// A message that is read while the editor waits for one particular
+    /// answer is **kept**: it is the host's own word, and the editor has not
+    /// read it yet.
+    kept: Vec<Result<Message, String>>,
     /// The number the next request gets.
     next_id: u64,
 }
@@ -83,6 +91,7 @@ impl Client {
             child,
             stdin: Some(stdin),
             lines,
+            kept: Vec::new(),
             next_id: 1,
         })
     }
@@ -132,7 +141,7 @@ impl Client {
     /// A line that is not a message is kept as an error: a host that talks
     /// nonsense has to be seen, not dropped.
     pub fn drain(&mut self) -> Vec<Result<Message, String>> {
-        let mut messages = Vec::new();
+        let mut messages = std::mem::take(&mut self.kept);
         loop {
             match self.lines.try_recv() {
                 Ok(Ok(line)) => {
@@ -151,6 +160,28 @@ impl Client {
         messages
     }
 
+    /// Waits for the answer to one request, until the deadline.
+    ///
+    /// The messages that are not the answer are **kept**: they are the
+    /// host's own words, and the editor has not read them yet.
+    ///
+    /// The wait is **bounded**: a host that does not answer is a host that is
+    /// not there any more, and the editor must not wait for it for ever.
+    pub fn wait_for_the_answer(&mut self, id: u64, deadline: Instant) -> Option<Response> {
+        loop {
+            for message in self.drain() {
+                match message {
+                    Ok(Message::Response(response)) if response.id == id => return Some(response),
+                    other => self.kept.push(other),
+                }
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Whether the host is still running.
     pub fn is_running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
@@ -160,11 +191,27 @@ impl Client {
     ///
     /// A host that does not stop is killed: a program the editor started is a
     /// program the editor is responsible for.
-    pub fn shutdown(mut self) {
-        let _ = self.request(protocol::SHUTDOWN, Value::Null);
+    pub fn shutdown(self) {
+        self.shutdown_before(Instant::now() + ANSWER_TIMEOUT);
+    }
+
+    /// Asks the host to stop, and waits for its answer until the deadline.
+    ///
+    /// The answer is **waited for**: a host that was asked to stop may still
+    /// have something to say — it may still be letting go of what it holds —
+    /// and a host that is killed before it answered did not get the chance to
+    /// finish.
+    ///
+    /// The wait is **bounded**: a host that does not answer is a host that is
+    /// not there any more, and the editor must not wait for it for ever.
+    pub fn shutdown_before(mut self, deadline: Instant) {
+        let answer = self.request(protocol::SHUTDOWN, Value::Null).ok();
         // Closing the input is the polite second half of "stop": a host
         // reading lines sees the end of its input.
         self.stdin = None;
+        if let Some(id) = answer {
+            let _ = self.wait_for_the_answer(id, deadline);
+        }
         let deadline = Instant::now() + STOP_TIMEOUT;
         while Instant::now() < deadline {
             if !self.is_running() {

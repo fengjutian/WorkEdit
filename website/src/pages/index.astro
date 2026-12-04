@@ -74,6 +74,25 @@ const repo = "https://github.com/fengjutian/WorkEdit";
       <div><p class="eyebrow">QUICK START</p><h2 id="start-title">从源码启动</h2><p>使用 Rust 1.96 或更新版本，在包含编辑器 Cargo.toml 的项目根目录运行。首次启动会编译依赖。</p></div>
       <QuickStart client:load />
     </section>
+    <section class="section" aria-labelledby="shortcuts-title">
+      <h2 id="shortcuts-title">常用操作，随手可达</h2>
+      <dl class="shortcuts">
+        <div><dt>保存当前文件</dt><dd><kbd>Ctrl</kbd> + <kbd>S</kbd></dd></div>
+        <div><dt>打开设置</dt><dd><kbd>Ctrl</kbd> + <kbd>,</kbd></dd></div>
+        <div><dt>将当前文件内容发送给 Agent</dt><dd><kbd>Ctrl</kbd> + <kbd>M</kbd></dd></div>
+        <div><dt>取消 Agent 当前轮次</dt><dd><kbd>Ctrl</kbd> + <kbd>.</kbd></dd></div>
+        <div><dt>查看函数签名提示</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd></dd></div>
+        <div><dt>打开扩展安装框</dt><dd><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>E</kbd></dd></div>
+      </dl>
+    </section>
+    <section class="section" aria-labelledby="docs-title">
+      <h2 id="docs-title">深入了解 Möbius</h2>
+      <div class="features">
+        <article><h3>使用与配置</h3><p>查阅启动方式、Agent 连接参数、自动保存选项和扩展市场设置。</p><a class="text-link" href={`${repo}/blob/main/README.md`}>打开使用说明 →</a></article>
+        <article><h3>代码与架构</h3><p>从代码地图找到功能入口，了解文本模型、界面和渲染层之间的职责。</p><a class="text-link" href={`${repo}/blob/main/docs/CODEBASE_MAP.md`}>浏览代码地图 →</a></article>
+        <article><h3>参与开发</h3><p>阅读协作指南，了解修改边界和验证方式。架构决策记录帮助你理解已有实现的选择。</p><a class="text-link" href={`${repo}/blob/main/AGENTS.md`}>查看协作指南 →</a></article>
+      </div>
+    </section>
     <section class="section" aria-labelledby="faq-title">
       <h2 id="faq-title">开始使用前</h2>
       <div class="faq">

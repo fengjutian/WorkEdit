@@ -3,8 +3,8 @@
 #
 # The editor is driven against the mock ACP endpoint in
 # `crates/agent-acp/tests/fixtures/mock-acp-agent.mjs`, so the check needs no
-# runtime and no model. The endpoint is the real one — only its backend is
-# scripted — so the shapes that travel are the production ones.
+# runtime and no model. The endpoint is the real one, only its backend is
+# scripted, so the shapes that travel are the production ones.
 #
 # The mouse messages are posted to the editor's window, so the check never
 # takes the cursor away from whoever is using the machine.
@@ -21,6 +21,11 @@
 # on a dark background, so the check counts the bright pixels of the panel to
 # say that something is written there, and counts the pixels that differ
 # between two pictures to say that the text changed.
+#
+# The places of the parts of the window are not written down in this script.
+# The editor writes its own layout into a file, and the check reads the panel
+# of the agent, the text of the document and the strip of the tabs from it: a
+# number that is written down twice goes wrong.
 
 $ErrorActionPreference = 'Stop'
 
@@ -125,6 +130,12 @@ $SWP_SHOWWINDOW = 0x0040
 $WM_KEYDOWN = 0x0100
 $WM_KEYUP = 0x0101
 
+# The keys the check presses.
+$VK_SHIFT = 0x10
+$VK_CONTROL = 0x11
+$VK_RETURN = 0x0D
+$VK_ESCAPE = 0x1B
+
 # The colours the check looks for.
 #
 # The screen shows the colours of the theme as they are: what the theme says
@@ -162,6 +173,13 @@ if ($newest -and (Get-Item $exe).LastWriteTime -lt $newest.LastWriteTime) {
 # rights a program normally has, and the check is about the editor, not
 # about the label of the folder it was built in.
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
+
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -188,7 +206,17 @@ New-Item -ItemType Directory -Force -Path $work | Out-Null
 Set-Content -Path $fixture -Value "line one`nline two`n" -Encoding UTF8
 
 $script:Factor = 1.0
-# The mouse messages carry the physical pixels of the screen.
+$script:Scale = 1.0
+
+# The places the editor writes out are in the logical pixels of the window,
+# and the picture is in the pixels of the screen: the two are not the same on
+# a screen that is scaled. The places are scaled on the way to the picture.
+function To-Screen([double]$logical) {
+    return [int]($logical * $script:Scale)
+}
+
+# The rectangles of the window come from the system in the pixels of the
+# screen, and the mouse messages carry them as they are.
 function To-Physical([double]$value) {
     if ($scriptIsAware) { return $value }
     return $value * $script:Factor
@@ -241,6 +269,22 @@ function Send-Chord([int[]]$modifiers, [int]$virtualKey) {
     foreach ($step in $sequence) {
         $flags = if ($step[1]) { 2 } else { 0 }
         [Win32]::keybd_event([byte]$step[0], 0, [uint32]$flags, [UIntPtr]::Zero)
+    }
+}
+
+# Types a text into the window that has the focus.
+#
+# The letters are typed the way a person types them: the shift key is held
+# down for the ones that are written with it.
+function Send-Text([string]$text) {
+    foreach ($character in $text.ToCharArray()) {
+        $code = [int][char]$character
+        if ($code -ge 65 -and $code -le 90) {
+            Send-Chord @($VK_SHIFT) $code
+        } else {
+            Send-Chord @() $code
+        }
+        Start-Sleep -Milliseconds 120
     }
 }
 
@@ -323,37 +367,67 @@ function Count-Difference($first, $second, [int]$left, [int]$top, [int]$width, [
     return $count
 }
 
+# The places of the parts of the window, as the editor says them.
+#
+# The panel of the agent opens itself when a turn starts, and the editor
+# writes the layout out again when it opens: the layout of a window with the
+# panel open is not the layout of a window without it. The layout is
+# therefore read after the panel is open, and it is read until the panel is
+# in it.
+function Read-TheLayout([string]$path, [double]$clientHeight) {
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        $script:layout = Get-LayoutOf $path $clientHeight
+        $script:places = Get-Places $script:layout
+        if ($script:places.AgentPanelWidth -gt 0) { return }
+        Write-Host 'the layout on the disk is of a window without the agent panel'
+        Start-Sleep -Milliseconds 250
+    }
+    throw 'the editor did not write a layout with the agent panel open'
+}
+
 # The area the agent panel is drawn in, in the picture.
 #
-# The editor draws the panel on the right of the window, a third of it wide,
-# with a floor and a ceiling. The script works out the same place, so that
-# the text it counts is the text of the panel.
+# The panel is on the right of the window, under the menu bar, and it is as
+# wide as the editor says it is: a third of the window, with a floor and a
+# ceiling. The place of the panel comes from the layout of the window, so
+# the text the check counts is the text of the panel.
 function Get-PanelRect($shot) {
-    $logical = $shot.Width / $script:Factor
-    $panelLogical = [Math]::Min([Math]::Max($logical * 0.34, 280), 520)
-    $width = [int]($panelLogical * $script:Factor)
     return @{
-        Left = $shot.Left + $shot.Width - $width
-        Top = $shot.Top + [int](To-Physical 50)
-        Width = $width
-        Height = [int](To-Physical 400)
+        Left = $shot.Left + (To-Screen $places.AgentPanelLeft)
+        Top = $shot.Top + (To-Screen $places.AgentPanelTop)
+        Width = (To-Screen $places.AgentPanelWidth)
+        Height = (To-Screen $places.AgentPanelHeight)
     }
 }
 
 # The area the text of the document is drawn in, in the picture.
+#
+# The text starts after the bar of activities, the side bar, the gap and the
+# line numbers, and it stops before the panel of the agent, with the gap in
+# between. Both ends come from the layout of the window.
 function Get-BodyRect($shot) {
-    $panel = Get-PanelRect $shot
-    # The text of the document starts after the bar of activities, the side
-    # bar, the gap and the line numbers: 48 + 220 + 16 + 56.
-    $left = $shot.Left + [int](To-Physical 340)
-    $right = $panel.Left - [int](To-Physical 16)
+    $left = $shot.Left + (To-Screen $places.TextLeft)
+    $right = $shot.Left + (To-Screen ($places.AgentPanelLeft - $places.Gap))
     return @{
         Left = $left
-        # Below the strip of tabs and the row that says where the file is:
-        # 34 + 24.
-        Top = $shot.Top + [int](To-Physical 58)
+        Top = $shot.Top + (To-Screen $places.TextTop)
         Width = [Math]::Max($right - $left, 1)
-        Height = [int](To-Physical 200)
+        Height = (To-Screen 200)
+    }
+}
+
+# The place of the dot that says the tab has changes, in the picture.
+#
+# The dot stands at the right end of the tab that is in front, under the top
+# of the strip of tabs. It is drawn with the colour of the frame that says
+# what has the keyboard, and nothing else in that band has that colour.
+function Get-DotRect($shot) {
+    $strip = $layout.columns[0].tabBar
+    return @{
+        Left = $shot.Left + (To-Screen $strip.x)
+        Top = $shot.Top + (To-Screen ($places.TabBarTop + 6))
+        Width = (To-Screen $strip.width)
+        Height = (To-Screen 20)
     }
 }
 
@@ -391,6 +465,7 @@ function Start-Editor([string[]]$arguments) {
     # The first frame needs the GPU.
     Start-Sleep -Seconds 3
     $script:Factor = [Win32]::GetDpiForWindow($handle) / 96.0
+    $script:Scale = $script:Factor
     [Win32]::SetWindowPos($handle, $TOPMOST, 40, 40, 1200, 750, $SWP_SHOWWINDOW) | Out-Null
     Start-Sleep -Seconds 2
 
@@ -469,26 +544,46 @@ try {
         Write-Host "editor window: $handle, scale $($script:Factor)"
         $previous = Focus-Editor $handle
 
-        # 1. The panel is drawn and lists what the user can pick from.
+        # 1. The window before the turn. The panel of the agent is closed
+        #    then: it opens itself when the turn starts.
         $panelShot = Save-Window $handle $shotPanel
         Write-Host "saved $shotPanel"
         $picture = $panelShot.Bitmap
-        $panel = Get-PanelRect $panelShot
-        $body = Get-BodyRect $panelShot
-        $bright = Count-Bright $picture $panel.Left $panel.Top $panel.Width $panel.Height
-        Write-Host "bright pixels in the agent panel: $bright"
-        Check 'the agent panel is drawn' ($bright -ge 20) "$bright bright pixels in the panel"
 
-        # 2. Ctrl+M starts a turn; the agent proposes a change and the panel
+        # 2. Ctrl+M gives the keyboard to the box of the AI conversation. The
+        #    question is written into it and sent with the enter key: that is
+        #    what starts the turn. The agent proposes a change and the panel
         #    shows it as blocks.
-        Send-Chord @(0x11) 0x4d
-        Start-Sleep -Seconds 4
+        Send-Chord @($VK_CONTROL) 0x4d
+        Start-Sleep -Seconds 2
+        Send-Text 'change the file'
+        Start-Sleep -Milliseconds 500
+        Send-Chord @() $VK_RETURN
+        Start-Sleep -Seconds 8
+        # The escape key gives the keyboard back to the editor: the box of the
+        # conversation takes every key while it has the focus, and the keys
+        # that approve the change belong to the editor.
+        Send-Chord @() $VK_ESCAPE
+        Start-Sleep -Milliseconds 500
 
         $diffShot = Save-Window $handle $shotDiff
         Write-Host "saved $shotDiff"
         $picture = $diffShot.Bitmap
+
+        # The places of the parts of the window are the ones the editor says
+        # they are, and they are read now that the panel is open: the panel
+        # takes a third of the window, and the text of the document moves.
+        Read-TheLayout $layoutFile ($diffShot.Height / $script:Scale)
+        Write-Host "the agent panel is at $($places.AgentPanelLeft),$($places.AgentPanelTop) and is $($places.AgentPanelWidth) wide"
         $panel = Get-PanelRect $diffShot
         $body = Get-BodyRect $diffShot
+
+        # The panel is drawn: it is open now, and the picture of it is the
+        # one that was taken after the turn started.
+        $bright = Count-Bright $picture $panel.Left $panel.Top $panel.Width $panel.Height
+        Write-Host "bright pixels in the agent panel: $bright"
+        Check 'the agent panel is drawn' ($bright -ge 20) "$bright bright pixels in the panel"
+
         # The panel has to say more than it said before the turn: the answer
         # of the agent and the change it proposes.
         $said = Count-Difference $panelShot.Bitmap $picture $panel.Left $panel.Top $panel.Width $panel.Height
@@ -533,10 +628,8 @@ try {
         Check 'the panel keeps the trail of the change' ($trail -ge 50) "$trail pixels of the panel changed"
 
         # The tab of the file that changed is marked as changed.
-        $dotTop = $appliedShot.Top + [int](To-Physical 5)
-        $dotHeight = [int](To-Physical 26)
-        $dotWidth = [int](To-Physical 220)
-        $dot = Count-Color $applied $appliedShot.Left $dotTop $dotWidth $dotHeight $DIRTY_RGB 18
+        $dotRect = Get-DotRect $appliedShot
+        $dot = Count-Color $applied $dotRect.Left $dotRect.Top $dotRect.Width $dotRect.Height $DIRTY_RGB 18
         Write-Host "pixels of the dirty mark: $dot"
         Check 'the changed file is marked in the strip' ($dot -ge 3) "$dot pixels of the dirty mark"
 
@@ -561,6 +654,7 @@ finally {
     Remove-Item Env:\CODEWEAVER_ACP_COMMAND -ErrorAction SilentlyContinue
     Remove-Item Env:\CODEWEAVER_ACP_ARGS -ErrorAction SilentlyContinue
     Remove-Item Env:\CODEWEAVER_ACP_CWD -ErrorAction SilentlyContinue
+    Remove-Item Env:\CODEWEAVER_LAYOUT_FILE -ErrorAction SilentlyContinue
 }
 
 $failed = @($script:checks | Where-Object { -not $_.ok })

@@ -27,6 +27,12 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\codeweaver-editor.exe'
 $logs = Join-Path $root '.dev-logs'
 $run = Join-Path $env:LOCALAPPDATA 'CodeWeaver\check'
+
+# The places of the parts of the window are read from the file the editor
+# writes them into: a number that is written down twice goes wrong.
+. (Join-Path $PSScriptRoot 'window-layout.ps1')
+$layoutFile = New-LayoutFile (Join-Path $run 'layout.json')
+$env:CODEWEAVER_LAYOUT_FILE = $layoutFile
 # The settings of the person who runs the check are not the ones of the
 # check: the theme the editor is drawn with has to be the one the check
 # decides, or its colours are the ones of another theme.
@@ -131,14 +137,9 @@ $FILE_RGB = @(209, 219, 237)       # the name of the file in the path, codeweave
 $FOLDER_RGB = @(133, 143, 163)     # the name of a folder in the path, codeweaver.breadcrumbs.folderForeground
 $DIRECTORY_RGB = @(194, 204, 224)  # the name of a directory in the side bar, codeweaver.sideBar.directoryForeground
 
-# The places of the parts of the window, in the pixels of the window.
-$ACTIVITY_BAR_WIDTH = 48.0
-$SIDEBAR_WIDTH = 220.0
-$TAB_BAR_HEIGHT = 34.0
-$BREADCRUMB_HEIGHT = 24.0
-$PATH_PADDING = 12.0
-$SIDEBAR_TITLE_HEIGHT = 28.0
-$STATUS_BAR_HEIGHT = 24.0
+# The places of the parts of the window are in the file the editor writes
+# them into, and not in this script: the row of the path moves with the
+# tabs above it and with the side bar on its left.
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -278,25 +279,28 @@ function Count-In($shot, [int]$left, [int]$top, [int]$width, [int]$height, [int[
 }
 
 # Where the row of the path is, in the pixels of the window.
-function Get-Places($shot) {
-    $logicalWidth = $shot.Width / $script:Scale
-    $logicalHeight = $shot.Height / $script:Scale
-    $agentWidth = [Math]::Min(520.0, [Math]::Max(280.0, $logicalWidth * 0.34))
-    $right = $logicalWidth - $agentWidth - 16.0
-    $rowLeft = $ACTIVITY_BAR_WIDTH + $SIDEBAR_WIDTH
+#
+# The row is between the tabs and the text, and it starts where the side bar
+# ends. The editor says where it is, so the check does not have to guess.
+function Get-WindowPlaces($layout, $shot) {
+    if (-not $layout.columns -or @($layout.columns).Count -eq 0) {
+        throw 'the layout on the disk does not say where the row of the path is; the editor is older than the checks'
+    }
+    $row = $layout.columns[0].breadcrumbs
+    $treeTop = $layout.SidebarTop + $layout.SidebarTitleHeight
     return @{
-        LogicalWidth = $logicalWidth
-        LogicalHeight = $logicalHeight
-        RowLeft = $rowLeft
-        RowTop = $TAB_BAR_HEIGHT
-        RowHeight = $BREADCRUMB_HEIGHT
-        RowRight = $right
+        LogicalWidth = $shot.Width / $script:Scale
+        LogicalHeight = $shot.Height / $script:Scale
+        RowLeft = [double]$row.x
+        RowTop = [double]$row.y
+        RowHeight = [double]$row.height
+        RowRight = [double]$row.x + [double]$row.width
         # The first piece of the path is written at the left of the row.
-        FirstTextLeft = $rowLeft + $PATH_PADDING
-        SidebarLeft = $ACTIVITY_BAR_WIDTH
-        SidebarTop = $SIDEBAR_TITLE_HEIGHT
-        SidebarWidth = $SIDEBAR_WIDTH
-        SidebarHeight = $logicalHeight - $SIDEBAR_TITLE_HEIGHT - $STATUS_BAR_HEIGHT
+        FirstTextLeft = [double]$row.x + $layout.BreadcrumbsPadding
+        SidebarLeft = $layout.SidebarLeft
+        SidebarTop = $treeTop
+        SidebarWidth = $layout.SidebarWidth
+        SidebarHeight = $layout.StatusBarTop - $treeTop
     }
 }
 
@@ -374,7 +378,9 @@ try {
 
         $startShot = Save-Window $handle $shotStart
         Write-Host "saved $shotStart"
-        $places = Get-Places $startShot
+        $layout = Get-LayoutOf $layoutFile ($startShot.Height / $script:Scale)
+        $places = Get-WindowPlaces $layout $startShot
+        Write-Host "the row of the path is at $($places.RowLeft),$($places.RowTop)"
         $rowLeft = (To-Screen $places.RowLeft)
         $rowTop = (To-Screen $places.RowTop)
         $rowWidth = (To-Screen ($places.RowRight - $places.RowLeft))
