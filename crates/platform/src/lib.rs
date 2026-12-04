@@ -293,6 +293,18 @@ struct StartingAgent {
     question: Option<String>,
 }
 
+/// An extension that is being installed from a market.
+///
+/// The install happens on a thread of its own: a market may be behind a
+/// network, and the window does not wait for a download.
+struct InstallingExtension {
+    /// The id of the extension that is being installed.
+    id: String,
+    /// The extension that was installed and the market it came from, or the
+    /// reason it could not be installed.
+    result: Receiver<std::result::Result<(String, String), String>>,
+}
+
 pub struct NativeApplication {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
@@ -302,6 +314,8 @@ pub struct NativeApplication {
     agent: Option<AgentSession>,
     /// The agent session that is being started, if one is.
     starting_agent: Option<StartingAgent>,
+    /// An extension that is being installed from a market, when there is one.
+    installing_extension: Option<InstallingExtension>,
     /// Why the agent session could not be started, if that happened.
     agent_error: Option<String>,
     /// The question being written in the AI conversation panel.
@@ -1110,6 +1124,7 @@ impl NativeApplication {
             modifiers: ModifiersState::default(),
             agent: None,
             starting_agent: None,
+            installing_extension: None,
             agent_error: None,
             agent_input: RenameBox::message("询问 AI"),
             agent_input_focused: false,
@@ -3002,6 +3017,10 @@ impl NativeApplication {
     /// an address on the network. The first market that has the extension is
     /// the one it is installed from, and the market it came from is written
     /// down with the extension.
+    ///
+    /// The work happens on a thread of its own: a market may be behind a
+    /// network, and a window that waits for a download is a window that does
+    /// not answer.
     fn install_the_extension_from_a_market(&mut self, id: &str) -> bool {
         let markets = self.user_settings.texts(EXTENSION_MARKETPLACES);
         if markets.is_empty() {
@@ -3019,29 +3038,67 @@ impl NativeApplication {
             self.status = Some("找不到扩展的开关文件，装不了扩展".to_owned());
             return false;
         };
-        let mut said = format!("市场里没有扩展 {id}");
-        for market in &markets {
-            match extensions::install_from_registry(
-                market,
-                id,
-                &folder,
-                &self.extensions,
-                &store_path,
-            ) {
-                Ok(installed) => {
-                    self.reload_the_extensions();
-                    self.status = Some(format!(
-                        "扩展 {id} 从市场 {market} 装好了：{}{}",
-                        installed.folder.display(),
-                        self.extension_host_note()
-                    ));
-                    return true;
+        let known = self.extensions.clone();
+        let id = id.to_owned();
+        let (sender, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut said = format!("市场里没有扩展 {id}");
+            for market in &markets {
+                match extensions::install_from_registry(
+                    market,
+                    &id,
+                    &folder,
+                    &known,
+                    &store_path,
+                ) {
+                    Ok(installed) => {
+                        let _ = sender.send(Ok((market.clone(), installed.folder.display().to_string())));
+                        return;
+                    }
+                    Err(reason) => said = reason,
                 }
-                Err(reason) => said = reason,
+            }
+            let _ = sender.send(Err(said));
+        });
+        self.installing_extension = Some(InstallingExtension { id: id.clone(), result });
+        self.status = Some(format!("正在从市场装扩展 {id}…"));
+        true
+    }
+
+    /// Picks up the answer of the thread that is installing an extension.
+    ///
+    /// Returns whether the window has to be drawn again.
+    fn pump_extension_install(&mut self) -> bool {
+        let Some(installing) = self.installing_extension.as_ref() else {
+            return false;
+        };
+        match installing.result.try_recv() {
+            Ok(result) => {
+                let installing = self.installing_extension.take().expect("the install was checked");
+                match result {
+                    Ok((market, place)) => {
+                        self.reload_the_extensions();
+                        self.status = Some(format!(
+                            "扩展 {} 从市场 {market} 装好了：{place}{}",
+                            installing.id,
+                            self.extension_host_note()
+                        ));
+                    }
+                    Err(reason) => {
+                        self.status = Some(reason);
+                    }
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            // The thread is gone without an answer: it cannot have installed
+            // anything.
+            Err(TryRecvError::Disconnected) => {
+                self.installing_extension = None;
+                self.status = Some("装扩展的线程没了，没有装成".to_owned());
+                true
             }
         }
-        self.status = Some(said);
-        false
     }
 
     /// Asks which extension is taken away.
@@ -12151,6 +12208,13 @@ impl ApplicationHandler for NativeApplication {
         {
             window.request_redraw();
         }
+        // The same goes for an extension that is being installed: the market
+        // may be behind a network.
+        if self.pump_extension_install()
+            && let Some(window) = self.window.as_ref()
+        {
+            window.request_redraw();
+        }
         if self.pump_agent()
             && let Some(window) = self.window.as_ref()
         {
@@ -15656,12 +15720,29 @@ mod tests {
             serde_json::json!([market.display().to_string()]),
         );
         // The name is not a path, so the editor looks for it in the market —
-        // and the market does not have it.
-        assert!(!app.install_the_extension("publisher.name"));
-        assert!(app
-            .status
-            .as_deref()
-            .is_some_and(|text| text.contains("里没有扩展 publisher.name")));
+        // and the market does not have it. The install runs on a thread of
+        // its own, so the window answers at once.
+        assert!(app.install_the_extension("publisher.name"));
+        assert!(
+            app.status
+                .as_deref()
+                .is_some_and(|text| text.contains("正在从市场装扩展")),
+            "got {:?}",
+            app.status
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while app.installing_extension.is_some() && Instant::now() < deadline {
+            app.pump_extension_install();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(app.installing_extension.is_none());
+        assert!(
+            app.status
+                .as_deref()
+                .is_some_and(|text| text.contains("里没有扩展 publisher.name")),
+            "got {:?}",
+            app.status
+        );
     }
 
     #[test]

@@ -162,6 +162,9 @@ $failed = @($results | Where-Object { $_.result -ne 'passed' })
 $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
 
 $report = Join-Path $reportDir 'report.md'
+# The report of the group is written next to the report of the run: two
+# groups do not overwrite each other's evidence.
+$groupReport = Join-Path $reportDir "report-$Group.md"
 $lines = @()
 $lines += '# The window-level regression'
 $lines += ''
@@ -184,6 +187,7 @@ if ($failed.Count -gt 0) {
     }
 }
 [System.IO.File]::WriteAllLines($report, $lines, (New-Object System.Text.UTF8Encoding($false)))
+[System.IO.File]::WriteAllLines($groupReport, $lines, (New-Object System.Text.UTF8Encoding($false)))
 
 $json = Join-Path $reportDir 'report.json'
 [System.IO.File]::WriteAllText($json, ($results | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
