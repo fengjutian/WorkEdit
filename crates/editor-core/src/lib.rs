@@ -640,20 +640,25 @@ impl Editor {
         Ok(())
     }
 
-    /// 应用一个 transaction。
+    /// Applies a transaction.
     ///
-    /// 跨文件的编辑走的就是这条路：每个文件用它应用自己那份编辑，
-    /// 逆事务和光标用 [`Editor::take_undo_entry`] 取走，交给工作区的撤销栈，
-    /// 那一批文件就成了工作区撤销栈里的一步——用户按一次 Ctrl+Z 全退。
+    /// A cross-file edit goes through this path: every file applies its own
+    /// part of the edit with it, the inverse transaction and the carets are
+    /// taken away with [`Editor::take_undo_entry`] and handed to the
+    /// workspace undo stack, and the whole batch of files becomes one step of
+    /// the workspace undo stack. The user undoes all of it with one Ctrl+Z.
     ///
-    /// transaction 的 base_version 必须是这个文档当前的版本：拿旧版本算出来
-    /// 的事务会被 buffer 拒掉，而不是把文档改坏。
+    /// The base_version of the transaction must be the current version of
+    /// this document: a transaction that was computed against an old version
+    /// is rejected by the buffer instead of corrupting the document.
     ///
-    /// 这次编辑也是这个文档自己历史里的一步：undo 栈里会多一条。把它交给
-    /// 工作区撤销栈的调用方用 [`Editor::take_undo_entry`] 把那一条取走，
-    /// 同一次编辑就不会被退两次。
+    /// This edit is also a step of the history of this document, so the undo
+    /// stack grows by one entry. The caller that hands the edit to the
+    /// workspace undo stack takes that entry away with
+    /// [`Editor::take_undo_entry`], so the same edit is not undone twice.
     ///
-    /// 编辑要按位置排好、不能重叠：buffer 的事务就是这么要求的。
+    /// The edits have to be sorted by position and must not overlap: this is
+    /// what the transactions of the buffer require.
     pub fn apply_transaction(&mut self, transaction: Transaction) -> Result<(), ApplyError> {
         let carets_from = self.carets();
         let changes: Vec<(usize, usize, usize)> = transaction
@@ -678,13 +683,16 @@ impl Editor {
         Ok(())
     }
 
-    /// 取走这个文档最近一步的撤销信息。
+    /// Takes away the undo information of the last step of this document.
     ///
-    /// 取走之后，这个文档自己的 undo 栈里就没有这一步了：这份逆事务交给了
-    /// 外面（比如工作区的撤销栈），由那边保管。同一次编辑因此只会被退一次。
+    /// After it is taken away, this step is no longer in the undo stack of
+    /// this document: the inverse transaction has been handed outside, to the
+    /// workspace undo stack for example, which keeps it. The same edit is
+    /// therefore undone only once.
     ///
-    /// 要重做的话，正向事务得另外留着：逆事务推不出正向事务，它只知道自己
-    /// 换掉了什么，不知道换上去的是什么。
+    /// To redo it, the forward transaction has to be kept separately: an
+    /// inverse transaction cannot be turned back into a forward one, it only
+    /// knows what it replaced, not what took its place.
     pub fn take_undo_entry(&mut self) -> Option<UndoEntry> {
         let entry = self.undo_stack.pop()?;
         Some(UndoEntry {
@@ -1154,7 +1162,8 @@ mod tests {
             .expect("the edit goes in");
         assert_eq!(editor.text(), "Hello");
 
-        // 工作区撤销栈把逆事务送回这个文档，文本就退回去了。
+        // The workspace undo stack sends the inverse transaction back to this
+        // document, and the text goes back with it.
         let entry = editor.take_undo_entry().expect("there is a step");
         editor
             .undo_external(entry.inverse, &entry.carets_from)
@@ -1223,7 +1232,8 @@ mod tests {
             "the step was handed to the caller, the document must not undo it too"
         );
 
-        // 取走的条目带着这次编辑的逆事务：它能把文档退回去。
+        // The entry that was taken away carries the inverse transaction of the
+        // edit, and it can take the document back.
         editor
             .undo_external(entry.inverse, &entry.carets_from)
             .expect("the rollback goes through");

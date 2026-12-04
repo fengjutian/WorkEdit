@@ -404,8 +404,8 @@ try {
         # have scrolled it. The arrow key up goes to the first line and stops
         # there, and the home key goes to the start of the line.
         Focus-Editor $handle
-        for ($i = 0; $i -lt 10; $i++) { Send-Key $VK_UP }
-        Send-Key $VK_HOME
+        for ($i = 0; $i -lt 10; $i++) { Send-Chord @() $VK_UP }
+        Send-Chord @() $VK_HOME
         Start-Sleep -Milliseconds 700
 
         # The word cursor takes the word under the caret.

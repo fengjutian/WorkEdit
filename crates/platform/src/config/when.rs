@@ -102,42 +102,43 @@ impl ContextKeys {
 /// ```text
 /// editorTextFocus && !editorReadonly
 /// └─ and
-///    ├─ 键 editorTextFocus
-///    └─ 取反
-///       └─ 键 editorReadonly
+///    ├─ key editorTextFocus
+///    └─ not
+///       └─ key editorReadonly
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Clause {
-    /// 什么条件都没有：总是可以。
+    /// No condition at all: always allowed.
     Always,
-    /// 一个上下文键：`editorTextFocus`。
+    /// One context key: `editorTextFocus`.
     Key(String),
-    /// 一个上下文键跟一个字比：`resourceLangId == rust`。
+    /// One context key compared with a word: `resourceLangId == rust`.
     Equal {
-        /// 被比的键。
+        /// The key that is compared.
         key: String,
-        /// 被比的值。
+        /// The value it is compared with.
         value: String,
     },
-    /// 一个上下文键跟一个字比：`resourceLangId != rust`。
+    /// One context key compared with a word: `resourceLangId != rust`.
     NotEqual {
-        /// 被比的键。
+        /// The key that is compared.
         key: String,
-        /// 被比的值。
+        /// The value it is compared with.
         value: String,
     },
-    /// 取反：`!editorReadonly`。
+    /// Negation: `!editorReadonly`.
     Not(Box<Clause>),
-    /// 与：`a && b`。
+    /// And: `a && b`.
     And(Box<Clause>, Box<Clause>),
-    /// 或：`a || b`。
+    /// Or: `a || b`.
     Or(Box<Clause>, Box<Clause>),
 }
 
 impl Clause {
-    /// 这条条件在现在这些键下成不成立。
+    /// Whether the condition holds with the keys as they are now.
     ///
-    /// 表里没有的键是假的：`key == value` 是假的，`key != value` 是真的。
+    /// A key that is not in the table is false: `key == value` is false and
+    /// `key != value` is true.
     pub fn allows(&self, keys: &ContextKeys) -> bool {
         match self {
             Clause::Always => true,

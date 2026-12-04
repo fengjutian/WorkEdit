@@ -52,6 +52,7 @@
 #[path = "editor/rename.rs"] mod rename;
 #[path = "ui/search.rs"] mod search;
 #[path = "workbench/session.rs"] mod session;
+#[path = "workbench/agent_history.rs"] mod agent_history;
 #[path = "ui/settings.rs"] mod settings;
 #[path = "ui/shortcuts.rs"] mod shortcuts;
 #[path = "editor/smart_edit.rs"] mod smart_edit;
@@ -1055,6 +1056,14 @@ pub struct NativeApplication {
     /// and every save that failed would take the place of the message
     /// that the person is waiting for.
     session_saving_failed: bool,
+    /// What the agent did, remembered from one run to the next.
+    ///
+    /// It is `None` until the entry point says otherwise: a test that opens
+    /// an empty window must not read the history of the person who runs the
+    /// tests.
+    agent_history: Option<agent_history::History>,
+    /// Where the history of the agent is remembered.
+    agent_history_path: Option<PathBuf>,
     /// The title the window was last given.
     ///
     /// The title is set on the window only when it changes: a window system
@@ -1644,6 +1653,8 @@ impl NativeApplication {
             settings_path,
             session_path: None,
             session_saving_failed: false,
+            agent_history: None,
+            agent_history_path: None,
             last_title: None,
             window_made_at: None,
             activity_focus: false,
@@ -2313,6 +2324,47 @@ impl NativeApplication {
         };
         self.set_session_path(path);
         self.save_session();
+    }
+
+    /// Reads back what the agent did in the runs before this one.
+    ///
+    /// The history is a file of its own: the endpoint may be gone, but what
+    /// it did is still there to be read. A file that is not there is the
+    /// first run, and there is nothing to put back.
+    pub fn resume_the_agent_history(&mut self) {
+        let Some(path) = agent_history::user_path() else {
+            return;
+        };
+        self.agent_history_path = Some(path.clone());
+        let history = agent_history::read(&path);
+        if history.executions.is_empty() {
+            return;
+        }
+        let count = history.executions.len();
+        self.agent_history = Some(history);
+        self.status = Some(format!("恢复了 {count} 次 Agent 执行记录"));
+    }
+
+    /// The history of the agent, when it was read back.
+    pub fn agent_history(&self) -> Option<&agent_history::History> {
+        self.agent_history.as_ref()
+    }
+
+    /// Remembers one execution of the agent.
+    ///
+    /// It is called when a turn ends: the turn is finished, so what it did
+    /// is a fact and can be written down.
+    pub fn remember_the_execution(&mut self, execution: agent_history::Execution) {
+        let Some(path) = self.agent_history_path.clone() else {
+            return;
+        };
+        let mut history = self.agent_history.take().unwrap_or_default();
+        history.push(execution);
+        let written = agent_history::write(&path, &history);
+        self.agent_history = Some(history);
+        if let Err(said) = written {
+            self.note(&format!("执行记录写不进去：{said}"));
+        }
     }
 
     /// Puts back the window of the last run, when there is one.
@@ -11186,6 +11238,16 @@ impl NativeApplication {
             Key::Named(NamedKey::ArrowRight) => asking.input.right(),
             Key::Named(NamedKey::Home) => asking.input.home(),
             Key::Named(NamedKey::End) => asking.input.end(),
+            #[cfg(windows)]
+            Key::Character(character) if self.modifiers.control_key()
+                && character.as_ref().eq_ignore_ascii_case("v")
+                && matches!(asking.asking, GitAsking::CloneUrl | GitAsking::CloneDestination { .. }) =>
+            {
+                match read_windows_clipboard() {
+                    Ok(text) => asking.input.type_text(text.trim()),
+                    Err(error) => self.status = Some(error),
+                }
+            }
             Key::Character(character) if !self.modifiers.control_key() => {
                 let character = character.as_ref();
                 if let Some(typed) = text.filter(|typed| !typed.chars().any(char::is_control)) {
@@ -17583,6 +17645,22 @@ fn copy_explorer_tree(source: &Path, target: &Path, created: &mut Vec<(PathBuf, 
         std::io::copy(&mut input, &mut output)?;
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn read_windows_clipboard() -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-STA", "-Command",
+            "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Get-Clipboard -Raw"])
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|error| format!("Could not read the clipboard: {error}"))?;
+    if output.status.success() {
+        String::from_utf8(output.stdout).map_err(|_| "Clipboard text is not valid UTF-8.".to_owned())
+    } else {
+        Err("Could not read the clipboard.".to_owned())
+    }
 }
 
 #[cfg(windows)]
@@ -25339,7 +25417,11 @@ mod tests {
         let button = app.sidebar_rows(panel).into_iter().find(|row| {
             row.action == SideBarAction::RunCommand("git.clone".to_owned())
         }).unwrap();
-        app.press_the_side_bar(button.rect.origin, panel, &[]);
+        let point = Point {
+            x: button.rect.origin.x + button.rect.size.width / 2.0,
+            y: button.rect.origin.y + button.rect.size.height / 2.0,
+        };
+        app.press_the_side_bar(point, panel, &[]);
         let asking = app.git_box.as_mut().unwrap();
         assert_eq!(asking.asking, GitAsking::CloneUrl);
         asking.input.type_text("https://example.com/repo.git");
