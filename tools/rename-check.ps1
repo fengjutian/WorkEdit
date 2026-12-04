@@ -145,6 +145,7 @@ $VK_F2 = 0x71
 # editor, so the colours do not depend on the theme of the person who runs
 # the check.
 $DIRTY_RGB = @(77, 148, 245)  # the dot of a tab that has changes, focusBorder
+$BODY_RGB = @(3, 3, 4)         # the ground of the text, editor.background
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p mobius-editor' first"
@@ -369,6 +370,31 @@ function Get-BodyRect($shot) {
     }
 }
 
+# The amount of ink of the text in an area of the picture.
+#
+# It is the number of the pixels that are not the ground of the editor. The
+# amount of ink is what the text of the document is measured by, and not
+# the difference between two pictures: the server sends hints about the
+# types of the names of the file when it has looked at it, and a hint
+# arrives after a picture was taken, so two pictures of the same text are
+# not the same picture.
+function Count-Ink-Total($picture, [int]$left, [int]$top, [int]$width, [int]$height, [int[]]$ground, [int]$tolerance) {
+    $count = 0
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+            $pixel = $picture.GetPixel($x, $y)
+            if ([Math]::Abs($pixel.R - $ground[0]) -gt $tolerance -or
+                [Math]::Abs($pixel.G - $ground[1]) -gt $tolerance -or
+                [Math]::Abs($pixel.B - $ground[2]) -gt $tolerance) {
+                $count++
+            }
+        }
+    }
+    return $count
+}
+
 # The place of the dot that says the tab has changes, in the picture.
 #
 # The dot stands at the right end of the tab that is in front, under the top
@@ -571,17 +597,30 @@ try {
         Check 'the renamed file is marked in the strip' ($dot -ge 3) "$dot pixels of the dirty mark"
 
         # One undo takes the renaming back.
+        #
+        # The amount of ink of the text is the evidence of it: the name that
+        # was renamed is longer than the name that was there, and the text
+        # has more ink in it while the new name is there. One undo has to
+        # take that ink back to the amount it had before the renaming.
+        #
+        # The difference between two pictures is not the evidence: the
+        # server sends hints about the types of the names of the file when
+        # it has looked at it, and a hint arrives after a picture was taken,
+        # so the same text is not the same picture twice.
+        $inkBefore = Count-Ink-Total $before.Bitmap $body.Left $body.Top $body.Width $body.Height $BODY_RGB 6
         $previous = Focus-Editor $handle
         Send-Chord @($VK_CONTROL) $VK_Z
         $undone = $null
         $lastShot = $null
         $back = 0
+        $inkUndone = 0
         for ($attempt = 1; $attempt -le 4; $attempt++) {
             Start-Sleep -Seconds 2
             $shot = Save-Window $handle $shotUndone
             $back = Count-Difference $before.Bitmap $shot.Bitmap $body.Left $body.Top $body.Width $body.Height
-            Write-Host "attempt ${attempt}: $back pixels of the body differ from the text before the renaming"
-            if ($back -le 80) {
+            $inkUndone = Count-Ink-Total $shot.Bitmap $body.Left $body.Top $body.Width $body.Height $BODY_RGB 6
+            Write-Host "attempt ${attempt}: $back pixels of the body differ from the text before the renaming, $inkUndone pixels of ink, there were $inkBefore"
+            if ([Math]::Abs($inkUndone - $inkBefore) -le 60) {
                 $undone = $shot
                 break
             }
@@ -595,7 +634,9 @@ try {
                 $lastShot = $shot
             }
         }
-        Check 'one undo takes the renaming back' ($null -ne $undone) "$back pixels of the body differ from the text before the renaming"
+        Check 'one undo takes the renaming back' `
+            ($null -ne $undone) `
+            "$inkUndone pixels of ink in the body after the undo, there were $inkBefore before the renaming"
 
         # The mark of the file is the fact that says whether the undo
         # happened at all: a file whose text is the text on the disk is not

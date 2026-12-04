@@ -253,8 +253,23 @@ pub fn list_rows(panel: Rect, things: Vec<Row>) -> Vec<Row> {
 }
 
 /// The row that was clicked, if one was.
+///
+/// The rows stand next to each other, so the edge between two of them
+/// belongs to **one** of them: the one below. A click on the first pixel of
+/// a row is a click on that row, not on the one above it.
+///
+/// This is why the row is looked for with a half-open range downwards. The
+/// rectangle of the row itself is closed, because that rectangle is also
+/// what is drawn, and a row that is drawn has to be clickable on its last
+/// pixel as well.
 pub fn hit(rows: &[Row], point: Point) -> Option<&Row> {
-    rows.iter().find(|row| row.rect.contains(point))
+    rows.iter().find(|row| {
+        let rect = row.rect;
+        point.x >= rect.origin.x
+            && point.x <= rect.max_x()
+            && point.y >= rect.origin.y
+            && point.y < rect.max_y()
+    })
 }
 
 /// The kind of thing a row stands for, when the row is a file.

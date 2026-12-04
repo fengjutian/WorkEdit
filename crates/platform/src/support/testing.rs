@@ -17,10 +17,21 @@ use std::fs;
 use std::path::PathBuf;
 
 /// The directory the scratch files of the checks live in.
+///
+/// Every run of the checks gets a directory of its own, named after the
+/// process that runs them. Without that, two runs that happen at the same
+/// time — two people working in the same repository, or a run and a
+/// background job — would take each other's files away: every check removes
+/// the directory it is about to use, so the two runs would delete the same
+/// folders and each would see the other's files disappear.
 fn root() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-scratch");
     fs::create_dir_all(&root).expect("the scratch directory can be created");
-    root
+    // The number of the process is what tells two runs apart. It is the
+    // number of the operating system, so it is different for every run.
+    let own = root.join(format!("run-{}", std::process::id()));
+    fs::create_dir_all(&own).expect("the scratch directory of the run can be created");
+    own
 }
 
 /// A file of its own, for a check that needs one.

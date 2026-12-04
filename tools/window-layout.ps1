@@ -88,6 +88,7 @@ function Get-Places($Layout) {
         GutterLeft = 0.0
         GutterTop = 0.0
         GutterWidth = Get-Number $Layout 'gutterWidth'
+        BodyWidth = 0.0
         StatusBarTop = Get-Number $Layout 'statusBarTop'
         StatusBarHeight = Get-Number $Layout 'statusBarHeight'
         BottomHeight = Get-Number $Layout 'bottomHeight'
@@ -118,6 +119,12 @@ function Get-Places($Layout) {
         $first = @($Layout.columns)[0]
         $places.GutterLeft = Get-Number $first.gutter 'x'
         $places.GutterTop = Get-Number $first.gutter 'y'
+        # The width of the text itself. The width of the window is not the
+        # width of the text: the map of the document stands on the right of
+        # it, and a check that measures past the text measures the map.
+        if ($first.body -and $first.body.width -ne $null) {
+            $places.BodyWidth = [double]$first.body.width
+        }
     }
     if ($Layout.minimap) {
         $places.MinimapLeft = Get-Number $Layout.minimap 'x'

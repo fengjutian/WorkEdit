@@ -150,12 +150,12 @@ pub fn draw(
         theme.window.input_background,
         row,
     );
-    let label = if filter.needle().is_empty() {
+    let label = if filter.is_empty() {
         "筛选问题…".to_owned()
     } else {
         filter.needle().to_owned()
     };
-    let color = if filter.needle().is_empty() {
+    let color = if filter.is_empty() {
         theme.window.text_quiet
     } else {
         theme.window.text_strong
@@ -180,7 +180,7 @@ pub fn draw(
     // filter wants to see that the words went in.
     if filter.focused() {
         let x = row.origin.x + 8.0
-            + if filter.needle().is_empty() {
+            + if filter.is_empty() {
                 0.0
             } else {
                 // The caret sits after the words. The width of a word is not

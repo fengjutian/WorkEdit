@@ -72,6 +72,7 @@ using System.Text;
 public class Win32 {
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc callback, IntPtr extra);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")] public static extern uint ThreadOfWindow(IntPtr h, IntPtr pid);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder text, int max);
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
@@ -88,6 +89,11 @@ public class Win32 {
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
 
   public delegate bool EnumProc(IntPtr h, IntPtr extra);
   public struct RECT { public int Left, Top, Right, Bottom; }
@@ -299,6 +305,29 @@ function Count-Color($picture, [int]$left, [int]$top, [int]$width, [int]$height,
     return $count
 }
 
+# Gives the editor the keyboard and the mouse.
+#
+# The drag of this check uses the real mouse, and the real mouse only goes
+# to the window that is in front. A window that is behind another one gets
+# the click of the mouse only when the mouse is pressed on it for the first
+# time, and the click that starts the drag is then eaten by the window that
+# was in front. The editor is therefore put in front before the drag, and
+# the window that was in front is put back afterwards.
+function Focus-Editor([IntPtr]$handle) {
+    $before = [Win32]::GetForegroundWindow()
+    $foreground = [Win32]::GetForegroundWindow()
+    $other = [Win32]::ThreadOfWindow($foreground, [IntPtr]::Zero)
+    $mine = [Win32]::GetCurrentThreadId()
+    [Win32]::AttachThreadInput($mine, $other, $true) | Out-Null
+    [Win32]::BringWindowToTop($handle) | Out-Null
+    [Win32]::SetForegroundWindow($handle) | Out-Null
+    [Win32]::AttachThreadInput($mine, $other, $false) | Out-Null
+    Start-Sleep -Milliseconds 400
+    $now = [Win32]::GetForegroundWindow()
+    Write-Output "the editor has the focus: $($now -eq $handle)"
+    return $before
+}
+
 # Starts the editor and waits for its window.
 function Start-Editor([string[]]$arguments) {
     Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -402,8 +431,15 @@ try {
         # is sitting at does not always land where it is told to. A check
         # that fails now and then says more about the machine than about the
         # editor.
+        # The window that was in front before the drag goes back in front
+        # when the check is done.
+        $previous = [IntPtr]::Zero
         $selected = 0
         for ($attempt = 1; $attempt -le 4; $attempt++) {
+            # The editor has to be the window in front: the real mouse only
+            # drags in the window that is in front.
+            $was = Focus-Editor $handle
+            if ($previous -eq [IntPtr]::Zero) { $previous = $was }
             $dragLine = 2
             $from = New-Object Win32+POINT
             $from.X = [int](To-Screen $places.TextLeft)
@@ -467,6 +503,8 @@ try {
         $picture.Dispose()
     }
     finally {
+        # The window that was in front before the drag goes back in front.
+        if ($previous -ne [IntPtr]::Zero) { [Win32]::SetForegroundWindow($previous) | Out-Null }
         Stop-Process -Id $editor.Process.Id -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 400
     }

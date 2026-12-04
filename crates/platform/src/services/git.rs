@@ -894,6 +894,18 @@ pub struct GitPanel {
     pub branch_items: Vec<BranchItem>,
     /// The branch the program is on, when there is one.
     pub current_branch: String,
+    /// The lines that changed in each file, by the line they are on.
+    ///
+    /// The key of the outer map is the path of the file, and the key of the
+    /// inner one is the number of the line. It is worked out when the panel
+    /// is opened: git is asked about every changed file once, and the answer
+    /// is kept, because git cannot be asked on every frame.
+    pub line_changes: BTreeMap<String, BTreeMap<usize, LineChange>>,
+    /// The change of the file that is picked, in the words of git.
+    ///
+    /// It is what the summary at the top of the diff says: how many lines
+    /// were added, how many were changed and how many were taken away.
+    pub selected_changes: LineChanges,
 }
 
 impl GitPanel {
@@ -908,7 +920,47 @@ impl GitPanel {
             view: GitView::Files,
             branch_items: Vec::new(),
             current_branch: String::new(),
+            line_changes: BTreeMap::new(),
+            selected_changes: LineChanges { hunks: Vec::new() },
         }
+    }
+
+    /// Works out which lines changed in every file the panel knows about.
+    ///
+    /// Git is asked once per file, and the answer is kept: the marks in the
+    /// gutter are drawn on every frame, and git cannot be asked on every
+    /// frame. A file that git cannot say anything about has no marks.
+    pub fn load_the_changed_lines(&mut self) {
+        let mut changes = BTreeMap::new();
+        for entry in &self.entries {
+            let Ok(lines) = changed_lines_of_file(&self.root, &entry.path) else {
+                continue;
+            };
+            let marks = lines.marks();
+            if !marks.is_empty() {
+                changes.insert(entry.path.clone(), marks);
+            }
+        }
+        self.line_changes = changes;
+    }
+
+    /// The marks of the lines that changed in a file.
+    ///
+    /// The path is the path of the file as git knows it: the path relative
+    /// to the root of the repository.
+    pub fn marks_of(&self, path: &str) -> Option<&BTreeMap<usize, LineChange>> {
+        self.line_changes.get(path)
+    }
+
+    /// The marks of the lines that changed in the file at this path.
+    ///
+    /// The path is the path of the file as the editor knows it: an absolute
+    /// one. The marks are kept under the path git knows, so the two are put
+    /// together here.
+    pub fn marks_of_the_file(&self, path: &Path) -> Option<&BTreeMap<usize, LineChange>> {
+        let relative = path.strip_prefix(&self.root).ok()?;
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        self.marks_of(&relative)
     }
 
     /// Reads the branches and the remotes of the repository.
@@ -1012,6 +1064,45 @@ const LABEL_WIDTH: f32 = 92.0;
 const COMMIT_ID_WIDTH: f32 = 72.0;
 /// The width of the column that says the name of the remote.
 const REMOTE_NAME_WIDTH: f32 = 96.0;
+
+/// The width of a run that is not to be wrapped.
+///
+/// The renderer draws the first line of a run and nothing else, so a run
+/// whose text is longer than the box it stands in must not be wrapped: a
+/// wrapped run shows only its first piece, and the piece can be a piece of
+/// nothing -- "C:" of the path "C:\Users\runneradmin\...". The box of the
+/// run cuts the text off where the box ends.
+const NOT_WRAPPED: f32 = 8192.0;
+
+/// Puts a piece of text in a column of the list.
+///
+/// The text is on one line, and the line is cut off at the end of the
+/// column: what is longer than the column is not shown.
+fn push_a_column(
+    scene: &mut codeweaver_render::FrameScene,
+    text: &str,
+    column: codeweaver_render::Rect,
+    viewport: codeweaver_render::Rect,
+    color: codeweaver_render::Color,
+) {
+    use codeweaver_render::{Rect, TextFamily, TextStyle};
+    scene.push_text(
+        text,
+        Rect::new(
+            column.origin.x,
+            column.origin.y,
+            NOT_WRAPPED,
+            column.size.height,
+        ),
+        TextStyle {
+            clip: viewport.intersection(column).unwrap_or(column),
+            color,
+            font_size: 13.0,
+            line_height: 18.0,
+            family: TextFamily::SansSerif,
+        },
+    );
+}
 
 /// The ground the panel of the changes stands on.
 ///
@@ -1127,46 +1218,34 @@ pub fn draw_panel(
                     } else {
                         (branch.name.clone(), theme.window.list_foreground)
                     };
-                    scene.push_text(
-                        text,
+                    push_a_column(
+                        scene,
+                        &text,
                         Rect::new(list.origin.x, y + 1.0, list.size.width, 20.0),
-                        TextStyle {
-                            clip: viewport,
-                            color,
-                            font_size: 13.0,
-                            line_height: 18.0,
-                            family: TextFamily::SansSerif,
-                        },
+                        viewport,
+                        color,
                     );
                 }
                 BranchItem::Remote(remote) => {
                     // The name of the remote, and where it is.
-                    scene.push_text(
-                        remote.name.clone(),
+                    push_a_column(
+                        scene,
+                        &remote.name,
                         Rect::new(list.origin.x, y + 1.0, REMOTE_NAME_WIDTH, 20.0),
-                        TextStyle {
-                            clip: viewport,
-                            color: theme.window.git_modified,
-                            font_size: 13.0,
-                            line_height: 18.0,
-                            family: TextFamily::SansSerif,
-                        },
+                        viewport,
+                        theme.window.git_modified,
                     );
-                    scene.push_text(
-                        remote.fetch_url.clone(),
+                    push_a_column(
+                        scene,
+                        &remote.fetch_url,
                         Rect::new(
                             list.origin.x + REMOTE_NAME_WIDTH + 4.0,
                             y + 1.0,
                             (list.size.width - REMOTE_NAME_WIDTH - 8.0).max(1.0),
                             20.0,
                         ),
-                        TextStyle {
-                            clip: viewport,
-                            color: theme.window.git_remote,
-                            font_size: 13.0,
-                            line_height: 18.0,
-                            family: TextFamily::SansSerif,
-                        },
+                        viewport,
+                        theme.window.git_remote,
                     );
                 }
             }
@@ -1189,32 +1268,24 @@ pub fn draw_panel(
                 );
             }
             // The number that names the commit, in a colour of its own.
-            scene.push_text(
-                commit.id.clone(),
+            push_a_column(
+                scene,
+                &commit.id,
                 Rect::new(list.origin.x, y + 1.0, COMMIT_ID_WIDTH, 20.0),
-                TextStyle {
-                    clip: viewport,
-                    color: theme.window.git_added,
-                    font_size: 13.0,
-                    line_height: 18.0,
-                    family: TextFamily::SansSerif,
-                },
+                viewport,
+                theme.window.git_added,
             );
-            scene.push_text(
-                commit.message.clone(),
+            push_a_column(
+                scene,
+                &commit.message,
                 Rect::new(
                     list.origin.x + COMMIT_ID_WIDTH + 4.0,
                     y + 1.0,
                     (list.size.width - COMMIT_ID_WIDTH - 8.0).max(1.0),
                     20.0,
                 ),
-                TextStyle {
-                    clip: viewport,
-                    color: theme.window.list_foreground,
-                    font_size: 13.0,
-                    line_height: 18.0,
-                    family: TextFamily::SansSerif,
-                },
+                viewport,
+                theme.window.list_foreground,
             );
         }
     } else {
@@ -1240,32 +1311,24 @@ pub fn draw_panel(
             } else {
                 theme.window.git_modified
             };
-            scene.push_text(
-                entry.label(),
+            push_a_column(
+                scene,
+                &entry.label(),
                 Rect::new(list.origin.x, y + 1.0, LABEL_WIDTH, 20.0),
-                TextStyle {
-                    clip: viewport,
-                    color: state_color,
-                    font_size: 13.0,
-                    line_height: 18.0,
-                    family: TextFamily::SansSerif,
-                },
+                viewport,
+                state_color,
             );
-            scene.push_text(
-                entry.path.clone(),
+            push_a_column(
+                scene,
+                &entry.path,
                 Rect::new(
                     list.origin.x + LABEL_WIDTH + 4.0,
                     y + 1.0,
                     list.size.width - LABEL_WIDTH - 8.0,
                     20.0,
                 ),
-                TextStyle {
-                    clip: viewport,
-                    color: theme.window.list_foreground,
-                    font_size: 13.0,
-                    line_height: 18.0,
-                    family: TextFamily::SansSerif,
-                },
+                viewport,
+                theme.window.list_foreground,
             );
         }
     }
@@ -1318,6 +1381,40 @@ pub fn draw_panel(
         },
     );
 
+    // How much changed: how many lines were added, how many were changed
+    // and how many were taken away. The three numbers are in the colours of
+    // the three kinds of change, so the eye finds them.
+    let changes = &panel.selected_changes;
+    if !changes.hunks.is_empty() {
+        let added: usize = changes.added().iter().map(|range| range.len()).sum();
+        let modified: usize = changes.modified().iter().map(|range| range.len()).sum();
+        let deleted: usize = changes.deleted().iter().map(|range| range.len()).sum();
+        let mut at = diff.origin.x + diff.size.width;
+        for (count, color) in [
+            (added, theme.window.git_added),
+            (modified, theme.window.git_modified),
+            (deleted, theme.window.git_deleted),
+        ] {
+            if count == 0 {
+                continue;
+            }
+            let text = format!("+{count}");
+            let width = measurer.measure(&text, 12.0).width;
+            at -= width + 4.0;
+            scene.push_text(
+                text,
+                Rect::new(at, diff.origin.y + 1.0, width + 2.0, 18.0),
+                TextStyle {
+                    clip: viewport,
+                    color,
+                    font_size: 12.0,
+                    line_height: 18.0,
+                    family: TextFamily::SansSerif,
+                },
+            );
+        }
+    }
+
     let lines: Vec<&str> = if details.is_empty() {
         panel.diff.lines().collect()
     } else {
@@ -1339,16 +1436,12 @@ pub fn draw_panel(
         } else {
             theme.window.text_quiet
         };
-        scene.push_text(
-            (*line).to_owned(),
+        push_a_column(
+            scene,
+            line,
             Rect::new(diff.origin.x, y + 1.0, diff.size.width, 20.0),
-            TextStyle {
-                clip: viewport,
-                color,
-                font_size: 13.0,
-                line_height: 18.0,
-                family: TextFamily::SansSerif,
-            },
+            viewport,
+            color,
         );
     }
     // The keys the panel takes are said at the bottom of it.
@@ -1900,5 +1993,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         let _ = std::fs::remove_dir_all(&remote);
         let _ = std::fs::remove_dir_all(&other);
+    }
+
+    /// The address of a remote is longer than the column it stands in.
+    ///
+    /// The renderer draws the first line of a run and nothing else, so a run
+    /// that is wrapped shows only its first piece: the address of a remote
+    /// on Windows would be shown as "C:". The run is therefore wider than
+    /// the column, and the column cuts it off.
+    #[test]
+    fn the_address_of_a_remote_is_one_line_and_is_cut_at_the_column() {
+        let address = r"C:\Users\runneradmin\AppData\Local\CodeWeaver\check\git-branch-remote";
+        let mut panel = GitPanel::new(PathBuf::from("C:/there-is-no-repository"), Vec::new());
+        panel.view = GitView::Branches;
+        panel.branch_items = vec![BranchItem::Remote(Remote {
+            name: "origin".to_owned(),
+            fetch_url: address.to_owned(),
+            push_url: String::new(),
+        })];
+
+        let mut scene = codeweaver_render::FrameScene::default();
+        let size = codeweaver_render::Size::new(1200.0, 800.0);
+        let viewport = codeweaver_render::Rect::new(0.0, 0.0, size.width, size.height);
+        let theme = crate::theme::builtin::registry()
+            .by_id_or_first("CodeWeaver Dark")
+            .clone();
+        let mut measurer = codeweaver_ui::MonospaceMeasurer::new(10.0);
+        draw_panel(&mut scene, viewport, size, &panel, &mut measurer, &theme.palette);
+
+        let run = scene
+            .glyph_runs
+            .iter()
+            .find(|run| run.text == address)
+            .expect("the address of the remote is drawn");
+        assert!(
+            run.bounds.size.width > run.clip.size.width,
+            "the run is wider than the column that cuts it: {} against {}",
+            run.bounds.size.width,
+            run.clip.size.width
+        );
+        // The column cuts the address off: the text does not run into the
+        // rest of the panel.
+        let column_right = 16.0 + REMOTE_NAME_WIDTH + 4.0 + (LIST_WIDTH - REMOTE_NAME_WIDTH - 8.0);
+        assert_eq!(run.clip.max_x(), column_right);
     }
 }

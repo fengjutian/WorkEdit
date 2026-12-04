@@ -255,10 +255,16 @@ function Count-Color($picture, [int]$left, [int]$top, [int]$width, [int]$height,
 }
 
 # The ground the text is drawn on: the most common colour of the area.
+#
+# The area can reach past the edge of the picture when the window is narrow,
+# and a pixel outside the picture is not a pixel at all: asking for one ends
+# the check with an error that says nothing about the editor.
 function Get-Ground($picture, [int]$left, [int]$top, [int]$width, [int]$height) {
     $counts = @{}
     for ($y = $top; $y -lt $top + $height; $y += 2) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
         for ($x = $left; $x -lt $left + $width; $x += 2) {
+            if ($x -lt 0 -or $x -ge $picture.Width) { continue }
             $pixel = $picture.GetPixel($x, $y)
             $key = "$($pixel.R),$($pixel.G),$($pixel.B)"
             if ($counts.ContainsKey($key)) { $counts[$key] += 1 } else { $counts[$key] = 1 }
@@ -303,6 +309,23 @@ function Region($shot, [double]$x, [double]$y, [double]$width, [double]$height) 
         Width = [int](To-Screen $width)
         Height = [int](To-Screen $height)
     }
+}
+
+# The width of the text of the first column of the window.
+#
+# The width of the area that the check measures was a number written down in
+# the check itself, and it did not change when the window did: on a narrow
+# window the area reached past the edge of the picture and the check died
+# with an error about pixels. The editor writes the width of the body into
+# its layout, and the check measures what is really there.
+function Get-BodyWidth($Layout) {
+    if ($Layout.columns -and @($Layout.columns).Count -gt 0) {
+        $body = @($Layout.columns)[0].body
+        if ($body -and $body.width -ne $null -and [double]$body.width -gt 0) {
+            return [double]$body.width
+        }
+    }
+    throw 'the layout on the disk does not say how wide the body of the text is'
 }
 
 function Start-Editor([string[]]$arguments) {
@@ -384,9 +407,10 @@ try {
 
         $layout = Get-LayoutOf $layoutFile ($before.Height / $script:Scale)
         $places = Get-Places $layout
+        $bodyWidth = Get-BodyWidth $layout
         Write-Host "the text of the document starts at $($places.TextLeft),$($places.TextTop)"
 
-        $text = Region $before $places.TextLeft $places.TextTop 700 ($places.LineHeight * 3)
+        $text = Region $before $places.TextLeft $places.TextTop $bodyWidth ($places.LineHeight * 3)
         $inkBefore = Count-Ink $before.Bitmap $text.Left $text.Top $text.Width $text.Height
         Write-Host "the text of the document: $inkBefore pixels of ink"
 
@@ -407,7 +431,7 @@ try {
         $matched = Save-Window $handle $shotMatched
         Write-Host "saved $shotMatched"
 
-        $bodyMatched = Region $matched $places.TextLeft $places.TextTop 700 ($places.LineHeight * 3)
+        $bodyMatched = Region $matched $places.TextLeft $places.TextTop $bodyWidth ($places.LineHeight * 3)
         $bracketsMatched = Count-Color $matched.Bitmap $bodyMatched.Left $bodyMatched.Top $bodyMatched.Width $bodyMatched.Height $BRACKET_RGB 16
         Write-Host "the block of the matching bracket: $bracketsMatched pixels"
 
@@ -423,7 +447,7 @@ try {
         $alone = Save-Window $handle $shotAlone
         Write-Host "saved $shotAlone"
 
-        $bodyAlone = Region $alone $places.TextLeft $places.TextTop 700 ($places.LineHeight * 3)
+        $bodyAlone = Region $alone $places.TextLeft $places.TextTop $bodyWidth ($places.LineHeight * 3)
         $bracketsAlone = Count-Color $alone.Bitmap $bodyAlone.Left $bodyAlone.Top $bodyAlone.Width $bodyAlone.Height $BRACKET_RGB 16
         Write-Host "the block of the matching bracket with the caret elsewhere: $bracketsAlone pixels"
 
@@ -431,7 +455,7 @@ try {
             ($bracketsAlone -eq 0) `
             "$bracketsAlone pixels of the colour of the bracket"
 
-        $textAfter = Region $alone $places.TextLeft $places.TextTop 700 ($places.LineHeight * 3)
+        $textAfter = Region $alone $places.TextLeft $places.TextTop $bodyWidth ($places.LineHeight * 3)
         $inkAfter = Count-Ink $alone.Bitmap $textAfter.Left $textAfter.Top $textAfter.Width $textAfter.Height
         Write-Host "the text of the document afterwards: $inkAfter pixels of ink"
 

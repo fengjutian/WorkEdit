@@ -414,6 +414,33 @@ function Count-InkRows($picture, [int]$left, [int]$top, [int]$width, [int]$heigh
     return $rows
 }
 
+# The number of the places that the search found.
+#
+# A row of the results has a small mark of a file in front of it, and the
+# mark is the only green thing in the side bar. The rows of the results are
+# counted by the marks and not by the rows of text: the title of the results
+# and the row that says that nothing was found are rows of text as well, and
+# they are not results.
+function Count-FileMarks($picture, [int]$left, [int]$top, [int]$width, [int]$height) {
+    $marks = 0
+    $inMark = $false
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+        $green = $false
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+            $pixel = $picture.GetPixel($x, $y)
+            if ($pixel.G -gt ($pixel.R + 12) -and $pixel.G -gt ($pixel.B + 12) -and $pixel.G -gt 70) {
+                $green = $true
+                break
+            }
+        }
+        if ($green -and -not $inMark) { $marks++; $inMark = $true }
+        if (-not $green) { $inMark = $false }
+    }
+    return $marks
+}
+
 function Start-Editor([string[]]$arguments) {
     Get-Process -Name mobius-editor -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
@@ -568,8 +595,12 @@ try {
         $resultTop = $sideTop + (To-Screen $SEARCH_BOX_HEIGHT)
         $foundRows = Count-InkRows $found.Bitmap ($found.Left + $sideLeft) ($found.Top + $resultTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $foundResults = [Math]::Max(0, $foundRows - 1)
+        $foundMarks = Count-FileMarks $found.Bitmap ($found.Left + $sideLeft) ($found.Top + $resultTop) $sideWidth $sideHeight
         Write-Host "rows of results in the side bar: $foundResults"
-        Check 'the places of the word are listed' ($foundResults -ge 4) "$foundResults rows of results in the side bar"
+        Write-Host "places that were found: $foundMarks"
+        Check 'the places of the word are listed' `
+            ($foundResults -ge 4 -and $foundMarks -ge 2) `
+            "$foundResults rows of results in the side bar, $foundMarks places that were found"
 
         # Alt+C turns the rule of the case on: the file that has the word in
         # another case is not found any more, and the side bar says which
@@ -582,10 +613,13 @@ try {
         Write-Host "saved $shotCase"
         $caseRows = Count-InkRows $caseShot.Bitmap ($caseShot.Left + $sideLeft) ($caseShot.Top + $resultTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $caseResults = [Math]::Max(0, $caseRows - 1)
+        $caseMarks = Count-FileMarks $caseShot.Bitmap ($caseShot.Left + $sideLeft) ($caseShot.Top + $resultTop) $sideWidth $sideHeight
         Write-Host "rows of results after the rule of the case was turned on: $caseResults"
+        Write-Host "places that were found after the rule of the case: $caseMarks"
         Check 'the rule of the case can be turned on' `
-            ($caseResults -lt $foundResults -and $caseResults -ge 2) `
-            "$caseResults rows of results, there were $foundResults"
+            ($caseResults -lt $foundResults -and $caseResults -ge 2 -and
+             $caseMarks -lt $foundMarks -and $caseMarks -ge 1) `
+            "$caseResults rows of results and $caseMarks places, there were $foundResults rows and $foundMarks places"
 
         # The enter key opens the place that is picked. The search stays in
         # the side bar: the document is in front again, and the editor says
@@ -598,9 +632,12 @@ try {
         Write-Host "saved $shotOpened"
         $openedResultRows = Count-InkRows $opened.Bitmap ($opened.Left + $sideLeft) ($opened.Top + $resultTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $openedResults = [Math]::Max(0, $openedResultRows - 1)
+        $openedMarks = Count-FileMarks $opened.Bitmap ($opened.Left + $sideLeft) ($opened.Top + $resultTop) $sideWidth $sideHeight
         Write-Host "rows of results after the place was opened: $openedResults"
+        Write-Host "places that were found after the place was opened: $openedMarks"
         Check 'the side bar still shows the results after the place is opened' `
-            ($openedResults -ge 2) "$openedResults rows of results in the side bar"
+            ($openedResults -ge 2 -and $openedMarks -ge 1) `
+            "$openedResults rows of results in the side bar, $openedMarks places that were found"
 
         $document = Count-In $opened $bodyLeft $bodyTop $bodyWidth $bodyHeight $BODY_RGB 3
         Write-Host "pixels of the document: $document"
@@ -616,7 +653,16 @@ try {
         # own, and that colour is not in the side bar any more. The rows of
         # the side bar are not the evidence of it: the tree of the files is
         # in the side bar too, and it has rows of its own.
-        $boxBefore = Count-In $opened $sideLeft $sideTop $sideWidth (To-Screen $SEARCH_BOX_HEIGHT) $SEARCH_BOX_RGB 0
+        #
+        # The whole height of the side bar is measured and not only the strip
+        # of the box: where the box stands is said by the layout of the
+        # editor, and the layout of the editor is not what is being looked
+        # at here. The colour of the box is the only thing that is.
+        #
+        # The picture that is looked at for the "before" is the one of the
+        # results: the place that was opened turned the search into a panel
+        # of its own, and the box is not in the side bar in that picture.
+        $boxBefore = Count-In $found $sideLeft $sideTop $sideWidth $sideHeight $SEARCH_BOX_RGB 0
         $previous = Focus-Editor $handle
         Send-Key $VK_ESCAPE
         Start-Sleep -Seconds 2
@@ -624,11 +670,11 @@ try {
         $closed = Save-Window $handle $shotClosed
         Write-Host "saved $shotClosed"
         $closedRows = Count-InkRows $closed.Bitmap ($closed.Left + $sideLeft) ($closed.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
-        $boxAfter = Count-In $closed $sideLeft $sideTop $sideWidth (To-Screen $SEARCH_BOX_HEIGHT) $SEARCH_BOX_RGB 0
+        $boxAfter = Count-In $closed $sideLeft $sideTop $sideWidth $sideHeight $SEARCH_BOX_RGB 0
         Write-Host "rows of text in the side bar after the escape: $closedRows"
         Write-Host "pixels of the ground of the box of the search: $boxBefore before the escape, $boxAfter after"
         Check 'the escape key closes the search' `
-            ($boxBefore -gt 500 -and $boxAfter -lt 50) `
+            ($boxBefore -gt 1000 -and $boxAfter -eq 0) `
             "$boxAfter pixels of the ground of the box of the search after the escape, there were $boxBefore"
 
         # The search opens again, and the word that is only in the build
@@ -646,8 +692,16 @@ try {
         Write-Host "saved $shotEmpty"
         $emptyRows = Count-InkRows $empty.Bitmap ($empty.Left + $sideLeft) ($empty.Top + $resultTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         $emptyResults = [Math]::Max(0, $emptyRows - 1)
-        Write-Host "rows of results for the word that is only in the build products: $emptyResults"
-        Check 'the build products are not searched' ($emptyResults -le 0) "$emptyResults rows of results in the side bar"
+        $emptyMarks = Count-FileMarks $empty.Bitmap ($empty.Left + $sideLeft) ($empty.Top + $resultTop) $sideWidth $sideHeight
+        Write-Host "rows of text for the word that is only in the build products: $emptyResults"
+        Write-Host "places that were found for the word that is only in the build products: $emptyMarks"
+        # The side bar says that nothing was found, and it says it in a row
+        # of text. A row of text is not a result: what a result looks like is
+        # the mark of a file in front of it, and there is no mark of a file
+        # when nothing was found.
+        Check 'the build products are not searched' `
+            ($emptyMarks -eq 0) `
+            "$emptyMarks places that were found for the word that is only in the build products"
 
         # The search is closed again: the replace opens a search of its own.
         $previous = Focus-Editor $handle

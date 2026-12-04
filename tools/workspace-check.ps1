@@ -136,6 +136,12 @@ $MARK = 15.0
 $TEXT_WIDTH = 300.0
 $TEXT_HEIGHT = 180.0
 
+# The colour of the numbers of the lines, editorLineNumber.foreground. The
+# numbers are the only thing of their colour in the strip of the line
+# numbers, and they are the only thing there that says how far apart the
+# rows of the text are.
+$NUMBER_RGB = @(92, 102, 122)
+
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p mobius-editor' first"
 }
@@ -360,6 +366,59 @@ function Get-Row-Distance($picture, [int]$left, [int]$top, [int]$width, [int]$he
     return ($bands[3].Top - $bands[0].Top) / 3.0
 }
 
+# The distance between the rows of the text, measured by the line numbers.
+#
+# The line numbers are the numbers of the rows, and they are drawn in one
+# colour of their own: the rows are told apart by the colour of the
+# numbers, and not by what is not the ground. The text of the document does
+# not have that: the server sends hints about the types of the names and
+# draws rows of its own for them, and a hint is not a letter, so the ink of
+# the text does not say how far apart the rows are.
+#
+# The distance that stands the most often is the distance between the rows:
+# the first group of numbers is not always a row of the document, and one
+# odd group among many does not change the rule.
+function Get-Number-Distance($picture, [int]$left, [int]$top, [int]$width, [int]$height, [int[]]$rgb, [int]$tolerance) {
+    $rows = @()
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+        $hit = $false
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+            $pixel = $picture.GetPixel($x, $y)
+            if ([Math]::Abs($pixel.R - $rgb[0]) -le $tolerance -and
+                [Math]::Abs($pixel.G - $rgb[1]) -le $tolerance -and
+                [Math]::Abs($pixel.B - $rgb[2]) -le $tolerance) {
+                $hit = $true
+                break
+            }
+        }
+        if ($hit) { $rows += $y }
+    }
+    if ($rows.Count -eq 0) { return 0 }
+    $tops = @()
+    $start = $rows[0]
+    $prev = $rows[0]
+    foreach ($y in $rows[1..($rows.Count - 1)]) {
+        if ($y -ne $prev + 1) { $tops += $start; $start = $y }
+        $prev = $y
+    }
+    $tops += $start
+    if ($tops.Count -lt 2) { return 0 }
+    $distances = @{}
+    for ($index = 1; $index -lt $tops.Count; $index++) {
+        $distance = $tops[$index] - $tops[$index - 1]
+        if ($distance -le 0) { continue }
+        if ($distances.ContainsKey($distance)) { $distances[$distance]++ } else { $distances[$distance] = 1 }
+    }
+    $best = 0
+    $most = 0
+    foreach ($distance in $distances.Keys) {
+        if ($distances[$distance] -gt $most) { $most = $distances[$distance]; $best = $distance }
+    }
+    return $best
+}
+
 # The place of an area of the window in the picture: the pixels of the window
 # become the pixels of the picture.
 function Region($shot, [double]$x, [double]$y, [double]$width, [double]$height) {
@@ -470,10 +529,15 @@ try {
         $height = [int]($shot.Height / $script:Factor)
         Write-Host "the window is $width by $height pixels"
 
-        # The text of the document, and the right of the status bar: the size
+        # The numbers of the lines, and the right of the status bar: the size
         # of the user is 100 percent, and that is what the editor draws.
-        $documentPlain = Region $shot $plainPlaces.TextLeft $plainPlaces.TextTop $TEXT_WIDTH $TEXT_HEIGHT
-        $distancePlain = Get-Row-Distance $shot.Bitmap $documentPlain.Left $documentPlain.Top $documentPlain.Width $documentPlain.Height
+        #
+        # The distance between the rows is measured by the line numbers, and
+        # not by the text: the text of the document has marks in front of it
+        # that are not letters, and a mark that stands the whole height of
+        # the body joins the rows of the text into one.
+        $numbersPlain = Region $shot ($plainPlaces.GutterLeft + $plainPlaces.GutterWidth - 24) $plainPlaces.GutterTop 24 ($plainPlaces.LineHeight * 8)
+        $distancePlain = Get-Number-Distance $shot.Bitmap $numbersPlain.Left $numbersPlain.Top $numbersPlain.Width $numbersPlain.Height $NUMBER_RGB 24
         $statusPlain = Region $shot ($width - 300) ($height - 20) 288 16
         $inkStatusPlain = Count-Ink $shot.Bitmap $statusPlain.Left $statusPlain.Top $statusPlain.Width $statusPlain.Height
         Write-Host "the rows of the text are $distancePlain pixels apart at the size of the user"
@@ -571,8 +635,11 @@ try {
 
         $three = Save-Window $handle $shotSized
         Write-Host "saved $shotSized"
-        $documentSized = Region $three $places.TextLeft $places.TextTop $TEXT_WIDTH $TEXT_HEIGHT
-        $distanceSized = Get-Row-Distance $three.Bitmap $documentSized.Left $documentSized.Top $documentSized.Width $documentSized.Height
+        # The line numbers, and not the text: the text of the document has
+        # marks in front of it that are not letters, and a mark that stands
+        # the whole height of the body joins the rows of the text into one.
+        $numbersSized = Region $three ($places.GutterLeft + $places.GutterWidth - 24) $places.GutterTop 24 ($places.LineHeight * 8)
+        $distanceSized = Get-Number-Distance $three.Bitmap $numbersSized.Left $numbersSized.Top $numbersSized.Width $numbersSized.Height $NUMBER_RGB 24
         $statusSized = Region $three ($width - 300) ($height - 20) 288 16
         $inkStatusSized = Count-Ink $three.Bitmap $statusSized.Left $statusSized.Top $statusSized.Width $statusSized.Height
         Write-Host "the rows of the text are $distanceSized pixels apart at the size of the workspace"

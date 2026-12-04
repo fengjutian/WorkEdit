@@ -405,7 +405,7 @@ try {
         Write-Host "saved $shotBefore"
 
         # The text of the document is on the screen.
-        $text = Region $before $TEXT_X $TEXT_Y 500 ($LINE * 3)
+        $text = Region $before $TEXT_X $TEXT_Y $places.BodyWidth ($LINE * 3)
         $inkBefore = Count-Ink $before.Bitmap $text.Left $text.Top $text.Width $text.Height
         Write-Host "the text of the document: $inkBefore pixels of ink"
 
@@ -434,7 +434,7 @@ try {
 
         # The second line of the file: it is under the arrow, and it goes
         # away when the region is folded.
-        $second = Region $before $TEXT_X ($TEXT_Y + $LINE) 500 $LINE
+        $second = Region $before $TEXT_X ($TEXT_Y + $LINE) $places.BodyWidth $LINE
         $inkSecond = Count-Ink $before.Bitmap $second.Left $second.Top $second.Width $second.Height
         Write-Host "the second line before the fold: $inkSecond pixels of ink"
 
@@ -444,7 +444,7 @@ try {
         $folded = Save-Window $handle $shotFolded
         Write-Host "saved $shotFolded"
 
-        $secondFolded = Region $folded $TEXT_X ($TEXT_Y + $LINE) 500 $LINE
+        $secondFolded = Region $folded $TEXT_X ($TEXT_Y + $LINE) $places.BodyWidth $LINE
         $inkSecondFolded = Count-Ink $folded.Bitmap $secondFolded.Left $secondFolded.Top $secondFolded.Width $secondFolded.Height
         Write-Host "the second line after the fold: $inkSecondFolded pixels of ink"
 
@@ -482,7 +482,7 @@ try {
         $open = Save-Window $handle $shotOpen
         Write-Host "saved $shotOpen"
 
-        $secondOpen = Region $open $TEXT_X ($TEXT_Y + $LINE) 500 $LINE
+        $secondOpen = Region $open $TEXT_X ($TEXT_Y + $LINE) $places.BodyWidth $LINE
         $inkSecondOpen = Count-Ink $open.Bitmap $secondOpen.Left $secondOpen.Top $secondOpen.Width $secondOpen.Height
         Write-Host "the second line after the region was opened: $inkSecondOpen pixels of ink"
 

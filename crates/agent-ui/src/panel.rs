@@ -1252,4 +1252,78 @@ mod tests {
         panel.begin_turn();
         assert!(panel.trace.iter().any(|entry| entry.kind == TraceKind::Check));
     }
+
+    #[test]
+    fn the_audit_is_the_part_of_the_trace_that_changed_something() {
+        let mut panel = AgentPanel::new();
+        panel.begin_turn();
+        panel.offer_diff("f.txt".to_owned(), "@@ -1,1 +1,2 @@\n a\n+b\n");
+        panel.decide_hunk("f.txt", 0, HunkDecision::Approved);
+        panel.record_applied("写入 1 个变更块".to_owned());
+        panel.record_check("检查通过".to_owned());
+
+        let audited: Vec<TraceKind> = panel.audit().iter().map(|entry| entry.kind).collect();
+        assert!(audited.contains(&TraceKind::Approval));
+        assert!(audited.contains(&TraceKind::Applied));
+        assert!(audited.contains(&TraceKind::Check));
+        // The turn itself is in the trace, but it did not change anything.
+        assert!(!audited.contains(&TraceKind::Turn));
+    }
+
+    #[test]
+    fn a_usage_that_is_reported_is_kept_and_added_up() {
+        let mut panel = AgentPanel::new();
+        panel.begin_turn();
+        panel.apply(SessionEvent::Usage {
+            usage: Usage {
+                input: Some(100),
+                output: Some(20),
+                total: Some(120),
+            },
+        });
+        assert_eq!(panel.usage.unwrap().total, Some(120));
+        assert_eq!(panel.total_usage.unwrap().input, Some(100));
+
+        panel.begin_turn();
+        panel.apply(SessionEvent::Usage {
+            usage: Usage {
+                input: Some(50),
+                output: Some(10),
+                total: Some(60),
+            },
+        });
+        assert_eq!(panel.total_usage.unwrap().input, Some(150));
+        assert_eq!(panel.total_usage.unwrap().total, Some(180));
+    }
+
+    #[test]
+    fn an_endpoint_that_reports_no_tokens_says_so() {
+        let mut panel = AgentPanel::new();
+        panel.begin_turn();
+        assert!(panel.usage.is_none());
+        assert_eq!(panel.usage_summary(), "未上报");
+    }
+
+    #[test]
+    fn the_clock_of_the_turn_moves_on() {
+        let mut panel = AgentPanel::new();
+        panel.begin_turn();
+        assert!(panel.running);
+        assert_eq!(panel.elapsed, Some(Duration::ZERO));
+        std::thread::sleep(Duration::from_millis(5));
+        panel.refresh_the_clock();
+        assert!(panel.elapsed.unwrap() >= Duration::from_millis(4));
+    }
+
+    #[test]
+    fn a_finished_turn_stops_the_clock() {
+        let mut panel = AgentPanel::new();
+        panel.begin_turn();
+        panel.apply(SessionEvent::TurnCompleted {
+            stop_reason: StopReason::EndTurn,
+        });
+        assert!(!panel.running);
+        assert_eq!(panel.elapsed, None);
+        assert!(panel.trace.iter().any(|entry| entry.kind == TraceKind::Finished));
+    }
 }

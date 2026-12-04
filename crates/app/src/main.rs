@@ -75,6 +75,9 @@ fn main() -> Result<()> {
     // The work that was not saved the last time is put back into the
     // editor: a crash does not throw it away.
     application.restore_the_hot_exit();
+    // What the agent did in the runs before this one is read back: the
+    // endpoint may be gone, but what it did is still there to be read.
+    application.resume_the_agent_history();
     if let Some(program) = options.adapter.clone() {
         application.set_debug_adapter(AdapterConfig::new(program, options.adapter_args.clone()));
     }

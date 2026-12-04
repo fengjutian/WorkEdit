@@ -1466,6 +1466,37 @@ mod tests {
     }
 
     #[test]
+    fn the_caret_is_drawn_once() {
+        let text = "fn main() {\n    let name = \"greeting\";\n}\n";
+        let (view, editor) = view_of(text);
+        let mut scene = FrameScene::default();
+        let mut measurer = MonospaceMeasurer::new(10.0);
+        let colors = theme();
+        view.draw(
+            &mut scene,
+            &editor,
+            "",
+            Rect::new(0.0, 0.0, 1000.0, 200.0),
+            no_overlay(&[]),
+            &mut measurer,
+            &colors,
+        );
+
+        let caret = theme().window.editor_cursor_foreground;
+        let carets: Vec<_> = scene
+            .quads
+            .iter()
+            .filter(|quad| quad.color == caret)
+            .collect();
+        assert_eq!(carets.len(), 1, "the caret is drawn once, and not on every line");
+        assert!(
+            carets[0].bounds.size.height <= 30.0,
+            "the caret is as high as a line of the text, and not as high as the body: {:?}",
+            carets[0].bounds
+        );
+    }
+
+    #[test]
     fn the_bracket_next_to_the_caret_is_drawn_on_the_body() {
         let text = "fn main() {\n    foo(1);\n}\n";
         let (view, editor) = view_of(text);

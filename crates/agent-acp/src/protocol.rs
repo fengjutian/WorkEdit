@@ -415,6 +415,53 @@ mod tests {
             new_text: "new\n".into(),
         }]);
     }
+
+    #[test]
+    fn a_usage_update_is_decoded() {
+        let update = SessionUpdate::parse(&serde_json::json!({
+            "sessionUpdate": "usage",
+            "usage": { "inputTokens": 1200, "outputTokens": 340, "totalTokens": 1540 }
+        }));
+        let Some(SessionUpdate::Usage(usage)) = update else {
+            panic!("expected a usage update");
+        };
+        assert_eq!(usage.input, Some(1200));
+        assert_eq!(usage.output, Some(340));
+        assert_eq!(usage.total, Some(1540));
+        assert!(usage.is_reported());
+    }
+
+    #[test]
+    fn the_field_names_of_the_other_runtimes_are_read_too() {
+        let update = SessionUpdate::parse(&serde_json::json!({
+            "sessionUpdate": "token_usage",
+            "usage": { "input_tokens": 26, "output_tokens": 5 }
+        }));
+        let Some(SessionUpdate::Usage(usage)) = update else {
+            panic!("expected a usage update");
+        };
+        assert_eq!(usage.input, Some(26));
+        assert_eq!(usage.output, Some(5));
+        // The sum is worked out when the endpoint does not say it.
+        assert_eq!(usage.total_or_worked_out(), Some(31));
+    }
+
+    #[test]
+    fn an_endpoint_that_reports_nothing_says_so() {
+        let usage = Usage::default();
+        assert!(!usage.is_reported());
+        // Not a zero: a zero says the turn used nothing, which is not the
+        // same as nobody having said.
+        assert_eq!(usage.summary(), "未上报");
+    }
+
+    #[test]
+    fn an_update_that_is_not_a_usage_one_is_kept_as_unknown() {
+        let update = SessionUpdate::parse(&serde_json::json!({
+            "sessionUpdate": "something_new"
+        }));
+        assert!(matches!(update, Some(SessionUpdate::Unknown(name)) if name == "something_new"));
+    }
 }
 
 /// The outcome of a permission request, as the editor answers it.

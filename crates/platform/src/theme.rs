@@ -151,6 +151,12 @@ pub struct Window {
     pub editor_line_number_foreground: Color,
     pub editor_line_number_active_foreground: Color,
     pub editor_gutter_background: Color,
+    /// The line between the numbers of the lines and the text itself.
+    ///
+    /// It is a line of its own, not a cursor: the color of the cursor is the
+    /// accent of the editor, and a line that has that color looks like a
+    /// cursor that is drawn on every line.
+    pub editor_gutter_separator_background: Color,
     pub editor_selection_background: Color,
     pub editor_inactive_selection_background: Color,
     pub editor_cursor_foreground: Color,
@@ -720,6 +726,12 @@ impl Window {
                 "editor.background",
                 rgb(25, 28, 35),
             ),
+            editor_gutter_separator_background: slot(
+                colors,
+                "codeweaver.editor.gutterSeparatorBackground",
+                "editorGroup.border",
+                rgb(41, 46, 56),
+            ),
             editor_selection_background: slot(
                 colors,
                 "editor.selectionBackground",
@@ -1285,6 +1297,18 @@ mod tests {
         assert_eq!(Kind::of_name("Light Modern"), Kind::Light);
         assert_eq!(Kind::of_name("Dark High Contrast"), Kind::HighContrast);
         assert_eq!(Kind::of_name("CodeWeaver Dark"), Kind::Dark);
+    }
+
+    #[test]
+    fn the_line_between_the_numbers_and_the_text_is_not_the_color_of_the_cursor() {
+        // The line that separates the numbers of the lines from the text is a
+        // line and not a cursor: with the color of the cursor it looks like a
+        // cursor that is drawn on every line of the document.
+        let window = Window::from_colors(&BTreeMap::new());
+        assert_ne!(
+            window.editor_gutter_separator_background, window.editor_cursor_foreground,
+            "the separator must not be drawn in the color of the cursor"
+        );
     }
 
     #[test]

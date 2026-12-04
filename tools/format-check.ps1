@@ -320,6 +320,41 @@ function Count-Difference($first, $second, [int]$left, [int]$top, [int]$width, [
     return $count
 }
 
+# The number of rows of the line numbers in a strip of the window.
+#
+# The numbers of the lines are drawn in a colour of their own, and they are
+# one group of pixels for every row of the text. They are counted and not
+# the text of the document: the text has hints in it that the server sends
+# when it has looked at the file, and a hint is not a letter and is not
+# there when the picture was taken.
+function Count-Number-Rows($picture, [int]$left, [int]$top, [int]$width, [int]$height) {
+    $rows = @()
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+        $hit = $false
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+            $pixel = $picture.GetPixel($x, $y)
+            $plain = [Math]::Abs($pixel.R - 92) -le 24 -and
+                     [Math]::Abs($pixel.G - 102) -le 24 -and
+                     [Math]::Abs($pixel.B - 122) -le 24
+            $active = [Math]::Abs($pixel.R - 209) -le 24 -and
+                      [Math]::Abs($pixel.G - 219) -le 24 -and
+                      [Math]::Abs($pixel.B - 237) -le 24
+            if ($plain -or $active) { $hit = $true; break }
+        }
+        if ($hit) { $rows += $y }
+    }
+    if ($rows.Count -eq 0) { return 0 }
+    $groups = 0
+    $previous = $rows[0]
+    foreach ($y in $rows[1..($rows.Count - 1)]) {
+        if ($y -ne $previous + 1) { $groups++ }
+        $previous = $y
+    }
+    return $groups + 1
+}
+
 # The place of an area of the window in the picture: the pixels of the window
 # become the pixels of the picture.
 function Region($shot, [double]$x, [double]$y, [double]$width, [double]$height) {
@@ -513,17 +548,28 @@ try {
         Check 'the formatted file is marked in the strip' ($mark -ge $markBefore + 3) "$mark pixels of the dirty mark, $markBefore before the formatting"
 
         # One undo takes the whole formatting back.
+        #
+        # The rows of the line numbers are the evidence of it: the server
+        # lays a file out into more rows than it had, and one undo has to
+        # take the rows back to the number they were. The text of the
+        # document is not the evidence: the server sends hints about the
+        # types of the names of the file when it has looked at it, and a
+        # hint arrives after the picture was taken and is not a letter.
+        $numbers = Region $before ($columns[0].gutter.x + $columns[0].gutter.width - 30) 100 30 540
+        $rowsBefore = Count-Number-Rows $before.Bitmap $numbers.Left $numbers.Top $numbers.Width $numbers.Height
         $previous = Focus-Editor $handle
         Send-Chord @($VK_CONTROL) $VK_Z
         $undone = $null
         $lastShot = $null
         $back = 0
+        $rowsUndone = 0
         for ($attempt = 1; $attempt -le 4; $attempt++) {
             Start-Sleep -Seconds 2
             $shot = Save-Window $handle $shotUndone
             $back = Count-Difference $before.Bitmap $shot.Bitmap $body.Left $body.Top $body.Width $body.Height
-            Write-Host "attempt ${attempt}: $back pixels of the body differ from the text before the formatting"
-            if ($back -le 20) {
+            $rowsUndone = Count-Number-Rows $shot.Bitmap $numbers.Left $numbers.Top $numbers.Width $numbers.Height
+            Write-Host "attempt ${attempt}: $back pixels of the body differ from the text before the formatting, $rowsUndone rows of line numbers, there were $rowsBefore"
+            if ($rowsUndone -eq $rowsBefore) {
                 $undone = $shot
                 break
             }
@@ -537,7 +583,9 @@ try {
                 $lastShot = $shot
             }
         }
-        Check 'one undo takes the formatting back' ($null -ne $undone) "$back pixels of the body differ from the text before the formatting"
+        Check 'one undo takes the formatting back' `
+            ($null -ne $undone) `
+            "$rowsUndone rows of line numbers after the undo, there were $rowsBefore before the formatting"
 
         # The mark of the file is the fact that says whether the undo
         # happened at all: a file whose text is the text on the disk is not

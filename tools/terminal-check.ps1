@@ -346,8 +346,21 @@ function Get-PanelTop($picture, [int]$left, [int]$bottom, [int]$limit, [int[]]$g
 
 # The content of the panel of the terminal: the place where the shell says
 # what it has to say.
+#
+# The editor writes its layout when the window changes. The panel of the
+# terminal is inside the window, so the size of the window does not change
+# when the panel is opened, and the layout that is on the disk can still be
+# the one of the window before the panel was there. The check waits for the
+# layout that says that the panel has a height.
 function Get-TerminalContent($shot) {
-    $panel = Get-Places (Get-LayoutOf $layoutFile ($shot.Height / $script:Scale))
+    $layout = $null
+    for ($attempt = 0; $attempt -lt 40; $attempt++) {
+        $layout = Get-LayoutOf $layoutFile ($shot.Height / $script:Scale)
+        if ([double]$layout.bottomHeight -gt 0) { break }
+        Write-Host "the layout on the disk has no panel at the bottom yet, waiting"
+        Start-Sleep -Milliseconds 250
+    }
+    $panel = Get-Places $layout
     return @{
         Left = $shot.Left + (To-Screen $panel.BottomLeft)
         Top = $shot.Top + (To-Screen $panel.BottomTop)

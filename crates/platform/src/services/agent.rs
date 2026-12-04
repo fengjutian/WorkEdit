@@ -216,7 +216,8 @@ fn format_the_time(seconds: u64) -> String {
         month += 1;
     }
     format!(
-        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"
+        "{year:04}-{:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z",
+        month + 1
     )
 }
 

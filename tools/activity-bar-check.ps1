@@ -144,8 +144,9 @@ $MOUSEEVENTF_LEFTUP = 0x0004
 # the check.
 $BAR_RGB = @(4, 4, 5)                # the ground of the bar with the activities, activityBar.background
 $SIDEBAR_RGB = @(5, 5, 6)            # the ground of the side bar, sideBar.background
+$EDITOR_RGB = @(3, 3, 4)             # the ground of the text, editor.background
 $MARK_RGB = @(77, 148, 245)          # the bar that marks the activity that is on screen, activityBar.activeBorder
-$STATUS_TEXT_RGB = @(199, 209, 230)  # the text of the status bar, statusBar.foreground
+$STATUS_TEXT_RGB = @(158, 168, 189)  # the text on the right of the status bar, statusBarItem.foreground
 
 # The places of the parts of the window are in the file the editor writes
 # them into, and not in this script: the bar with the activities, the side
@@ -444,7 +445,14 @@ try {
         Check 'the line numbers are drawn' ($numbers -gt 10) "$numbers pixels of the numbers of the lines"
 
         # 7. The status bar is at the bottom of the window, and it says something.
-        $statusText = Count-In $startShot 0 (To-Screen $places.StatusTop) (To-Screen 600.0) (To-Screen $places.StatusHeight) $STATUS_TEXT_RGB 14
+        #
+        # The text of the bar is on its right: the line, the column, the
+        # language, the encoding and the size. The left of the bar says
+        # something only when there is something to say, so the whole width
+        # of the bar is measured and the text that is always there is looked
+        # for. The text is drawn with edges that are blended with the ground
+        # under it, so only the pixels that are whole count.
+        $statusText = Count-In $startShot 0 (To-Screen $places.StatusTop) (To-Screen $places.ClientWidth) (To-Screen $places.StatusHeight) $STATUS_TEXT_RGB 14
         Write-Host "pixels of the text of the status bar: $statusText"
         Check 'the status bar is at the bottom' ($statusText -gt 30) "$statusText pixels of the text of the status bar"
 
@@ -468,14 +476,26 @@ try {
         # editor next to it: the two are two apart, so the tolerance is one.
         # A tolerance of six would count the ground of the editor as the
         # ground of the side bar, and the side bar would never be gone.
+        #
+        # The ground of the side bar alone does not say that the side bar is
+        # gone. The edge of the bar of the activities and the blended edges
+        # of the text of the editor are of the same colour, and they are
+        # there when the side bar is gone. What says that the side bar is
+        # gone is that the text of the editor stands where the side bar was.
         $sideBarBefore = Count-In $pickedShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 1
+        $editorBefore = Count-In $pickedShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $EDITOR_RGB 1
         Focus-Editor $handle
         Click-At $handle ($places.ActivityRight / 2.0) $secondActivityY
         $hiddenShot = Save-Window $handle $shotHidden
         Write-Host "saved $shotHidden"
         $sideBarAfter = Count-In $hiddenShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 1
+        $editorAfter = Count-In $hiddenShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $EDITOR_RGB 1
         Write-Host "pixels of the ground of the side bar: $sideBarBefore before, $sideBarAfter after"
-        Check 'picking the same activity again hides the side bar' (($sideBarBefore -gt 1000) -and ($sideBarAfter -lt 100)) "the ground of the side bar went from $sideBarBefore pixels to $sideBarAfter pixels"
+        Write-Host "pixels of the ground of the editor in that place: $editorBefore before, $editorAfter after"
+        Check 'picking the same activity again hides the side bar' `
+            (($sideBarBefore -gt 1000) -and ($sideBarAfter -lt 5000) -and
+             ($editorBefore -lt 1000) -and ($editorAfter -gt 1000)) `
+            "the ground of the side bar went from $sideBarBefore pixels to $sideBarAfter pixels, the ground of the editor from $editorBefore to $editorAfter"
 
         # 5. Ctrl+B shows the side bar again.
         Focus-Editor $handle
@@ -484,8 +504,11 @@ try {
         $shownShot = Save-Window $handle $shotShown
         Write-Host "saved $shotShown"
         $sideBarShown = Count-In $shownShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 1
+        $editorShown = Count-In $shownShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $EDITOR_RGB 1
         Write-Host "pixels of the ground of the side bar after Ctrl+B: $sideBarShown"
-        Check 'Ctrl+B shows the side bar again' ($sideBarShown -gt 1000) "$sideBarShown pixels of the ground of the side bar"
+        Check 'Ctrl+B shows the side bar again' `
+            (($sideBarShown -gt 5000) -and ($editorShown -lt 1000)) `
+            "$sideBarShown pixels of the ground of the side bar, $editorShown pixels of the ground of the editor"
 
         $passed = @($script:checks | Where-Object { $_.ok }).Count
         $failed = @($script:checks | Where-Object { -not $_.ok }).Count

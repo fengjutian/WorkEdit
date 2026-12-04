@@ -42,6 +42,17 @@ GPUI 的单向状态更新、帧调度和组件化思想，但不依赖 GPUI，�
 - 扩展市场：设置里写 `extensions.marketplaces`，安装框里写扩展的 id 就能装；
 - 全局搜索住在侧边栏里：查找框和替换框都在侧边栏顶上，结果按文件分组，
   替换框在 `Ctrl+Shift+H` 打开——之前它在侧边栏里是看不见的；
+- 问题面板可以筛选：面板顶上有一行筛选框，打字就把问题筛到只剩匹配的，
+  `Ctrl+Delete` 把筛选清掉，`Esc` 把键盘还给编辑器；
+- 行号旁边有 Git 的内联变更标记：改过的行在行号左边有一条色带，
+  绿的是新增、黄的是修改、红的是删除；源代码管理面板顶上还写着
+  这个文件加了几行、改了几行、删了几行；
+- Agent 面板有执行轨迹和审计：轨迹按发生的顺序列出这一轮做了什么
+  （开始、工具调用、变更、审批、应用、检查），审计单列出**改变了什么**
+  的那些事（审批了什么、写进了缓冲区什么、检查了什么）；
+- Agent 的每一轮都记在 `%APPDATA%\CodeWeaver\agent-history.json` 里：
+  运行时断了、编辑器重启了，问过什么、答了什么、用了多少 token、走过哪些步骤
+  都还在；`Ctrl+Alt+J` 把这些执行记录调出来看；
 - 窗口级回归：`tools/run-window-regression.ps1` 串行跑 `tools/` 下的检查，
   GitHub Actions 里手动触发（`.github/workflows/window-regression.yml`）；
 - `app -> platform -> render` 的单向依赖边界。
@@ -114,6 +125,33 @@ cargo run
 
 文件保存之后，它的备份就被删掉。设置页（`Ctrl+,`）的“文件”分类里 `files.hotExit`
 可以关掉这个行为（`off`），默认是 `onExit`。
+
+## Agent 的执行轨迹、用量与审计
+
+Agent 面板里除了对话和差异，还有三样东西：
+
+- **轨迹**：这一轮按发生的顺序发生了什么——开始、Agent 调了哪个工具、
+  提出了什么变更、哪一块被批准或拒绝、什么写进了缓冲区、跑了什么检查。
+  每一条都带着它发生在这一轮的第几毫秒。
+- **审计**：轨迹里**改变了什么**的那部分——审批了什么、写进了缓冲区什么、
+  检查了什么。审计是读回来给人看的，所以它单列一份，不和别的混在一起。
+- **用量**：这一轮用了多少 token。**端点没报就写「未上报」**，不写 0——
+  0 说的是"这一轮什么都没用"，那是假的；「未上报」说的是"没人告诉我们"，
+  那是真的。
+
+协议层面，端点可以用 `session/update` 发 `usage`（也可以用 `token_usage`、
+`usage_update`），字段名认 `inputTokens`/`input_tokens`/`promptTokens`
+和 `outputTokens`/`output_tokens`/`completionTokens`，外加 `totalTokens`。
+没发这个通知的端点，编辑器就显示「未上报」。
+
+## 运行时断了之后
+
+每一轮结束，编辑器都把这一轮记在 `%APPDATA%\CodeWeaver\agent-history.json` 里：
+问过什么、答了什么、为什么结束的、用了多少 token、走过哪些步骤。
+运行时断了、编辑器重启了，这些都还在——`Ctrl+Alt+J` 调出来看。
+
+这个文件是**单独**的一个文件，不和窗口的会话文件混在一起：一份坏掉的历史
+不该让窗口开不起来。文件里最多留 50 轮，旧的先走。
 
 ## 代码片段的占位符
 
@@ -205,11 +243,11 @@ cargo run -p codeweaver-platform --example file_agent_check
 
 ## 窗口级回归
 
-`tools/` 下有 32 个检查，每个都在真窗口里做一件事。串行跑它们的是：
+`tools/` 下有 33 个检查，每个都在真窗口里做一件事。串行跑它们的是：
 
 ```powershell
 powershell -File tools\run-window-regression.ps1                 # 28 个要桌面的检查
-powershell -File tools\run-window-regression.ps1 -Group external # 不抢桌面的那 4 个
+powershell -File tools\run-window-regression.ps1 -Group external # 不抢桌面的那 5 个
 ```
 
 **要桌面的检查会抢前台、注入按键、杀进程**，所以本地跑之前先想清楚；

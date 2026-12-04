@@ -10192,6 +10192,11 @@ impl NativeApplication {
                 self.status = Some("筛选已定，键盘已返回编辑器".to_owned());
             }
             Key::Named(NamedKey::Backspace) => self.problem_filter.forget_the_last(),
+            // The control key with the delete key throws the filter away: it
+            // is the way to say "show me everything again".
+            Key::Named(NamedKey::Delete) if self.modifiers.control_key() => {
+                self.problem_filter.clear()
+            }
             _ if !self.modifiers.control_key()
                 && let Some(text) = text
                 && !text.chars().any(char::is_control) => {
@@ -10441,6 +10446,10 @@ impl NativeApplication {
             panel.load_branches()?;
         }
         self.load_git_diff(&mut panel)?;
+        // The marks in the gutter are worked out here: git is asked about
+        // every changed file once, and the answer is kept, because the marks
+        // are drawn on every frame.
+        panel.load_the_changed_lines();
         Ok(panel)
     }
 
@@ -10851,22 +10860,30 @@ impl NativeApplication {
         if panel.view() == GitView::Commits {
             let Some(commit) = panel.selected_commit() else {
                 panel.diff.clear();
+                panel.selected_changes = git::LineChanges { hunks: Vec::new() };
                 return Ok(());
             };
             panel.diff = git::show(&panel.root, &commit.id)?;
+            panel.selected_changes = git::changed_lines(&panel.diff);
             return Ok(());
         }
         if panel.view() == GitView::Branches {
             // The branch view says what is known about the branch or the
             // remote that is picked, and no difference.
             panel.diff.clear();
+            panel.selected_changes = git::LineChanges { hunks: Vec::new() };
             return Ok(());
         }
         let Some(entry) = panel.selected_entry() else {
             panel.diff.clear();
+            panel.selected_changes = git::LineChanges { hunks: Vec::new() };
             return Ok(());
         };
         panel.diff = git::diff(&panel.root, &entry.path, entry.staged)?;
+        // The summary at the top of the diff says how many lines were added,
+        // changed and taken away. It is read out of the same diff, so the
+        // two cannot disagree.
+        panel.selected_changes = git::changed_lines(&panel.diff);
         Ok(())
     }
 
@@ -15307,6 +15324,7 @@ impl ApplicationHandler for NativeApplication {
                         focus_bounds,
                         agent: self.agent.as_ref(),
                         agent_error: self.agent_error.as_deref(),
+                        agent_history_text: self.agent_history_text.as_deref(),
                         agent_input: &self.agent_input,
                         agent_input_focused: self.agent_input_focused,
                         agent_scroll: &self.agent_scroll,
@@ -15590,6 +15608,8 @@ struct Chrome<'a> {
     focus_bounds: Option<Rect>,
     agent: Option<&'a AgentSession>,
     agent_error: Option<&'a str>,
+    /// The history of the agent, when the person asked to see it.
+    agent_history_text: Option<&'a str>,
     /// The question being written in the AI conversation panel.
     agent_input: &'a RenameBox,
     /// Whether the AI conversation input owns the keyboard.
@@ -15826,6 +15846,13 @@ fn push_the_chrome_of_a_column(
     breadcrumbs::draw(scene, viewport, layout.breadcrumbs, &pieces, theme);
 }
 
+/// The marks of git for a file that git knows nothing about.
+///
+/// It is empty, and it is the same empty map every time: a file that is not
+/// in a repository has no marks, and asking about it should not make one.
+static NO_GIT_MARKS: std::collections::BTreeMap<usize, git::LineChange> =
+    std::collections::BTreeMap::new();
+
 /// Draws the text of one column: the ground, the line numbers, the map and
 /// the text itself.
 #[allow(clippy::too_many_arguments)]
@@ -15837,6 +15864,7 @@ fn push_the_text_of_a_column(
     overlay: FindOverlay,
     breakpoints: &[BreakpointMark],
     input: &TextInputState,
+    git_marks: Option<&std::collections::BTreeMap<usize, git::LineChange>>,
     measurer: &mut RendererMeasurer,
     theme: &theme::Palette,
 ) {
@@ -15874,22 +15902,26 @@ fn push_the_text_of_a_column(
     // turns them into the linear ones before they go into the surface, and
     // the surface turns them back into the colours of the theme.
     scene.push_quad(body, theme.window.editor_background, viewport);
+    // The line between the numbers of the lines and the text: it has a color
+    // of its own, because the color of the cursor is the accent of the editor
+    // and a line of that color looks like a cursor on every line.
     scene.push_quad(
         Rect::new(layout.gutter.max_x(), body.origin.y, 1.0, body.size.height),
-        theme.window.focus_border,
+        theme.window.editor_gutter_separator_background,
         viewport,
     );
 
     // The line numbers are on the left of the text.
     let current_line = editor.buffer().line_of_offset(editor.caret().0);
     let arrows = folds.arrows(editor.buffer(), foldables);
-    let numbers = gutter::lines(
+    let numbers = gutter::lines_with_git(
         editor.buffer(),
         view.visual_lines(),
         layout.gutter,
         current_line,
         view.zoom().line_height(),
         &arrows,
+        git_marks.unwrap_or(&NO_GIT_MARKS),
     );
     gutter::draw(
         scene,
@@ -16258,6 +16290,14 @@ fn build_scene(
                     current: None,
                 }
             };
+            // The marks of git belong to the file on screen: they are the
+            // lines that changed in it, and they are drawn in the gutter
+            // beside the line numbers.
+            let git_marks = chrome.git.and_then(|panel| {
+                pane.document
+                    .as_ref()
+                    .and_then(|document| panel.marks_of_the_file(document.path()))
+            });
             push_the_text_of_a_column(
                 &mut scene,
                 viewport,
@@ -16266,6 +16306,7 @@ fn build_scene(
                 overlay,
                 &column.breakpoints,
                 input,
+                git_marks,
                 &mut measurer,
                 theme,
             );
@@ -16289,6 +16330,7 @@ fn build_scene(
             &layout,
             chrome.agent,
             chrome.agent_error,
+            chrome.agent_history_text,
             chrome.agent_input,
             chrome.agent_input_focused,
             chrome.agent_scroll,
@@ -17855,6 +17897,7 @@ fn push_agent_panel(
     layout: &WindowLayout,
     agent: Option<&AgentSession>,
     agent_error: Option<&str>,
+    agent_history_text: Option<&str>,
     input: &RenameBox,
     input_focused: bool,
     scroll: &std::cell::Cell<Option<f32>>,
@@ -18058,7 +18101,10 @@ fn push_agent_panel(
             // report them: the panel does not show a zero, because a zero
             // says the turn used nothing, which is not what happened.
             let mut facts = Vec::new();
-            if let Some(elapsed) = panel.elapsed {
+            // The clock of the session is the clock of the turn: it is the
+            // one that was started when the question was sent.
+            if session.is_running() {
+                let elapsed = session.elapsed();
                 facts.push(format!("用时 {:.1}s", elapsed.as_secs_f64()));
             }
             facts.push(format!("tokens {}", panel.usage_summary()));
@@ -18071,7 +18117,13 @@ fn push_agent_panel(
         }
         None => match agent_error {
             Some(error) => (error.to_owned(), true),
-            None => (String::new(), false),
+            // The history of the agent is shown where the conversation is,
+            // even when there is no conversation: the endpoint may be gone,
+            // and what it did is still worth reading.
+            None => match agent_history_text {
+                Some(text) => (text.to_owned(), true),
+                None => (String::new(), false),
+            },
         },
     };
 
@@ -25723,7 +25775,6 @@ mod tests {
         )).expect("the empty explorer offers a folder button");
         app.press_the_side_bar(button.rect.origin, panel, &[]);
         assert!(app.add_folder_box.is_some());
-
         let root = scratch_dir("explorer-open-folder");
         let file = root.join("notes.txt");
         fs::write(&file, "notes").expect("the file is written");
@@ -26764,6 +26815,12 @@ mod tests {
         let mut app = NativeApplication::new(None).expect("the application starts");
 
         app.sidebar.section = Section::Builtin(Activity::Files);
+        // The buttons of the resource manager are the ones of a folder that
+        // is open: without a folder there is nothing to refresh and nothing
+        // to collapse. The test opens one, so that it is about the buttons
+        // of the section and not about the state of the section.
+        let root = scratch_dir("title-bar-of-the-explorer");
+        app.tree = Some(codeweaver_workspace::tree::FileForest::single(root));
         let explorer = app.the_actions_of_the_title_bar();
         assert!(explorer.iter().any(|action| action.command == "explorer.refresh"));
         assert!(explorer.iter().any(|action| action.command == "explorer.collapseAll"));
