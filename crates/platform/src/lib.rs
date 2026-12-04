@@ -2376,7 +2376,13 @@ impl NativeApplication {
             }
             // A file that is too big is not backed up: writing it again
             // every few seconds is a cost nobody asked for.
-            if document.path().metadata().map(|data| data.len()).unwrap_or(0) > hot_exit::MAX_BYTES {
+            if document
+                .path()
+                .metadata()
+                .map(|data| data.len())
+                .unwrap_or(0)
+                > hot_exit::MAX_BYTES
+            {
                 continue;
             }
             let path = document.path().to_path_buf();
@@ -17466,7 +17472,11 @@ mod tests {
         app.editor_mut().insert("edited ").unwrap();
         app.sync_dirty_flags();
         app.pump_hot_exit();
-        assert_eq!(hot_exit::read_all(&backups).len(), 1, "the work is in a backup");
+        assert_eq!(
+            hot_exit::read_all(&backups).len(),
+            1,
+            "the work is in a backup"
+        );
 
         app.save_tab(active_tab(&app));
 

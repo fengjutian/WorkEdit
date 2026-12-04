@@ -198,4 +198,27 @@ fn markdown(source: &str, rows: &mut Vec<Row>) {
             _ => {}
         }
     }
+    if !text.is_empty() {
+        push_rows(rows, text.trim_end(), indent, size, monospace);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_preview_parses_nested_values_and_markdown_blocks() {
+        let examples = [
+            ("data.json", r#"{"items":[42]}"#, "[0]  42"),
+            ("data.yml", "items:\n  - 42\n", "[0]  42"),
+            ("README.md", "# Heading\n\nA **paragraph**.", "A paragraph."),
+        ];
+        for (path, source, expected) in examples {
+            let preview = Preview::open(Path::new(path), || source.to_owned()).unwrap();
+            assert!(preview.rows.iter().any(|row| row.text == expected));
+        }
+        let invalid = Preview::open(Path::new("data.json"), || "{".to_owned()).unwrap();
+        assert!(invalid.rows[0].text.starts_with("解析失败"));
+    }
 }
