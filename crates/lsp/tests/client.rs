@@ -257,3 +257,113 @@ fn the_edits_of_a_formatting_request_arrive() {
     assert_eq!(edits[1].new_text, "\n");
     assert_eq!(edits[1].range.start, Position::new(0, 12));
 }
+
+#[test]
+fn the_semantic_tokens_of_the_server_arrive() {
+    let client = client();
+    assert!(client.supports_semantic_tokens());
+    client
+        .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
+        .expect("the document opens");
+
+    client
+        .request_semantic_tokens("file:///tmp/main.rs")
+        .expect("the request goes through");
+
+    let answer = wait_for(|| {
+        let mut answers = client.drain_semantic_tokens();
+        (!answers.is_empty()).then(|| answers.remove(0))
+    });
+    let tokens = answer.expect("the server answered");
+    // Two tokens: the word "fn" and the name of the function.
+    assert_eq!(tokens.data, vec![0, 0, 2, 0, 0, 0, 3, 4, 1, 1]);
+
+    // The legend says what the numbers mean.
+    let abilities = client.abilities();
+    let legend = abilities
+        .semantic_tokens_legend()
+        .expect("the server says what it paints");
+    assert_eq!(legend.token_types, vec!["keyword", "function", "variable"]);
+    assert_eq!(legend.token_modifiers, vec!["declaration", "definition"]);
+}
+
+#[test]
+fn the_signature_help_of_the_server_arrives() {
+    let client = client();
+    assert!(client.supports_signature_help());
+    client
+        .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
+        .expect("the document opens");
+
+    client
+        .request_signature_help("file:///tmp/main.rs", Position::new(0, 8))
+        .expect("the request goes through");
+
+    let answer = wait_for(|| {
+        let mut answers = client.drain_signature_helps();
+        (!answers.is_empty()).then(|| answers.remove(0))
+    });
+    let help = answer.expect("the server answered");
+    assert_eq!(help.signatures.len(), 1);
+    let signature = &help.signatures[0];
+    assert_eq!(signature.label, "fn main(a: i32, b: &str)");
+    assert_eq!(signature.documentation.as_deref(), Some("The entry point."));
+    assert_eq!(signature.parameters.len(), 2);
+    assert_eq!(signature.parameters[0].label, "a: i32");
+    assert_eq!(
+        signature.parameters[0].documentation.as_deref(),
+        Some("The first argument.")
+    );
+    // The second argument is given as the two places of the label that it
+    // is written in.
+    assert_eq!(signature.parameters[1].label, "b: &str");
+    assert_eq!(help.active_signature, Some(0));
+    assert_eq!(help.active_parameter, Some(0));
+}
+
+#[test]
+fn the_code_lenses_of_the_server_arrive() {
+    let client = client();
+    assert!(client.supports_code_lens());
+    client
+        .did_open("file:///tmp/main.rs", "rust", 1, "fn main() {}\n")
+        .expect("the document opens");
+
+    client
+        .request_code_lens("file:///tmp/main.rs")
+        .expect("the request goes through");
+
+    let answer = wait_for(|| {
+        let mut answers = client.drain_code_lenses();
+        (!answers.is_empty()).then(|| answers.remove(0))
+    });
+    let lenses = answer.expect("the server answered");
+    assert_eq!(lenses.len(), 1);
+    assert_eq!(lenses[0].range.start, Position::new(0, 0));
+    assert_eq!(lenses[0].range.end, Position::new(0, 12));
+    let command = lenses[0].command.as_ref().expect("the lens has a command");
+    assert_eq!(command.title, "Run the tests");
+    assert_eq!(command.command, "cargo.test");
+    assert_eq!(command.arguments.as_ref().map(Vec::len), Some(1));
+}
+
+#[test]
+fn a_server_that_can_do_none_of_it_is_not_asked() {
+    // A root whose name ends with "quiet" gets a server that says it can
+    // do none of the three things.
+    let config = ServerConfig::new(env!("CARGO_BIN_EXE_fake-lsp-server"), Vec::new());
+    let client = Client::start(&config, Path::new("quiet")).expect("the server starts");
+    wait_for(|| client.is_ready().then_some(()));
+    assert!(!client.supports_semantic_tokens());
+    assert!(!client.supports_signature_help());
+    assert!(!client.supports_code_lens());
+    // The requests are refused instead of being asked: the server cannot
+    // answer them.
+    assert!(client.request_semantic_tokens("file:///tmp/main.rs").is_err());
+    assert!(
+        client
+            .request_signature_help("file:///tmp/main.rs", Position::new(0, 0))
+            .is_err()
+    );
+    assert!(client.request_code_lens("file:///tmp/main.rs").is_err());
+}

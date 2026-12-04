@@ -397,6 +397,7 @@ pub fn default_registry() -> CommandRegistry {
         command("editor.gotoDefinition", "转到定义", "导航", "f12", When::HasFile),
         command("editor.findReferences", "查找所有引用", "导航", "shift+f12", When::HasFile),
         command("editor.showHover", "显示悬浮提示", "导航", "ctrl+alt+h", When::HasFile),
+        command("editor.signatureHelp", "显示签名提示", "导航", "ctrl+shift+space", When::HasFile),
         command("navigation.back", "返回上一个位置", "导航", "alt+arrowleft", When::Always),
         command("navigation.forward", "前进到下一个位置", "导航", "alt+arrowright", When::Always),
         command("editor.find", "在文件中查找", "编辑", "ctrl+f", When::Always),

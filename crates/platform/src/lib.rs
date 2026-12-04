@@ -6393,8 +6393,7 @@ impl NativeApplication {
         }
     }
 
-    fn request_hover(&mut self) {
-        if self.navigation_request.is_some() || self.hover_pending {
+    fn request_hover(&mut self) {        if self.navigation_request.is_some() || self.hover_pending {
             self.status = Some("上一个语言请求还没有返回".to_owned());
             return;
         }
@@ -10860,6 +10859,7 @@ impl NativeApplication {
             "editor.gotoDefinition" => self.request_navigation(NavigationRequest::Definition),
             "editor.findReferences" => self.request_navigation(NavigationRequest::References),
             "editor.showHover" => self.request_hover(),
+            "editor.signatureHelp" => self.request_signature_help(),
             "navigation.back" => self.navigate_back(),
             "navigation.forward" => self.navigate_forward(),
             "editor.find" => self.open_find(false),
@@ -12926,6 +12926,7 @@ impl ApplicationHandler for NativeApplication {
                         rename: self.rename_box.as_ref(),
                         completion: self.completion.as_ref().filter(|_| completion_is_current),
                         hover: self.hover.as_deref(),
+                        signature_help: self.signature_help.text(),
                         actions: self.actions.as_ref(),
                         task_panel,
                         active_column: self.groups.active(),
@@ -13146,6 +13147,8 @@ struct Chrome<'a> {
     completion: Option<&'a CompletionPopup>,
     /// The language-server hover shown beside the caret.
     hover: Option<&'a str>,
+    /// The tip of the call the caret is in, shown beside the caret.
+    signature_help: Option<&'a str>,
     /// The things the server offers to do, when the list is open.
     actions: Option<&'a ActionPopup>,
     /// The output of the task, when the panel is open.
@@ -13939,6 +13942,15 @@ fn build_scene(
     }
 
     if let Some(text) = chrome.hover
+        && let Some(tab) = active_tab
+        && let Some(pane) = panes.get_mut(tab)
+        && let Some(point) = pane.view.point_of(pane.editor.caret().0)
+    {
+        push_hover(&mut scene, viewport, body, point, text, theme);
+    }
+
+    // The tip of the call the caret is in floats under the caret as well.
+    if let Some(text) = chrome.signature_help
         && let Some(tab) = active_tab
         && let Some(pane) = panes.get_mut(tab)
         && let Some(point) = pane.view.point_of(pane.editor.caret().0)

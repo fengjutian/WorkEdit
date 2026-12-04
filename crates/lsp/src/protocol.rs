@@ -668,13 +668,13 @@ fn read_parameter_label(value: Option<&serde_json::Value>, signature: &str) -> S
     let Some(entries) = value.as_array() else {
         return value.to_string();
     };
-    if entries.len() == 2 {
-        if let (Some(start), Some(end)) = (entries[0].as_u64(), entries[1].as_u64()) {
-            return match slice_utf16(signature, start as u32, end as u32) {
-                Some(text) => text.to_owned(),
-                None => format!("({start}..{end})"),
-            };
-        }
+    if entries.len() == 2
+        && let (Some(start), Some(end)) = (entries[0].as_u64(), entries[1].as_u64())
+    {
+        return match slice_utf16(signature, start as u32, end as u32) {
+            Some(text) => text.to_owned(),
+            None => format!("({start}..{end})"),
+        };
     }
     value.to_string()
 }
@@ -948,11 +948,10 @@ impl ServerCapabilities {
 /// and nothing else — or an object that holds the options together. Both
 /// say the same thing, and a server that says nothing cannot do it.
 fn says_yes(value: Option<&serde_json::Value>) -> bool {
-    match value {
-        Some(serde_json::Value::Bool(true)) => true,
-        Some(serde_json::Value::Object(_)) => true,
-        _ => false,
-    }
+    matches!(
+        value,
+        Some(serde_json::Value::Bool(true)) | Some(serde_json::Value::Object(_))
+    )
 }
 
 /// Reads what the server says about renaming.
