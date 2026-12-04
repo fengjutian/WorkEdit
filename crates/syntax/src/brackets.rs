@@ -181,6 +181,13 @@ mod tests {
     }
 
     #[test]
+    fn the_bracket_in_front_of_the_caret_is_found() {
+        let text = "fn main() {\n    let value = compute(first_argument, second_argument);\n}\n";
+        let caret = text.find("second_argument)").unwrap() + "second_argument)".len();
+        assert_eq!(found(Language::Rust, text, caret), Some("(".to_owned()));
+    }
+
+    #[test]
     fn the_braces_of_a_block_are_paired() {
         let text = "fn main() {\n    let x = 1;\n}\n";
         let caret = text.find('{').unwrap() + 1;

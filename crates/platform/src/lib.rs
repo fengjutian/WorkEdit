@@ -22152,6 +22152,53 @@ mod tests {
     }
 
     #[test]
+    fn the_bracket_next_to_a_caret_that_moved_is_found() {
+        let directory = scratch_dir("bracket-moved");
+        let file = directory.join("file.rs");
+        fs::write(
+            &file,
+            "fn main() {\n    let value = compute(first_argument, second_argument);\n}\n",
+        )
+        .unwrap();
+
+        let mut app = NativeApplication::new(Some(file)).expect("the application starts");
+        app_with_layout(&mut app);
+        // The highlighter is asked about the caret that is there when the file
+        // opens: one that is not next to a bracket.
+        assert!(wait_for_syntax(&mut app), "the highlighter answers");
+
+        let text = app.editor().text();
+        // The caret walks to the bracket of the call: to the start of the line
+        // of the call, to the end of it, and to the bracket itself.
+        let start_of_the_line = TextOffset(text.find("    let value").unwrap());
+        app.editor_mut().set_carets(&[start_of_the_line]);
+        app.pump_syntax();
+        let end_of_the_line = TextOffset(text.find("second_argument);").unwrap() + "second_argument);".len());
+        app.editor_mut().set_carets(&[end_of_the_line]);
+        app.pump_syntax();
+        let after_the_bracket = TextOffset(text.find("second_argument)").unwrap() + "second_argument)".len());
+        app.editor_mut().set_carets(&[after_the_bracket]);
+
+        // The answer is waited for in a way that does not depend on the caret
+        // having moved the highlighter: the wait ends when the bracket is
+        // there, and not when something else changed.
+        let mut matching = None;
+        for _ in 0..400 {
+            app.pump_syntax();
+            matching = app.panes[front_tab(&app.groups)].matching.clone();
+            if matching.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let matching = matching.expect("the bracket that goes with the one next to the caret is found");
+        assert_eq!(
+            &text[matching], "(",
+            "the bracket that goes with the one next to the caret is found"
+        );
+    }
+
+    #[test]
     fn a_caret_that_is_not_next_to_a_bracket_finds_none() {
         let directory = scratch_dir("no-bracket");
         let file = directory.join("file.rs");
