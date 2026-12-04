@@ -35,7 +35,7 @@
 #[path = "i18n.rs"] pub mod i18n;
 #[path = "workbench/input.rs"] mod input;
 #[path = "config/keybindings.rs"] mod keybindings;
-#[path = "config/when.rs"] mod when;
+#[path = "config/when.rs"] pub mod when;
 #[path = "services/launch.rs"] mod launch;
 #[path = "workbench/layout.rs"] mod layout;
 #[path = "services/lsp.rs"] mod lsp;
@@ -63,7 +63,7 @@
 #[path = "services/telemetry.rs"] mod telemetry;
 #[path = "services/terminal.rs"] mod terminal;
 #[path = "services/large_file.rs"] mod large_file;
-#[path = "services/workspace_undo.rs"] mod workspace_undo;
+#[path = "services/workspace_undo.rs"] pub mod workspace_undo;
 #[path = "ui/tab_menu.rs"] mod tab_menu;
 mod theme;
 #[cfg(test)]

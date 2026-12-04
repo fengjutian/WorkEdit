@@ -1,25 +1,32 @@
 //! Undo across files: one edit touches several files, one Ctrl+Z takes all of them back.
 //!
-//! 编辑器自己的 undo 栈是每个文档一个，一次编辑退一步。跨文件的编辑不一样：
-//! 工作区里做一次多文件查找替换，改的是好几个文件，退的时候也应该只按一次
-//! Ctrl+Z，把这批文件**全部**退回去。
+//! The editor's own undo stack is one stack per document, and one edit is one
+//! step. An edit that spans files is different: a find and replace over the
+//! workspace touches several files, and taking it back should also be a single
+//! Ctrl+Z that puts **all** of them back.
 //!
-//! [`WorkspaceUndo`] 就是存这种跨文件编辑的栈。[`UndoGroup`] 是一次跨文件编辑
-//! （一个撤销单元），里面每个 [`DocumentUndo`] 是一个文件的账。
+//! [`WorkspaceUndo`] is the stack that holds such cross-file edits. [`UndoGroup`]
+//! is one cross-file edit (one undo unit), and every [`DocumentUndo`] inside it
+//! is the record of one file.
 //!
-//! # 组内条目的顺序
+//! # The order of the entries in a group
 //!
-//! 一次编辑同时改 A、B 两个文件时，回退必须按**与当初应用相反的顺序**回退：
-//! 先回退后应用的那个文件。跨文件的改动常常互相依赖先后（一个文件里写的
-//! 可能是另一个文件里的行号），顺序错了偏移就对不上。
+//! When one edit changes the files A and B, the rollback has to go in **the
+//! reverse of the order the edit was applied in**: the file that was changed
+//! last is taken back first. Cross-file changes often depend on that order (a
+//! line written in one file may be a line number in another), and the offsets
+//! do not line up when the order is wrong.
 //!
-//! [`UndoGroup`] 保证这一点：撤销拿到的组里，条目已经按回退顺序排好，
-//! 调用方照着 [`UndoGroup::steps`] 给出的顺序应用就行。
+//! [`UndoGroup`] takes care of that: the entries of a group are already sorted
+//! in rollback order, and the caller applies them in the order
+//! [`UndoGroup::steps`] gives.
 //!
-//! # 这个模块不碰窗口
+//! # This module does not touch the window
 //!
-//! 模块只管账，不管 buffer：把逆事务写回文档是调用方的事（[`UndoApplier`]）。
-//! 这样它可以被单测，也不依赖窗口的状态。
+//! The module only keeps the records; it does not own the buffers. Writing the
+//! inverse transaction back into the document is the job of the caller
+//! ([`UndoApplier`]). That way it can be unit tested and does not depend on the
+//! state of the window.
 
 use std::{
     ops::Range,
@@ -29,22 +36,24 @@ use std::{
 
 use codeweaver_text::{Buffer, BufferVersion, TextEdit, TextOffset, Transaction};
 
-/// 一个文件在一次跨文件编辑里改前改后的两份文本。
+/// The text of a file before and after one cross-file edit.
 ///
-/// 缓冲区里的编辑不需要它：缓冲区自己知道自己的文本，逆事务就够用。写进磁盘
-/// 的编辑需要它——文件不在编辑器里的时候，只有这两份文本能说出该写回哪一份。
-/// 它也是「这份账还是不是新的」这个问题的答案：文件现在的文本和它对不上，
-/// 就说明有人在这次编辑之后又动过这个文件。
+/// Edits inside a buffer do not need it: the buffer knows its own text, and the
+/// inverse transaction is enough. Edits that reach the disk do need it — when
+/// the file is not in the editor, these two texts are the only thing that says
+/// which of them has to be written back. It also answers the question of
+/// whether the record is still current: when the text of the file does not
+/// match it, someone has touched the file since this edit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileContent {
-    /// 编辑之前的文本。
+    /// The text before the edit.
     pub before: String,
-    /// 编辑之后的文本。
+    /// The text after the edit.
     pub after: String,
 }
 
 impl FileContent {
-    /// 编辑前后的两份文本。
+    /// The text before and after the edit.
     pub fn new(before: impl Into<String>, after: impl Into<String>) -> Self {
         Self {
             before: before.into(),
