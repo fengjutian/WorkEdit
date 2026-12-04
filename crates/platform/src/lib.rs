@@ -3003,14 +3003,6 @@ impl NativeApplication {
     /// the one it is installed from, and the market it came from is written
     /// down with the extension.
     fn install_the_extension_from_a_market(&mut self, id: &str) -> bool {
-        let Some(folder) = self.the_extension_folder() else {
-            self.status = Some("找不到你的扩展目录，装不了扩展".to_owned());
-            return false;
-        };
-        let Some(store_path) = self.extension_store_path.clone() else {
-            self.status = Some("找不到扩展的开关文件，装不了扩展".to_owned());
-            return false;
-        };
         let markets = self.user_settings.texts(EXTENSION_MARKETPLACES);
         if markets.is_empty() {
             self.status = Some(format!(
@@ -3018,6 +3010,15 @@ impl NativeApplication {
             ));
             return false;
         }
+        let Some(folder) = self.the_extension_folder() else {
+            self.status = Some("找不到你的扩展目录，装不了扩展".to_owned());
+            return false;
+        };
+        let Some(store_path) = self.extension_store_path.clone().or_else(extensions::user_path)
+        else {
+            self.status = Some("找不到扩展的开关文件，装不了扩展".to_owned());
+            return false;
+        };
         let mut said = format!("市场里没有扩展 {id}");
         for market in &markets {
             match extensions::install_from_registry(
@@ -15635,6 +15636,32 @@ mod tests {
             .view
             .layout(pane.editor.buffer(), 1000.0, 200.0, &mut measurer);
         app
+    }
+
+    #[test]
+    fn an_extension_that_is_not_a_path_is_looked_for_in_the_markets() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        // Without a market there is nowhere to look.
+        assert!(!app.install_the_extension("publisher.name"));
+        assert!(app.status.as_deref().is_some_and(|text| text.contains("没有配市场")));
+    }
+
+    #[test]
+    fn a_market_that_does_not_have_the_extension_says_so() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let market = crate::testing::scratch_dir("market-check").join("market.json");
+        std::fs::write(&market, "{ \"extensions\": [] }").expect("the market is written");
+        let _ = app.user_settings.set(
+            EXTENSION_MARKETPLACES,
+            serde_json::json!([market.display().to_string()]),
+        );
+        // The name is not a path, so the editor looks for it in the market —
+        // and the market does not have it.
+        assert!(!app.install_the_extension("publisher.name"));
+        assert!(app
+            .status
+            .as_deref()
+            .is_some_and(|text| text.contains("里没有扩展 publisher.name")));
     }
 
     #[test]

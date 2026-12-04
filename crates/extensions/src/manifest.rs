@@ -32,6 +32,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::compat;
+
 /// One command an extension adds to the editor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Contribution {
@@ -193,6 +195,27 @@ pub fn parse(text: &str) -> Loaded {
     let display_name = text_of(object, "displayName").unwrap_or_else(|| name.clone());
     let publisher = text_of(object, "publisher");
     let description = text_of(object, "description");
+
+    // The extension says which editor it is written for, and the editor says
+    // whether that is the one it is. An extension that asks for another
+    // version is not installed and not run: a contract that is not checked is
+    // a contract that is not a contract.
+    if !engines.is_empty() {
+        match compat::compatibility(&engines, compat::EDITOR_VERSION) {
+            Ok(compat::Compatibility::Compatible) => {}
+            Ok(compat::Compatibility::NotCompatible { reason }) => {
+                errors.push(format!(
+                    "扩展 {name} 要的是 {engines}，编辑器是 {}：{reason}",
+                    compat::EDITOR_VERSION
+                ));
+            }
+            Err(reason) => {
+                errors.push(format!(
+                    "扩展 {name} 的 engines.codeweaver 读不出来：{reason}"
+                ));
+            }
+        }
+    }
 
     let main = match object.get("main") {
         None | Some(Value::Null) => None,
@@ -804,6 +827,37 @@ mod tests {
                 .errors
                 .iter()
                 .any(|error| error.contains("editorLangId == rust")),
+            "got {:?}",
+            loaded.errors
+        );
+    }
+
+    #[test]
+    fn an_extension_that_asks_for_another_editor_is_refused() {
+        // The contract is only a contract when it is checked: an extension
+        // that asks for an editor that does not exist is not installed.
+        let loaded = parse(
+            r#"{ "name": "one", "version": "1.0.0", "engines": { "codeweaver": ">=99.0.0" } }"#,
+        );
+        assert!(loaded.manifest.is_none());
+        assert!(
+            loaded.errors.iter().any(|error| error.contains(">=99.0.0")),
+            "got {:?}",
+            loaded.errors
+        );
+    }
+
+    #[test]
+    fn an_extension_whose_constraint_cannot_be_read_is_refused() {
+        let loaded = parse(
+            r#"{ "name": "one", "version": "1.0.0", "engines": { "codeweaver": "not a version" } }"#,
+        );
+        assert!(loaded.manifest.is_none());
+        assert!(
+            loaded
+                .errors
+                .iter()
+                .any(|error| error.contains("engines.codeweaver")),
             "got {:?}",
             loaded.errors
         );

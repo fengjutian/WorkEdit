@@ -33,7 +33,7 @@ pub struct Signature {
 /// The server sends every signature of the call and says which one is the one
 /// being used. When it does not say, the first one is the one: that is the
 /// one the person is calling.
-pub fn choose<'a>(signatures: &'a [Signature], active: Option<usize>) -> Option<&'a Signature> {
+pub fn choose(signatures: &[Signature], active: Option<usize>) -> Option<&Signature> {
     match active {
         Some(index) => signatures.get(index).or_else(|| signatures.first()),
         None => signatures.first(),
@@ -44,10 +44,7 @@ pub fn choose<'a>(signatures: &'a [Signature], active: Option<usize>) -> Option<
 ///
 /// The server counts the parameters from zero. A server that says nothing
 /// about the parameter means the editor does not know which one it is.
-pub fn parameter_of<'a>(
-    signature: &'a Signature,
-    active: Option<usize>,
-) -> Option<&'a Parameter> {
+pub fn parameter_of(signature: &Signature, active: Option<usize>) -> Option<&Parameter> {
     let index = active?;
     signature.parameters.get(index)
 }
@@ -180,10 +177,10 @@ impl SignatureHelp {
                             &signatures,
                             help.active_signature.map(|index| index as usize),
                         )
-                        .and_then(|signature| {
+                        .map(|signature| {
                             let parameter =
                                 parameter_of(signature, help.active_parameter.map(|index| index as usize));
-                            Some(tip(signature, parameter))
+                            tip(signature, parameter)
                         });
                         self.pending = false;
                         if self.text != text {

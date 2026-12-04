@@ -16,6 +16,11 @@
 # that type keys may not, because the keyboard of a session nobody is sitting
 # at is a different thing. When a check fails only on the runner, run the
 # same runner on a machine with a desktop before believing the failure.
+#
+# The checks that need a language server need rust-analyzer, so it is part of
+# the toolchain that is installed here. The checks that need a real debugger
+# (debugpy) are in the other group: they are not run here, because the
+# runner does not have Python in it.
 
 name: window-regression
 
@@ -47,6 +52,8 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-analyzer
 
       - name: Cache the build
         uses: Swatinem/rust-cache@v2
@@ -56,20 +63,20 @@ jobs:
       - name: Build the editor
         run: cargo build -p codeweaver-editor
         env:
-          TEMP: ${{ runner.temp }}\codeweaver
-          TMP: ${{ runner.temp }}\codeweaver
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
 
       - name: Run the checks that need a real program and no desktop
         run: pwsh -File tools/run-window-regression.ps1 -Group external -SkipBuild
         env:
-          TEMP: ${{ runner.temp }}\codeweaver
-          TMP: ${{ runner.temp }}\codeweaver
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
 
       - name: Run the checks that need the desktop
         run: pwsh -File tools/run-window-regression.ps1 -Group window -SkipBuild
         env:
-          TEMP: ${{ runner.temp }}\codeweaver
-          TMP: ${{ runner.temp }}\codeweaver
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
 
       - name: Keep the report
         if: always()
