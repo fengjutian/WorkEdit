@@ -2787,7 +2787,7 @@ impl NativeApplication {
             && self.prompt.is_none()
             && !matches!(
                 self.page_in_front(),
-                Some(TabKind::Settings) | Some(TabKind::Shortcuts)
+                Some(TabKind::Welcome) | Some(TabKind::Settings) | Some(TabKind::Shortcuts)
             )
     }
 
@@ -4640,6 +4640,7 @@ impl NativeApplication {
             }
         }
         match self.page_in_front() {
+            Some(TabKind::Welcome) => true,
             Some(TabKind::Settings) => {
                 if self.is_a_chord_of_a_command(key) {
                     return false;
