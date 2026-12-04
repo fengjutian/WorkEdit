@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use crate::theme::Palette;
 
 fn expand_vscode_snippet(source: &str) -> anyhow::Result<(String, Option<(usize, usize)>)> {
-    const PARSER: &str = include_str!("../../../vendor/vscode-snippet/snippetParser.cjs");
+    const PARSER: &str = include_str!("../../../../vendor/vscode-snippet/snippetParser.cjs");
     const BRIDGE: &str = r#"
 const snippet = new exports.SnippetParser().parse(source);
 const text = snippet.toString();
