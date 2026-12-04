@@ -292,6 +292,57 @@ struct ReplaceReview {
     skipped: usize,
 }
 
+/// Writes the steps of the undo stack of the workspace back into the
+/// documents.
+///
+/// A document that is open is changed in its buffer. A file that is not
+/// open is written to the disk. The text of a file has to be the text the
+/// step expects: a file that was changed in the meantime is left alone,
+/// because a transaction that does not fit the text would change the wrong
+/// place.
+struct WorkspaceApplier<'a> {
+    panes: &'a mut Vec<EditorPane>,
+    workspace: &'a Workspace,
+}
+
+impl workspace_undo::UndoApplier for WorkspaceApplier<'_> {
+    fn apply(&mut self, step: &workspace_undo::DocumentStep<'_>) -> Result<(), String> {
+        let path = step.path;
+        let content = step.entry.content.as_ref();
+        let index = self
+            .panes
+            .iter()
+            .position(|pane| pane.document.as_ref().is_some_and(|document| document.path() == path));
+        if let Some(index) = index {
+            let pane = &mut self.panes[index];
+            if let Some(content) = content {
+                let expected = if step.undoing { &content.after } else { &content.before };
+                if pane.editor.text() != *expected {
+                    return Err(format!("{} 的内容已经变了", path.display()));
+                }
+            }
+            pane
+                .editor
+                .undo_external(step.transaction.clone(), step.carets)
+                .map_err(|error| error.to_string())?;
+            return Ok(());
+        }
+        // The file is not open: it is written to the disk.
+        let Some(content) = content else {
+            return Err(format!("{} 已经不在编辑器里了", path.display()));
+        };
+        let mut document = self.workspace.open(path).map_err(|error| error.to_string())?;
+        let current = document.saved_text();
+        let expected = if step.undoing { &content.after } else { &content.before };
+        if current != *expected {
+            return Err(format!("{} 的内容已经变了", path.display()));
+        }
+        let text = if step.undoing { &content.before } else { &content.after };
+        self.workspace.save(&mut document, text).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+}
+
 fn panel_edge_at(layout: &WindowLayout, point: Point) -> Option<PanelEdge> {
     if point.y >= layout.status_bar.origin.y {
         return None;
@@ -362,7 +413,99 @@ struct LoadingMarket {
     result: Receiver<std::result::Result<MarketEntries, String>>,
 }
 
+/// The state of one window: the documents it has open, and the shape of
+/// the window itself.
+///
+/// Every window has one of these. The window that is in front keeps its
+/// state in the application itself; the others keep theirs in the table of
+/// the windows. A window comes to the front by taking the state of the one
+/// that was in front, and the one that was in front puts its own state
+/// aside.
+///
+/// The fields are the same ones the application has: the state is what the
+/// application holds while that window is in front.
+struct WindowState {
+    /// The documents that are open.
+    panes: Vec<EditorPane>,
+    /// The columns of the window.
+    groups: Groups,
+    /// The tabs of the window.
+    tabs: TabBar,
+    /// How the columns are divided.
+    split_ratios: Vec<Option<f32>>,
+    /// How wide the side bar is.
+    sidebar_width: f32,
+    /// How wide the panel of the agent is.
+    agent_width: Option<f32>,
+    /// Whether the window is in the zen mode.
+    zen_mode: bool,
+    /// Whether the text sits in the middle of the window.
+    centered_layout: bool,
+    /// How tall the panel at the bottom is.
+    bottom_height: Option<f32>,
+    /// Which panel is at the bottom.
+    bottom_tab: Option<BottomTab>,
+    /// Whether the panel at the bottom is hidden.
+    bottom_hidden: bool,
+    /// The find bar, when it is open.
+    find: Option<FindBar>,
+}
+
+impl Default for WindowState {
+    /// The state of a window that has just been made: nothing is open in
+    /// it yet.
+    fn default() -> Self {
+        Self {
+            panes: Vec::new(),
+            groups: Groups::default(),
+            tabs: TabBar::default(),
+            split_ratios: Vec::new(),
+            sidebar_width: layout::SIDEBAR_WIDTH,
+            agent_width: None,
+            zen_mode: false,
+            centered_layout: false,
+            bottom_height: None,
+            bottom_tab: None,
+            bottom_hidden: false,
+            find: None,
+        }
+    }
+}
+
+/// One window of the application.
+struct WindowEntry {
+    /// The id of the window: the events of the system say which window they
+    /// belong to.
+    id: WindowId,
+    /// The window itself.
+    ///
+    /// A window that is being put aside keeps its handle: the window stays
+    /// on the screen, it is only the state of the application that moves.
+    handle: Option<Arc<Window>>,
+    /// The renderer of the window: every window has a surface of its own.
+    renderer: Option<Renderer>,
+    /// The state of the window, while it is not in front.
+    state: WindowState,
+}
+
 pub struct NativeApplication {
+    /// The windows that are open.
+    ///
+    /// The person may open a second window: every window has its own
+    /// documents and its own shape, and they share the workspace, the
+    /// language server, and everything else that belongs to the machine.
+    ///
+    /// The language server follows the window that is in front: it works on
+    /// one document at a time, and the document is the one the person is
+    /// looking at.
+    windows: Vec<WindowEntry>,
+    /// The window that is in front, as a place in the table of the windows.
+    front_window: Option<usize>,
+    /// Whether a window was asked for that is not made yet.
+    ///
+    /// A window can only be made while the event loop is at hand, so the
+    /// command asks for one and the event loop makes it.
+    new_window_is_wanted: bool,
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
     input: TextInputState,
@@ -753,6 +896,14 @@ pub struct NativeApplication {
     /// once in a while, so that a person who is busy typing does not make
     /// the editor write to the disk over and over.
     telemetry_written_at: Option<Instant>,
+    /// The undo stack of the workspace.
+    ///
+    /// One step in it is a change that touched several files at once: the
+    /// person presses Ctrl+Z once, and every file of that change goes back.
+    /// The undo stack of a document takes back one step of one document, so
+    /// the two stacks have to be told apart: the newest change is the one
+    /// that goes back.
+    workspace_undo: workspace_undo::WorkspaceUndo,
     /// The formatting request that is on its way, and the version of the
     /// text it is about.
     ///
@@ -1301,6 +1452,9 @@ impl NativeApplication {
         let status = status.or_else(|| settings_errors.first().cloned());
 
         let mut application = NativeApplication {
+            windows: Vec::new(),
+            front_window: None,
+            new_window_is_wanted: false,
             window: None,
             renderer: None,
             input: TextInputState::default(),
@@ -1442,6 +1596,7 @@ impl NativeApplication {
             large_file_policy,
             translator,
             telemetry_written_at: None,
+            workspace_undo: workspace_undo::WorkspaceUndo::new(),
             formatting: None,
             on_type_formatting: None,
             on_type_off: false,
@@ -5129,7 +5284,12 @@ impl NativeApplication {
                     let _ = registry.register(command.clone());
                 }
             }
-            self.palette = Some(CommandPalette::open(&registry, &self.command_context(), &self.translator));
+            self.palette = Some(CommandPalette::open(
+                &registry,
+                &self.command_context(),
+                &self.command_context_keys(),
+                &self.translator,
+            ));
             return;
         }
         if self.commands.get(id).is_none() {
@@ -8522,9 +8682,17 @@ impl NativeApplication {
 
     /// The tab whose file is the one with the given URI.
     fn pane_of_a_file(&self, uri: &str) -> Option<usize> {
-        self.panes
-            .iter()
-            .position(|pane| pane.document_uri.as_deref() == Some(uri))
+        // The paths are compared and not the texts of the URIs: a server
+        // says a file in its own spelling, and a file that is open is not
+        // recognized as open when it is spelled another way. A file that is
+        // not recognized is written to the disk behind the back of the
+        // person who is editing it.
+        let path = codeweaver_lsp::protocol::uri_to_path(uri)?;
+        self.panes.iter().position(|pane| {
+            pane.document
+                .as_ref()
+                .is_some_and(|document| lsp::same_file(&document.path(), &path))
+        })
     }
 
     /// The changes of one file, as ranges of its text.
@@ -9679,6 +9847,87 @@ impl NativeApplication {
         true
     }
 
+    /// Puts the state of one window in the place of the state of another.
+    ///
+    /// The application and the state of a window have the same fields: the
+    /// state of the window in front is the state of the application, and the
+    /// state of a window that is not in front is put aside in its own place.
+    fn swap_the_window_state(&mut self, other: &mut WindowState) {
+        std::mem::swap(&mut self.panes, &mut other.panes);
+        std::mem::swap(&mut self.groups, &mut other.groups);
+        std::mem::swap(&mut self.tabs, &mut other.tabs);
+        std::mem::swap(&mut self.split_ratios, &mut other.split_ratios);
+        std::mem::swap(&mut self.sidebar_width, &mut other.sidebar_width);
+        std::mem::swap(&mut self.agent_width, &mut other.agent_width);
+        std::mem::swap(&mut self.zen_mode, &mut other.zen_mode);
+        std::mem::swap(&mut self.centered_layout, &mut other.centered_layout);
+        std::mem::swap(&mut self.bottom_height, &mut other.bottom_height);
+        std::mem::swap(&mut self.bottom_tab, &mut other.bottom_tab);
+        std::mem::swap(&mut self.bottom_hidden, &mut other.bottom_hidden);
+        std::mem::swap(&mut self.find, &mut other.find);
+    }
+
+    /// Puts a window in front.
+    ///
+    /// The window that was in front puts its state aside, and the one that
+    /// comes to the front takes the state of the application. Everything the
+    /// application does afterwards is about that window: its documents, its
+    /// layout, and the renderer it is drawn with.
+    fn bring_the_window_to_the_front(&mut self, index: usize) {
+        if self.front_window == Some(index) {
+            return;
+        }
+        if let Some(previous) = self.front_window {
+            let mut state = std::mem::take(&mut self.windows[previous].state);
+            self.swap_the_window_state(&mut state);
+            self.windows[previous].state = state;
+            self.windows[previous].renderer = self.renderer.take();
+        }
+        // The window that comes to the front takes the state of the
+        // application, and its own place is emptied: the state of the window
+        // in front is the state of the application.
+        let mut state = std::mem::take(&mut self.windows[index].state);
+        self.swap_the_window_state(&mut state);
+        self.windows[index].state = WindowState::default();
+        self.renderer = self.windows[index].renderer.take();
+        self.window = self.windows[index].handle.clone();
+        self.front_window = Some(index);
+    }
+
+    /// Asks every window to be drawn again.
+    fn ask_the_windows_to_be_drawn(&self) {
+        for entry in &self.windows {
+            if let Some(handle) = entry.handle.as_ref() {
+                handle.request_redraw();
+            }
+        }
+    }
+
+    /// Closes one window.
+    ///
+    /// The other windows stay: the person may have several windows open at
+    /// the same time. The application only stops when the last window goes.
+    fn close_the_window(&mut self, index: usize, event_loop: &ActiveEventLoop) {
+        self.windows.remove(index);
+        if self.windows.is_empty() {
+            // The extensions are stopped before the window goes: one of them
+            // may have a process of its own, and the host that runs it is the
+            // only one that can let go of it.
+            self.stop_the_extension_host();
+            event_loop.exit();
+            return;
+        }
+        // The state of the window that goes is thrown away, and another
+        // window comes to the front.
+        self.front_window = None;
+        self.renderer = None;
+        self.window = None;
+        let next = if index == 0 { 0 } else { index - 1 };
+        self.bring_the_window_to_the_front(next);
+        self.ask_the_windows_to_be_drawn();
+    }
+
+    /// Makes a window and puts it in the table of the windows.
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         let icon = winit::window::Icon::from_rgba(
             include_bytes!("../../../assets/logo.rgba").to_vec(),
@@ -9710,7 +9959,7 @@ impl NativeApplication {
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
-                .context("failed to create the main window")?,
+                .context("failed to create a window")?,
         );
         let renderer = pollster::block_on(Renderer::new(window.clone()))
             .context("failed to initialize wgpu")?;
@@ -9718,8 +9967,22 @@ impl NativeApplication {
         window.set_ime_purpose(ImePurpose::Normal);
 
         self.window_made_at = Some(Instant::now());
-        self.window = Some(window.clone());
-        self.renderer = Some(renderer);
+        // The window joins the table of the windows. The first one takes the
+        // state the application already has; the others start empty.
+        let index = self.windows.len();
+        self.windows.push(WindowEntry {
+            id: window.id(),
+            handle: Some(window.clone()),
+            renderer: Some(renderer),
+            state: WindowState::default(),
+        });
+        if self.front_window.is_none() {
+            self.window = Some(window.clone());
+            self.renderer = self.windows[index].renderer.take();
+            self.front_window = Some(index);
+        } else {
+            self.bring_the_window_to_the_front(index);
+        }
         // The window that opened is written down when the person allows it.
         self.telemetry.record_usage("window.opened");
 
@@ -11785,7 +12048,8 @@ impl NativeApplication {
         self.command_box = None;
         self.take_the_keyboard_from_the_terminal();
         let context = self.command_context();
-        let palette = CommandPalette::open(&self.commands, &context, &self.translator);
+        let keys = self.command_context_keys();
+        let palette = CommandPalette::open(&self.commands, &context, &keys, &self.translator);
         self.status = Some(if palette.is_empty() {
             "这个编辑器还没有命令".to_owned()
         } else {
@@ -11945,12 +12209,13 @@ impl NativeApplication {
                 .as_ref()
                 .map(|keybinding| keybinding.text())
                 .unwrap_or_default();
-            let when = match command.when {
+            let when = match &command.when {
                 When::Always => String::new(),
                 When::HasFile => "要文件".to_owned(),
                 When::HasNameAtCaret => "要名字".to_owned(),
                 When::HasRepository => "要仓库".to_owned(),
                 When::HasWorkspace => "要工作区".to_owned(),
+                When::Clause(clause) => clause.text(),
             };
             lines.push(DeveloperLine::text(format!(
                 "{:<28} {:<16} {:<12} {}",
@@ -12008,6 +12273,36 @@ impl NativeApplication {
         }
     }
 
+    /// The context keys of the editor right now.
+    ///
+    /// A `when` clause is read from these keys: the state of the editor,
+    /// written as names a person can read. The names are the ones VS Code
+    /// uses, so that a keybinding file written for it works here too.
+    fn command_context_keys(&self) -> when::ContextKeys {
+        let mut keys = when::ContextKeys::new();
+        let pane = &self.panes[front_tab(&self.groups)];
+        keys.set_bool("hasFile", pane.document.is_some());
+        keys.set_bool(
+            "editorTextFocus",
+            !self.a_modal_is_open() && !self.terminal_has_focus,
+        );
+        keys.set_bool("editorReadonly", pane.read_only);
+        keys.set_bool(
+            "editorHasSelection",
+            pane.editor
+                .selections()
+                .iter()
+                .any(|selection| !selection.is_empty(pane.editor.buffer())),
+        );
+        keys.set_bool("hasWorkspace", self.open_workspace.is_some());
+        if let Some(document) = pane.document.as_ref()
+            && let Some(language) = Language::from_path(document.path())
+        {
+            keys.set_text("resourceLangId", lsp::language_id(language));
+        }
+        keys
+    }
+
     /// The command whose key was pressed, if there is one.
     ///
     /// The key route does not know the commands one by one: it asks the
@@ -12045,12 +12340,16 @@ impl NativeApplication {
     /// run the same way either way.
     fn run_named_command(&mut self, id: &str) -> bool {
         let context = self.command_context();
-        if !self.commands.is_enabled(id, &context) {
-            self.status = Some(match self.commands.get(id).map(|command| command.when) {
+        let keys = self.command_context_keys();
+        if !self.commands.is_enabled_with(id, &context, &keys) {
+            self.status = Some(match self.commands.get(id).map(|command| command.when.clone()) {
                 Some(When::HasFile) => "没有打开的文件，这条命令用不了".to_owned(),
                 Some(When::HasNameAtCaret) => "光标处没有名字，这条命令用不了".to_owned(),
                 Some(When::HasRepository) => "这个文件不在仓库里，这条命令用不了".to_owned(),
                 Some(When::HasWorkspace) => "还没有工作区，先打开一个工作区文件".to_owned(),
+                Some(When::Clause(clause)) => {
+                    format!("条件「{}」现在不成立，这条命令用不了", clause.text())
+                }
                 _ => format!("命令 {id} 现在用不了"),
             });
             return false;
@@ -12065,6 +12364,12 @@ impl NativeApplication {
                 self.open_palette();
             }
             "workbench.quickOpen" => self.open_quick_open(),
+            "workbench.newWindow" => {
+                // The window is made by the event loop: the command only
+                // asks for one.
+                self.new_window_is_wanted = true;
+                self.status = Some("正在打开一个新窗口".to_owned());
+            }
             "workbench.developerPanel" => self.open_developer_panel(),
             "view.activityBar" => self.focus_the_activity_bar(),
             "view.toggleSidebar" => {
@@ -12884,33 +13189,18 @@ impl NativeApplication {
 
     fn apply_replace_review(&mut self, review: ReplaceReview) {
         let (mut applied, mut skipped) = (0, review.skipped);
+        let mut entries: Vec<workspace_undo::DocumentUndo> = Vec::new();
         for file in review.files.into_iter().filter(|file| !file.accepted.is_empty()) {
             let changes: Vec<_> = file.accepted.iter().map(|index| {
                 let (range, replacement) = &file.edits[*index];
                 (TextOffset(range.start)..TextOffset(range.end), replacement.clone())
             }).collect();
-            let outcome = if let Some(index) = self.open_pane_for_search_path(&file.path) {
-                let pane = &self.panes[index];
-                let disk_matches = pane.document.as_ref().is_some_and(|opened| {
-                    self.workspace.open(&file.path).is_ok_and(|current| current.fingerprint() == opened.fingerprint())
-                });
-                if pane.editor.text() != file.original || !disk_matches {
-                    Err("缓冲区或磁盘已改变".to_owned())
-                } else {
-                    self.panes[index].editor.replace_edits(changes).map_err(|error| error.to_string())
+            match self.apply_one_bulk_edit(&file.path, &file.original, changes) {
+                Ok(Some(entry)) => {
+                    applied += file.accepted.len();
+                    entries.push(entry);
                 }
-            } else {
-                self.workspace.open(&file.path).map_err(|error| error.to_string()).and_then(|mut document| {
-                    if document.saved_text() != file.original { return Err("磁盘内容已改变".to_owned()); }
-                    let mut text = file.original;
-                    for (range, replacement) in changes.into_iter().rev() {
-                        text.replace_range(range.start.0..range.end.0, &replacement);
-                    }
-                    self.workspace.save(&mut document, &text).map_err(|error| error.to_string())
-                })
-            };
-            match outcome {
-                Ok(_) => applied += file.accepted.len(),
+                Ok(None) => skipped += 1,
                 Err(error) => {
                     skipped += 1;
                     self.note(&format!("未替换 {}：{error}", file.path.display()));
@@ -12920,7 +13210,229 @@ impl NativeApplication {
         self.sync_dirty_flags();
         for index in 0..self.panes.len() { self.tell_server_about_the_change_of(index); }
         if let Some(search) = self.search.as_mut() { search.start_search(); }
-        self.status = Some(format!("已替换 {applied} 处，跳过 {skipped} 个无法写入或已变化的文件"));
+        if entries.is_empty() {
+            self.status = Some(format!("已替换 {applied} 处，跳过 {skipped} 个无法写入或已变化的文件"));
+            return;
+        }
+        // The files are one change of the workspace: they go into the undo
+        // stack of the workspace as one step, so that one Ctrl+Z takes
+        // every one of them back.
+        let mark = self.the_mark_of_the_open_documents();
+        let files = entries.len();
+        self.workspace_undo.push(workspace_undo::UndoGroup::with_mark(entries, Some(mark)));
+        self.status = Some(format!(
+            "已替换 {applied} 处，涉及 {files} 个文件（跳过 {skipped} 个），按 Ctrl+Z 可以全部退回"
+        ));
+    }
+
+    /// Changes one file of a bulk edit.
+    ///
+    /// A file that is open is changed in its buffer, and the step is taken
+    /// out of the undo stack of that buffer: the change belongs to the
+    /// workspace now, and it may only be taken back once. A file that is not
+    /// open is written to the disk.
+    ///
+    /// Returns the account of the file, or `None` when the file was left
+    /// alone.
+    fn apply_one_bulk_edit(
+        &mut self,
+        path: &Path,
+        original: &str,
+        changes: Vec<(Range<TextOffset>, String)>,
+    ) -> Result<Option<workspace_undo::DocumentUndo>, String> {
+        let mut edits: Vec<(Range<usize>, String)> = changes
+            .into_iter()
+            .map(|(range, replacement)| (range.start.0..range.end.0, replacement))
+            .collect();
+        // The buffer wants the edits in order, and it wants them not to
+        // touch each other.
+        edits.sort_by_key(|(range, _)| (range.start, range.end));
+        if let Some(index) = self.open_pane_for_search_path(path) {
+            let pane = &self.panes[index];
+            let disk_matches = pane.document.as_ref().is_some_and(|opened| {
+                self.workspace.open(path).is_ok_and(|current| current.fingerprint() == opened.fingerprint())
+            });
+            if pane.editor.text() != original || !disk_matches {
+                return Err("缓冲区或磁盘已改变".to_owned());
+            }
+            let version = pane.editor.buffer().version();
+            let text_edits: Vec<codeweaver_text::TextEdit> = edits
+                .iter()
+                .map(|(range, replacement)| {
+                    codeweaver_text::TextEdit::new(
+                        TextOffset(range.start)..TextOffset(range.end),
+                        replacement.clone(),
+                    )
+                })
+                .collect();
+            let plan = workspace_undo::FileEditPlan::new(path, text_edits);
+            let transaction = plan.transaction(version);
+            self.panes[index]
+                .editor
+                .apply_transaction(transaction.clone())
+                .map_err(|error| error.to_string())?;
+            // The step is taken out of the undo stack of the document: it
+            // belongs to the workspace now, and it may only be taken back
+            // once.
+            let Some(entry) = self.panes[index].editor.take_undo_entry() else {
+                return Err("这次改动没有留下可以退回的记录".to_owned());
+            };
+            let after = self.panes[index].editor.text();
+            return Ok(Some(workspace_undo::DocumentUndo::with_content(
+                path,
+                entry.inverse,
+                transaction,
+                entry.carets_from,
+                entry.carets_to,
+                workspace_undo::FileContent::new(original, after),
+            )));
+        }
+        // The file is not open: the change is worked out on a buffer of its
+        // own, and the result is written to the disk.
+        let mut document = self.workspace.open(path).map_err(|error| error.to_string())?;
+        if document.saved_text() != original {
+            return Err("磁盘内容已改变".to_owned());
+        }
+        let mut buffer = codeweaver_text::Buffer::new(original);
+        let text_edits: Vec<codeweaver_text::TextEdit> = edits
+            .iter()
+            .map(|(range, replacement)| {
+                codeweaver_text::TextEdit::new(
+                    TextOffset(range.start)..TextOffset(range.end),
+                    replacement.clone(),
+                )
+            })
+            .collect();
+        let forward = workspace_undo::FileEditPlan::new(path, text_edits).transaction(buffer.version());
+        let applied = buffer.apply(forward.clone()).map_err(|error| error.to_string())?;
+        let after = buffer.text();
+        self.workspace.save(&mut document, &after).map_err(|error| error.to_string())?;
+        Ok(Some(workspace_undo::DocumentUndo::with_content(
+            path,
+            applied.inverse,
+            forward,
+            Vec::new(),
+            Vec::new(),
+            workspace_undo::FileContent::new(original, after),
+        )))
+    }
+
+    /// The state of the open documents right now.
+    ///
+    /// The undo stack of the workspace uses it to know whether a change that
+    /// touched several files is still the newest one: the depth of the undo
+    /// stack of a document is the same as it was then, and nobody has touched
+    /// that document since.
+    fn the_mark_of_the_open_documents(&self) -> workspace_undo::UndoMark {
+        let depths = self
+            .panes
+            .iter()
+            .filter_map(|pane| {
+                let path = pane.document.as_ref()?.path().to_path_buf();
+                Some((path, pane.editor.undo_depth()))
+            })
+            .collect();
+        workspace_undo::UndoMark::new(depths)
+    }
+
+    /// Whether the newest change is the one that touched several files.
+    ///
+    /// It is not, when the person changed a document after that change: the
+    /// change in the document is newer, and it is the one that goes back.
+    fn the_workspace_change_is_the_newest(&self) -> bool {
+        let Some(group) = self.workspace_undo.peek() else {
+            return false;
+        };
+        let Some(mark) = group.mark() else {
+            return true;
+        };
+        for pane in &self.panes {
+            let Some(path) = pane.document.as_ref().map(|document| document.path()) else {
+                continue;
+            };
+            // A document that was not open then is a new one: nobody has
+            // changed it, unless its own undo stack says otherwise.
+            let expected = mark.depth_of(path).unwrap_or(0);
+            if pane.editor.undo_depth() != expected {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Takes back the change that touched several files.
+    ///
+    /// Every file of that change goes back: this is the one Ctrl+Z that
+    /// takes a whole bulk edit back.
+    fn undo_the_workspace_change(&mut self) -> bool {
+        let outcome = {
+            let mut applier = WorkspaceApplier {
+                panes: &mut self.panes,
+                workspace: &self.workspace,
+            };
+            self.workspace_undo.undo_with(&mut applier)
+        };
+        match outcome {
+            Ok(Some(group)) => {
+                self.sync_dirty_flags();
+                for index in 0..self.panes.len() {
+                    self.tell_server_about_the_change_of(index);
+                }
+                self.status = Some(format!("已退回 {} 个文件的改动", group.len()));
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                self.status = Some(format!("没能退回这次改动：{error}"));
+                false
+            }
+        }
+    }
+
+    /// Makes the change that touched several files again.
+    fn redo_the_workspace_change(&mut self) -> bool {
+        let outcome = {
+            let mut applier = WorkspaceApplier {
+                panes: &mut self.panes,
+                workspace: &self.workspace,
+            };
+            self.workspace_undo.redo_with(&mut applier)
+        };
+        match outcome {
+            Ok(Some(group)) => {
+                self.sync_dirty_flags();
+                for index in 0..self.panes.len() {
+                    self.tell_server_about_the_change_of(index);
+                }
+                self.status = Some(format!("已把 {} 个文件的改动再做一遍", group.len()));
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                self.status = Some(format!("没能再做一遍这次改动：{error}"));
+                false
+            }
+        }
+    }
+
+    /// Takes back the last change.
+    ///
+    /// The change may be one the person made in this document, or one that
+    /// touched several files at once. The newer one is the one that goes
+    /// back.
+    fn undo_the_last_change(&mut self) -> Result<(), codeweaver_text::ApplyError> {
+        if self.the_workspace_change_is_the_newest() && self.undo_the_workspace_change() {
+            return Ok(());
+        }
+        self.panes[front_tab(&self.groups)].editor.undo()
+    }
+
+    /// Makes the last change again.
+    fn redo_the_last_change(&mut self) -> Result<(), codeweaver_text::ApplyError> {
+        if self.workspace_undo.can_redo() && self.redo_the_workspace_change() {
+            return Ok(());
+        }
+        self.panes[front_tab(&self.groups)].editor.redo()
     }
 
     fn open_pane_for_search_path(&self, path: &Path) -> Option<usize> {
@@ -13326,6 +13838,15 @@ impl ApplicationHandler for NativeApplication {
     /// diagnostics of a file that was opened would only show up when the
     /// user typed something.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // A window that was asked for is made now: the event loop is the
+        // only place where a window can be made.
+        if self.new_window_is_wanted {
+            self.new_window_is_wanted = false;
+            if let Err(error) = self.create_window(event_loop) {
+                eprintln!("CodeWeaver could not open a second window: {error:#}");
+                self.status = Some("第二个窗口没有打开".to_owned());
+            }
+        }
         // A window that has just been made is drawn again and again for a
         // moment. The system throws away the frames of a window that is
         // covered by other windows, and it throws away the first frames of a
@@ -13334,94 +13855,80 @@ impl ApplicationHandler for NativeApplication {
         if self
             .window_made_at
             .is_some_and(|made| made.elapsed() < Duration::from_millis(1000))
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         // The agent answers on its own thread, so the window has to wake up
         // from time to time to hear what it said. Without this, the panel
         // stays as it was until the user happened to move the mouse.
         if self.pump_agent_start()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         // The same goes for an extension that is being installed: the market
         // may be behind a network.
         if self.pump_extension_install()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         // And for the markets that are being read: an index may be behind a
         // network too.
         if self.pump_extension_market()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         if self.pump_agent()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         if self.pump_lsp()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         // The events are written to the file once in a while, so that a
         // person who is busy typing does not make the editor write to the
         // disk over and over.
         self.write_the_telemetry();
         if self.pump_task()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         // The search runs on a thread of its own, so the window has to wake
         // up to hear what it found.
         if self.pump_search()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         // The index of the symbols is built on a thread of its own too.
         if self.pump_symbol_panel()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         // The host of the extensions is a program of its own, so the window
         // has to wake up to hear what it said.
         if self.pump_extension_host()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         // The dialog that asks for a folder runs on a thread of its own, so
         // the window has to wake up to hear what the person answered.
         if self.pump_folder_picker()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         if self.poll_explorer_tree()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         if self.quick_open.as_mut().is_some_and(|panel| panel.poll_refresh(Instant::now()))
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         // The editor that waits a while before it saves a file needs to be
         // woken up to see that the hands stopped moving.
         if self.pump_auto_save()
-            && let Some(window) = self.window.as_ref()
         {
-            window.request_redraw();
+            self.ask_the_windows_to_be_drawn();
         }
         // The work that is not saved is written to a backup every few
         // seconds, so that a crash does not throw it away.
@@ -13437,14 +13944,17 @@ impl ApplicationHandler for NativeApplication {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        // The window the event belongs to comes to the front: its documents,
+        // its layout, and its renderer are the ones the event is about.
+        let Some(index) = self.windows.iter().position(|entry| entry.id == window_id) else {
+            return;
+        };
+        self.bring_the_window_to_the_front(index);
         // The window handle is cloned so that no borrow of `self` is alive
         // while the agent keys are handled.
         let Some(window) = self.window.clone() else {
             return;
         };
-        if window.id() != window_id {
-            return;
-        }
 
         match event {
             WindowEvent::CloseRequested => {
@@ -13452,11 +13962,8 @@ impl ApplicationHandler for NativeApplication {
                 // reading, are written one last time: the caret moves without
                 // a change of the layout, so this is the moment it is known.
                 self.save_session();
-                // The extensions are stopped before the window goes: one of
-                // them may have a process of its own, and the host that runs
-                // it is the only one that can let go of it.
-                self.stop_the_extension_host();
-                event_loop.exit();
+                // The window goes; the other windows stay.
+                self.close_the_window(index, event_loop);
             }
             WindowEvent::Resized(_) => {
                 // The size is asked of the window itself and not taken out of
@@ -14078,12 +14585,12 @@ impl ApplicationHandler for NativeApplication {
                     Key::Character(character)
                         if self.modifiers.control_key() && character.eq_ignore_ascii_case("z") =>
                     {
-                        self.panes[front_tab(&self.groups)].editor.undo()
+                        self.undo_the_last_change()
                     }
                     Key::Character(character)
                         if self.modifiers.control_key() && character.eq_ignore_ascii_case("y") =>
                     {
-                        self.panes[front_tab(&self.groups)].editor.redo()
+                        self.redo_the_last_change()
                     }
                     _ if self.input.preedit().is_empty()
                         && !self.modifiers.control_key()
@@ -19191,6 +19698,105 @@ mod tests {
     }
 
     #[test]
+    fn a_bulk_edit_can_be_made_again_after_it_was_taken_back() {
+        let directory = scratch_project("search-replaces-redo");
+        let file = directory.join("notes.txt");
+        fs::write(&file, "the needle is here\n").unwrap();
+        let other = directory.join("other.txt");
+        fs::write(&other, "a needle here\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file)).expect("the application starts");
+        app.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
+        app.handle_search_key(&character("h"), None);
+        app.modifiers = ModifiersState::default();
+        for letter in ["n", "e", "e", "d", "l", "e"] {
+            app.handle_search_key(&character(letter), Some(letter));
+        }
+        app.handle_search_key(&named(NamedKey::Enter), None);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app
+            .search
+            .as_ref()
+            .is_some_and(|panel| panel.is_running())
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the search did not finish"
+            );
+            app.pump_search();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        app.handle_search_key(&named(NamedKey::Tab), None);
+        for letter in ["p", "i", "n"] {
+            app.handle_search_key(&character(letter), Some(letter));
+        }
+        app.handle_search_key(&named(NamedKey::Enter), None);
+        assert!(app.replace_review.is_some());
+        for _ in 0..3 {
+            app.handle_search_key(&named(NamedKey::Enter), None);
+        }
+        assert!(app.replace_review.is_none());
+        assert_eq!(app.editor().text(), "the pin is here\n");
+
+        // The change goes back, and it is made again.
+        app.undo_the_last_change().expect("the change can be taken back");
+        assert_eq!(app.editor().text(), "the needle is here\n");
+        app.redo_the_last_change().expect("the change can be made again");
+        assert_eq!(
+            app.editor().text(),
+            "the pin is here\n",
+            "the change is in the buffer again"
+        );
+        assert_eq!(
+            fs::read_to_string(&other).unwrap(),
+            "a pin here\n",
+            "the file on disk was changed again"
+        );
+    }
+
+    #[test]
+    fn two_windows_keep_their_own_documents() {
+        let directory = scratch_dir("two-windows");
+        let file = directory.join("notes.txt");
+        fs::write(&file, "the text\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file)).expect("the application starts");
+        // The first window has the document that was opened in it.
+        app.front_window = Some(0);
+        // A second window is made. It starts empty.
+        app.windows.push(WindowEntry {
+            id: WindowId::dummy(),
+            handle: None,
+            renderer: None,
+            state: WindowState::default(),
+        });
+        app.windows.push(WindowEntry {
+            id: WindowId::dummy(),
+            handle: None,
+            renderer: None,
+            state: WindowState::default(),
+        });
+
+        // The second window comes to the front: it has nothing, and the
+        // first window keeps its document.
+        app.bring_the_window_to_the_front(1);
+        assert!(app.panes.is_empty(), "the second window starts empty");
+        assert_eq!(
+            app.windows[0].state.panes.len(),
+            1,
+            "the first window keeps its document"
+        );
+
+        // The first window comes back: its document is there again.
+        app.bring_the_window_to_the_front(0);
+        assert_eq!(app.panes.len(), 1, "the first window has its document back");
+        assert!(
+            app.windows[1].state.panes.is_empty(),
+            "the second window is still empty"
+        );
+    }
+
+    #[test]
     fn the_text_is_replaced_in_the_files_that_were_found() {
         let directory = scratch_project("search-replaces");
         let file = directory.join("notes.txt");
@@ -19259,9 +19865,75 @@ mod tests {
             "a pin here\n",
             "the file on disk was changed"
         );
-        // One undo takes the whole change back.
-        app.editor_mut().undo().expect("the change can be taken back");
+        // One undo takes the whole change back: the file that is open and
+        // the file on the disk. The change of both files is one change of
+        // the workspace.
+        app.undo_the_last_change().expect("the change can be taken back");
         assert_eq!(app.editor().text(), "the needle is here\nand the needle is there\n");
+        assert_eq!(
+            fs::read_to_string(&other).unwrap(),
+            "a needle here\n",
+            "the file on disk was taken back as well"
+        );
+    }
+
+    #[test]
+    fn a_change_that_is_made_after_the_bulk_edit_is_taken_back_first() {
+        let directory = scratch_project("search-replaces-in-order");
+        let file = directory.join("notes.txt");
+        fs::write(&file, "the needle is here\n").unwrap();
+
+        let mut app = NativeApplication::new(Some(file)).expect("the application starts");
+        app.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
+        app.handle_search_key(&character("h"), None);
+        app.modifiers = ModifiersState::default();
+        for letter in ["n", "e", "e", "d", "l", "e"] {
+            app.handle_search_key(&character(letter), Some(letter));
+        }
+        app.handle_search_key(&named(NamedKey::Enter), None);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app
+            .search
+            .as_ref()
+            .is_some_and(|panel| panel.is_running())
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the search did not finish"
+            );
+            app.pump_search();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        app.handle_search_key(&named(NamedKey::Tab), None);
+        for letter in ["p", "i", "n"] {
+            app.handle_search_key(&character(letter), Some(letter));
+        }
+        app.handle_search_key(&named(NamedKey::Enter), None);
+        assert!(app.replace_review.is_some());
+        for _ in 0..2 {
+            app.handle_search_key(&named(NamedKey::Enter), None);
+        }
+        assert!(app.replace_review.is_none());
+        assert_eq!(app.editor().text(), "the pin is here\n");
+
+        // The person changes the document after the bulk edit: that change
+        // is newer, so it is the one that goes back.
+        app.editor_mut().insert("!").expect("the text goes in");
+        assert_eq!(app.editor().text(), "!the pin is here\n");
+        app.undo_the_last_change().expect("the change can be taken back");
+        assert_eq!(
+            app.editor().text(),
+            "the pin is here\n",
+            "the change made afterwards went back first"
+        );
+
+        // The bulk edit is the newest one now: it goes back as a whole.
+        app.undo_the_last_change().expect("the change can be taken back");
+        assert_eq!(
+            app.editor().text(),
+            "the needle is here\n",
+            "the bulk edit went back as one change"
+        );
     }
 
     #[test]
@@ -21057,6 +21729,37 @@ mod tests {
     }
 
     #[test]
+    fn the_file_the_server_says_is_the_file_that_is_open() {
+        // A server says a Windows path in the spelling of the web: the
+        // drive letter is small and its colon is written as %3A. The file is
+        // the same file all the same, and the editor has to know it: a file
+        // that is not recognized as open is written to the disk behind the
+        // back of the person who is editing it.
+        let path = scratch("rename-spelling.rs");
+        fs::write(&path, "fn main() {}\n").unwrap();
+
+        let app = NativeApplication::new(Some(path.clone())).expect("the application starts");
+        let uri = codeweaver_lsp::protocol::file_uri(&path);
+        assert!(
+            app.pane_of_a_file(&uri).is_some(),
+            "the file that is open is found in the spelling of the editor"
+        );
+
+        // The spelling of a server: the drive letter is small and its colon
+        // is written as %3A. The colon of the scheme is not written that
+        // way: the scheme is not a part of the path.
+        #[cfg(windows)]
+        {
+            let rest = uri.strip_prefix("file://").expect("the uri is a file uri");
+            let said = format!("file://{}", rest.replace(':', "%3A").to_lowercase());
+            assert!(
+                app.pane_of_a_file(&said).is_some(),
+                "the file that is open is found in the spelling of the server: {said}"
+            );
+        }
+    }
+
+    #[test]
     fn a_rename_waits_for_the_user_to_say_yes() {
         let path = scratch("rename.txt");
         fs::write(&path, "fn main() {}\n").unwrap();
@@ -21815,7 +22518,7 @@ mod tests {
         app.modifiers = ModifiersState::default();
         // The limit of the size of a file is found by its name.
         let page = app.settings_page.as_mut().expect("the page is open");
-        page.type_text("大小上限");
+        page.type_text("语法高亮的大小上限");
         assert_eq!(page.visible().len(), 1, "only the limit is left");
         assert!(app.handle_page_key(&named(NamedKey::ArrowRight), None));
 
@@ -22621,6 +23324,74 @@ mod tests {
         let app = NativeApplication::new(Some(file)).expect("the application starts");
         let said = app.status.clone().expect("the editor says what is wrong");
         assert!(said.contains("editor.noSuchCommand"), "got {said}");
+    }
+
+    #[test]
+    fn a_condition_that_holds_leaves_the_command_on() {
+        let directory = scratch_dir("keybindings-when-holds");
+        let file = directory.join("notes.txt");
+        fs::write(&file, "the first line\n").expect("the file is written");
+        fs::write(
+            directory.join("keybindings.json"),
+            r#"[{ "key": "ctrl+alt+j", "command": "editor.find", "when": "editorTextFocus" }]"#,
+        )
+        .expect("the file of the keys is written");
+
+        let mut app = NativeApplication::new(Some(file)).expect("the application starts");
+        // The editor has the keyboard, so the condition holds and the
+        // command runs.
+        assert!(
+            app.run_named_command("editor.find"),
+            "the command is in force"
+        );
+    }
+
+    #[test]
+    fn a_condition_that_does_not_hold_turns_the_command_off() {
+        let directory = scratch_dir("keybindings-when-not");
+        let file = directory.join("notes.txt");
+        fs::write(&file, "the first line\n").expect("the file is written");
+        fs::write(
+            directory.join("keybindings.json"),
+            r#"[{ "key": "ctrl+alt+j", "command": "editor.find", "when": "editorReadonly" }]"#,
+        )
+        .expect("the file of the keys is written");
+
+        let mut app = NativeApplication::new(Some(file)).expect("the application starts");
+        // The file is not read-only, so the condition does not hold and the
+        // command cannot be used.
+        assert!(!app.run_named_command("editor.find"), "the command is off");
+        let said = app.status.clone().expect("the editor says why");
+        assert!(said.contains("editorReadonly"), "got {said}");
+    }
+
+    #[test]
+    fn a_condition_that_cannot_be_read_leaves_the_rest_of_the_file_alone() {
+        let directory = scratch_dir("keybindings-when-wrong");
+        let file = directory.join("notes.txt");
+        fs::write(&file, "the first line\n").expect("the file is written");
+        fs::write(
+            directory.join("keybindings.json"),
+            r#"[{ "key": "ctrl+alt+j", "command": "editor.find", "when": "editorTextFocus &&" }]"#,
+        )
+        .expect("the file of the keys is written");
+
+        let app = NativeApplication::new(Some(file)).expect("the application starts");
+        let said = app.status.clone().expect("the editor says what is wrong");
+        assert!(said.contains("when"), "got {said}");
+        // The key of the line is still in force: the rest of the file is
+        // applied even though the condition could not be read.
+        let pressed = commands::PressedKey {
+            letter: Some('j'),
+            ctrl: true,
+            alt: true,
+            ..commands::PressedKey::default()
+        };
+        assert_eq!(
+            app.commands.by_key(&pressed).map(|command| command.id.as_str()),
+            Some("editor.find"),
+            "the rest of the file is applied"
+        );
     }
 
     #[test]

@@ -1470,17 +1470,26 @@ pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
     if !rest.starts_with('/') {
         return None;
     }
+    // The characters are written out first: a server may write the colon of
+    // a drive letter as %3A, and the text is a drive letter only once it is
+    // written out. A server that says the file in its own spelling would
+    // otherwise be talking about a file the editor does not know.
+    let rest = write_the_escapes_out(rest)?;
     // The path begins with the root: `file:///work/main.rs` is the path
     // `/work/main.rs`. A Windows path begins with a drive letter, which the
     // URI writes after the root slash: `file:///C:/code`. That slash is not
     // part of the path.
     let rest = match rest.strip_prefix('/') {
-        Some(rest) if is_drive_letter(rest) => rest,
+        Some(rest) if is_drive_letter(rest) => rest.to_owned(),
         _ => rest,
     };
+    Some(PathBuf::from(rest))
+}
 
-    let mut bytes: Vec<u8> = Vec::with_capacity(rest.len());
-    let mut chars = rest.chars().peekable();
+/// The characters of a URI that are written as `%XX`, written out.
+fn write_the_escapes_out(text: &str) -> Option<String> {
+    let mut bytes: Vec<u8> = Vec::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
     while let Some(character) = chars.next() {
         if character == '%' {
             let hex: String = chars.by_ref().take(2).collect();
@@ -1496,8 +1505,7 @@ pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
         let mut encoded = [0u8; 4];
         bytes.extend(character.encode_utf8(&mut encoded).as_bytes());
     }
-    let text = String::from_utf8(bytes).ok()?;
-    Some(PathBuf::from(text))
+    String::from_utf8(bytes).ok()
 }
 
 /// Whether the text begins with a drive letter, like `C:`.
@@ -1539,6 +1547,17 @@ mod tests {
         assert_eq!(
             uri_to_path("file:///C:/Users/ferris/main.rs"),
             Some(PathBuf::from("C:/Users/ferris/main.rs"))
+        );
+    }
+
+    #[test]
+    fn a_uri_with_an_escaped_drive_letter_becomes_a_path() {
+        // A server says a Windows path in the spelling of the web: the
+        // drive letter is small and its colon is written as %3A. The file is
+        // the same file, and the editor has to know it.
+        assert_eq!(
+            uri_to_path("file:///c%3A/Users/ferris/main.rs"),
+            Some(PathBuf::from("c:/Users/ferris/main.rs"))
         );
     }
 

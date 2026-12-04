@@ -49,7 +49,7 @@ $source = Join-Path $project 'main.rs'
 $shotWord = Join-Path $logs 'multicursor-word.png'
 $shotBoth = Join-Path $logs 'multicursor-both.png'
 $shotBox = Join-Path $logs 'multicursor-box.png'
-$report = Join-Path $logs 'multicursor-check.json'
+$report = Join-Path $logs 'multi-cursor-check.json'
 
 $sig = @'
 using System;

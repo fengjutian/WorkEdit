@@ -524,23 +524,35 @@ try {
         Write-Host "bright pixels in the side bar: $sideBefore before, $sideAfter with the settings"
         Check 'the window is not dimmed under the settings' ($sideAfter -ge ($sideBefore - 4)) "the tree of files went from $sideBefore bright pixels to $sideAfter"
 
-        # The limit of the size of a file is raised in the page: the fifth
-        # setting of the list is the limit of the size, and one step of it is
-        # a hundred kilobytes. Eight steps are enough for the file of one and
+        # The limit of the size of a file is raised in the page: the sixth
+        # setting of the list is the limit of the size of a file - the fifth
+        # one is the limit of the number of lines - and one step of it is a
+        # hundred kilobytes. Eight steps are enough for the file of one and
         # a half megabytes to be coloured again.
-        for ($i = 0; $i -lt 4; $i++) { Send-Key $VK_DOWN }
+        for ($i = 0; $i -lt 5; $i++) { Send-Key $VK_DOWN }
         for ($i = 0; $i -lt 8; $i++) { Send-Key $VK_RIGHT }
         Start-Sleep -Seconds 2
 
         # The editor has to have taken the new limit: the file of the
         # settings says how big a file may be to be highlighted.
+        #
+        # A key that is not in the file is a different thing from a key that
+        # is in it and says zero: the first means the setting was never
+        # changed, the second means it was changed to nothing. So the file is
+        # read as it is, and the key is looked for in it.
         $limit = 0
+        $written = ''
         for ($attempt = 1; $attempt -le 10; $attempt++) {
             $limit = 0
+            $written = ''
             if (Test-Path $settingsFile) {
                 try {
-                    $written = Get-Content -Path $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
-                    $limit = [double]$written.'editor.maxTokenizationFileSize'
+                    $text = Get-Content -Path $settingsFile -Raw -Encoding UTF8
+                    $written = $text
+                    $settings = $text | ConvertFrom-Json
+                    if ($null -ne $settings.'editor.maxTokenizationFileSize') {
+                        $limit = [double]$settings.'editor.maxTokenizationFileSize'
+                    }
                 } catch {
                     $limit = 0
                 }
@@ -549,9 +561,16 @@ try {
             if ($limit -eq 1800000) { break }
             Start-Sleep -Seconds 1
         }
+        # The file of the settings is in the report when the limit is not the
+        # one that was asked for: the report then says what the editor wrote
+        # down, and not only that the number was not there.
+        $limitDetail = "the limit of the size of a file is $limit"
+        if ($limit -ne 1800000 -and $written) {
+            $limitDetail = "$limitDetail; the settings of the editor say: $written"
+        }
         Check 'the limit of the size of a file is raised in the page' `
             ($limit -eq 1800000) `
-            "the limit of the size of a file is $limit"
+            $limitDetail
 
         # Ctrl+W closes the tab of the settings: the document is in front
         # again, and the text of it has the colours of the highlighter. The

@@ -27,7 +27,31 @@ use std::{
     sync::Arc,
 };
 
-use codeweaver_text::{ApplyError, Buffer, BufferVersion, TextEdit, TextOffset, Transaction};
+use codeweaver_text::{Buffer, BufferVersion, TextEdit, TextOffset, Transaction};
+
+/// 一个文件在一次跨文件编辑里改前改后的两份文本。
+///
+/// 缓冲区里的编辑不需要它：缓冲区自己知道自己的文本，逆事务就够用。写进磁盘
+/// 的编辑需要它——文件不在编辑器里的时候，只有这两份文本能说出该写回哪一份。
+/// 它也是「这份账还是不是新的」这个问题的答案：文件现在的文本和它对不上，
+/// 就说明有人在这次编辑之后又动过这个文件。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileContent {
+    /// 编辑之前的文本。
+    pub before: String,
+    /// 编辑之后的文本。
+    pub after: String,
+}
+
+impl FileContent {
+    /// 编辑前后的两份文本。
+    pub fn new(before: impl Into<String>, after: impl Into<String>) -> Self {
+        Self {
+            before: before.into(),
+            after: after.into(),
+        }
+    }
+}
 
 /// 一个文件在一次跨文件编辑里留下的账。
 ///
@@ -46,6 +70,11 @@ pub struct DocumentUndo {
     pub carets_from: Vec<TextOffset>,
     /// 编辑之后的光标。
     pub carets_to: Vec<TextOffset>,
+    /// 这个文件改前改后的文本。
+    ///
+    /// 没有它的时候，这份账只管缓冲区里的文件：文件被关掉又打开，逆事务就
+    /// 落不进任何地方了。
+    pub content: Option<FileContent>,
 }
 
 impl DocumentUndo {
@@ -63,6 +92,26 @@ impl DocumentUndo {
             transaction,
             carets_from,
             carets_to,
+            content: None,
+        }
+    }
+
+    /// 一份连着改前改后文本的账。
+    pub fn with_content(
+        path: impl Into<PathBuf>,
+        inverse: Transaction,
+        transaction: Transaction,
+        carets_from: Vec<TextOffset>,
+        carets_to: Vec<TextOffset>,
+        content: FileContent,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            inverse,
+            transaction,
+            carets_from,
+            carets_to,
+            content: Some(content),
         }
     }
 }
@@ -86,6 +135,8 @@ pub struct UndoGroup {
     entries: Vec<Arc<DocumentUndo>>,
     /// 这一组现在是什么状态。
     state: GroupState,
+    /// 这一组做完的时候，编辑器里的样子。
+    mark: Option<UndoMark>,
 }
 
 impl UndoGroup {
@@ -94,10 +145,25 @@ impl UndoGroup {
     /// `entries` 按当初**应用**的顺序排：先改的 A 在前，后改的 B 在后。
     /// 撤销的时候这个顺序会被倒过来（见 [`WorkspaceUndo::undo`]）。
     pub fn new(entries: Vec<DocumentUndo>) -> Self {
+        Self::with_mark(entries, None)
+    }
+
+    /// 一次跨文件的编辑，外加它做完时编辑器里的样子。
+    ///
+    /// 标记是给「谁是最新的那一次」这个问题用的：用户在批量编辑之后又在某个
+    /// 文档里改过，那么 Ctrl+Z 应该先退那次改动，而不是这一组。没有标记的组
+    /// 永远当最新的处理。
+    pub fn with_mark(entries: Vec<DocumentUndo>, mark: Option<UndoMark>) -> Self {
         Self {
             entries: entries.into_iter().map(Arc::new).collect(),
             state: GroupState::Applied,
+            mark,
         }
+    }
+
+    /// 这一组做完时编辑器里的样子。
+    pub fn mark(&self) -> Option<&UndoMark> {
+        self.mark.as_ref()
     }
 
     /// 这一组现在是什么状态。
@@ -131,14 +197,18 @@ impl UndoGroup {
         let state = self.state;
         self.entries.iter().map(move |entry| match state {
             GroupState::Applied => DocumentStep {
+                entry: entry.as_ref(),
                 path: entry.path.as_path(),
                 transaction: &entry.transaction,
                 carets: &entry.carets_to,
+                undoing: false,
             },
             GroupState::Undone => DocumentStep {
+                entry: entry.as_ref(),
                 path: entry.path.as_path(),
                 transaction: &entry.inverse,
                 carets: &entry.carets_from,
+                undoing: true,
             },
         })
     }
@@ -153,19 +223,59 @@ impl UndoGroup {
             GroupState::Applied => GroupState::Undone,
             GroupState::Undone => GroupState::Applied,
         };
-        Self { entries, state }
+        Self {
+            entries,
+            state,
+            mark: self.mark.clone(),
+        }
+    }
+}
+
+/// 一组跨文件编辑做完的时候，编辑器里的样子。
+///
+/// 撤销栈要知道这一组是不是**最新的**那一次编辑：用户在批量编辑之后又在
+/// 某个文档里改过，那么 Ctrl+Z 应该先退那次改动，而不是这一组。这个标记记的
+/// 就是每个打开的文档在那时的撤销栈深度——深度变了，就是有人动过它。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UndoMark {
+    /// 每个打开的文档，和它那时候的撤销栈深度。
+    pub depths: Vec<(PathBuf, usize)>,
+}
+
+impl UndoMark {
+    /// 一组文档的深度。
+    pub fn new(depths: Vec<(PathBuf, usize)>) -> Self {
+        Self { depths }
+    }
+
+    /// 这个文档在那时的撤销栈深度。
+    ///
+    /// 没有记过的文档是刚打开的：它的深度是零。
+    pub fn depth_of(&self, path: &Path) -> Option<usize> {
+        self.depths
+            .iter()
+            .find(|(known, _)| known == path)
+            .map(|(_, depth)| *depth)
     }
 }
 
 /// 一组里的一步：一个文件要写回去的东西。
 #[derive(Clone, Copy, Debug)]
 pub struct DocumentStep<'a> {
+    /// 这个文件留下的那份账。
+    ///
+    /// 账上有两头的信息：逆事务和正向事务，还有改前改后的文本。往回退的时候
+    /// 需要的是逆事务，往回做的时候需要的是正向事务，要认出当前该用哪一个，
+    /// 就得看见这份账本身。
+    pub entry: &'a DocumentUndo,
     /// 这个文件。
     pub path: &'a Path,
     /// 要应用的事务。
     pub transaction: &'a Transaction,
     /// 这一步走完之后，这个文件应该有的光标。
     pub carets: &'a [TextOffset],
+    /// 这一步是把文件退回去，还是把文件改回去。
+    pub undoing: bool,
 }
 
 /// 把一组里的事务写回文档。
@@ -174,27 +284,17 @@ pub struct DocumentStep<'a> {
 pub trait UndoApplier {
     /// 把一步写回它的文档。
     ///
-    /// `transaction` 是这一步要应用的事务（撤销时是逆事务，重做时是正向
-    /// 事务），`carets` 是这一步走完之后文档应该有的光标。
-    fn apply(
-        &mut self,
-        path: &Path,
-        transaction: &Transaction,
-        carets: &[TextOffset],
-    ) -> Result<(), ApplyError>;
+    /// `step.transaction` 是这一步要应用的事务（撤销时是逆事务，重做时是正向
+    /// 事务），`step.carets` 是这一步走完之后文档应该有的光标。
+    fn apply(&mut self, step: &DocumentStep<'_>) -> Result<(), String>;
 }
 
 impl<F> UndoApplier for F
 where
-    F: FnMut(&Path, &Transaction, &[TextOffset]) -> Result<(), ApplyError>,
+    F: FnMut(&DocumentStep<'_>) -> Result<(), String>,
 {
-    fn apply(
-        &mut self,
-        path: &Path,
-        transaction: &Transaction,
-        carets: &[TextOffset],
-    ) -> Result<(), ApplyError> {
-        (*self)(path, transaction, carets)
+    fn apply(&mut self, step: &DocumentStep<'_>) -> Result<(), String> {
+        (*self)(step)
     }
 }
 
@@ -257,12 +357,12 @@ impl WorkspaceUndo {
     pub fn undo_with<A: UndoApplier>(
         &mut self,
         applier: &mut A,
-    ) -> Result<Option<UndoGroup>, ApplyError> {
+    ) -> Result<Option<UndoGroup>, String> {
         let Some(group) = self.undo() else {
             return Ok(None);
         };
         for step in group.steps() {
-            if let Err(error) = applier.apply(step.path, step.transaction, step.carets) {
+            if let Err(error) = applier.apply(&step) {
                 self.redo.pop();
                 return Err(error);
             }
@@ -274,17 +374,24 @@ impl WorkspaceUndo {
     pub fn redo_with<A: UndoApplier>(
         &mut self,
         applier: &mut A,
-    ) -> Result<Option<UndoGroup>, ApplyError> {
+    ) -> Result<Option<UndoGroup>, String> {
         let Some(group) = self.redo() else {
             return Ok(None);
         };
         for step in group.steps() {
-            if let Err(error) = applier.apply(step.path, step.transaction, step.carets) {
+            if let Err(error) = applier.apply(&step) {
                 self.undo.pop();
                 return Err(error);
             }
         }
         Ok(Some(group))
+    }
+
+    /// 栈顶的那一组，还没退回去的那一组。
+    ///
+    /// 调用方靠它认出「最新的那一次编辑」是谁。
+    pub fn peek(&self) -> Option<&UndoGroup> {
+        self.undo.last()
     }
 
     /// 有没有可以退回去的跨文件编辑。
@@ -444,14 +551,12 @@ mod tests {
     }
 
     impl UndoApplier for Recorder {
-        fn apply(
-            &mut self,
-            path: &Path,
-            transaction: &Transaction,
-            carets: &[TextOffset],
-        ) -> Result<(), ApplyError> {
-            self.steps
-                .push((path.to_path_buf(), transaction.clone(), carets.to_vec()));
+        fn apply(&mut self, step: &DocumentStep<'_>) -> Result<(), String> {
+            self.steps.push((
+                step.path.to_path_buf(),
+                step.transaction.clone(),
+                step.carets.to_vec(),
+            ));
             Ok(())
         }
     }
@@ -534,7 +639,9 @@ mod tests {
         stack.push(group(&["a.rs", "b.rs"]));
 
         let mut recorder = Recorder::default();
-        stack.undo_with(&mut recorder).expect("every file is written back");
+        stack
+            .undo_with(&mut recorder)
+            .expect("every file is written back");
 
         let order: Vec<_> = recorder
             .steps
@@ -554,7 +661,9 @@ mod tests {
         stack.push(group(&["a.rs"]));
 
         let mut recorder = Recorder::default();
-        stack.undo_with(&mut recorder).expect("the file is written back");
+        stack
+            .undo_with(&mut recorder)
+            .expect("the file is written back");
 
         assert_eq!(
             recorder.steps[0].1,
@@ -574,7 +683,9 @@ mod tests {
         stack.push(group(&["a.rs", "b.rs"]));
 
         let mut recorder = Recorder::default();
-        stack.undo_with(&mut recorder).expect("every file is written back");
+        stack
+            .undo_with(&mut recorder)
+            .expect("every file is written back");
         recorder.steps.clear();
 
         let applied = stack
@@ -626,7 +737,12 @@ mod tests {
         assert!(!stack.can_redo());
 
         let mut recorder = Recorder::default();
-        assert!(stack.undo_with(&mut recorder).expect("nothing to do").is_none());
+        assert!(
+            stack
+                .undo_with(&mut recorder)
+                .expect("nothing to do")
+                .is_none()
+        );
         assert!(recorder.steps.is_empty());
     }
 
@@ -658,7 +774,9 @@ mod tests {
         );
 
         let mut recorder = Recorder::default();
-        stack.undo_with(&mut recorder).expect("every file is written back");
+        stack
+            .undo_with(&mut recorder)
+            .expect("every file is written back");
         assert_eq!(recorder.steps.len(), 2);
         assert_eq!(stack.depth(), 0, "one undo took the whole change back");
     }
@@ -684,11 +802,7 @@ mod tests {
 
     #[test]
     fn a_plan_carries_the_edits_of_its_file() {
-        let bulk = plan_bulk_edit(&[EditMatch::new(
-            "a.rs",
-            TextOffset(0)..TextOffset(1),
-            "x",
-        )]);
+        let bulk = plan_bulk_edit(&[EditMatch::new("a.rs", TextOffset(0)..TextOffset(1), "x")]);
         let transaction = bulk.plans[0].transaction(7);
         assert_eq!(transaction.base_version, 7);
         assert_eq!(transaction.edits.len(), 1);

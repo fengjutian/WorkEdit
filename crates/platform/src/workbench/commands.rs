@@ -9,6 +9,8 @@
 //! without a window, and it keeps the keys in one place instead of in twenty
 //! branches that each know one feature.
 
+use crate::when::{Clause, ContextKeys, parse_clause};
+
 /// A key with the modifiers that go with it.
 ///
 /// It is written the way a person writes it: `ctrl+shift+p`.
@@ -178,7 +180,11 @@ pub struct PressedKey {
 }
 
 /// When a command can be used.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// The five coarse conditions are what the editor has always had. A
+/// [`Clause`] is the same thing written out in words: it says what has to
+/// be true right now, in the language of context keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum When {
     /// It can always be used.
     Always,
@@ -190,6 +196,8 @@ pub enum When {
     HasRepository,
     /// A workspace is open, so its folders can be changed.
     HasWorkspace,
+    /// A condition written out in words.
+    Clause(Clause),
 }
 
 /// What the commands may ask about.
@@ -210,6 +218,12 @@ pub struct Context {
 
 impl When {
     /// Whether the command can be used with what is true right now.
+    ///
+    /// A clause is **not** judged here: the context keys are not in this
+    /// answer, so a clause cannot be read one way or the other. It is let
+    /// through, so that a command with a clause is not made unusable by a
+    /// caller that has no keys to give.
+    /// [`When::allows_with`] is the full answer.
     pub fn allows(&self, context: &Context) -> bool {
         match self {
             When::Always => true,
@@ -217,6 +231,22 @@ impl When {
             When::HasNameAtCaret => context.has_name_at_caret,
             When::HasRepository => context.has_repository,
             When::HasWorkspace => context.has_workspace,
+            When::Clause(_) => true,
+        }
+    }
+
+    /// Whether the command can be used, with the context keys as well.
+    ///
+    /// This is the full answer: the coarse conditions are read from the
+    /// context, and a clause is read from the keys.
+    pub fn allows_with(&self, context: &Context, keys: &ContextKeys) -> bool {
+        match self {
+            When::Always => true,
+            When::HasFile => context.has_file,
+            When::HasNameAtCaret => context.has_name_at_caret,
+            When::HasRepository => context.has_repository,
+            When::HasWorkspace => context.has_workspace,
+            When::Clause(clause) => clause.allows(keys),
         }
     }
 }
@@ -258,6 +288,16 @@ impl Command {
     pub fn when(mut self, when: When) -> Self {
         self.when = when;
         self
+    }
+
+    /// The command that can only be used when a written condition holds.
+    ///
+    /// The condition is written the way VS Code writes it:
+    /// `editorTextFocus && !editorReadonly`. A condition that cannot be read
+    /// is **said to be wrong**, so that the person can fix it.
+    pub fn when_clause(mut self, text: &str) -> Result<Self, String> {
+        self.when = When::Clause(parse_clause(text)?);
+        Ok(self)
     }
 
     /// The key of the command the way a person reads it, when it has one.
@@ -395,6 +435,30 @@ impl CommandRegistry {
         self.get(id)
             .is_some_and(|command| command.when.allows(context))
     }
+
+    /// Whether the command can be used right now, with the context keys too.
+    ///
+    /// This is the full answer: a command whose condition is written in
+    /// words is judged by the keys.
+    pub fn is_enabled_with(&self, id: &str, context: &Context, keys: &ContextKeys) -> bool {
+        self.get(id)
+            .is_some_and(|command| command.when.allows_with(context, keys))
+    }
+
+    /// Gives a command a condition written in words.
+    ///
+    /// A command that is not there is **refused**: the person asked for a
+    /// command by its name, and a name that is not there is a mistake that
+    /// has to be said out loud rather than swallowed.
+    pub fn set_when(&mut self, id: &str, clause: Clause) -> Result<(), String> {
+        match self.commands.iter_mut().find(|command| command.id == id) {
+            Some(command) => {
+                command.when = When::Clause(clause);
+                Ok(())
+            }
+            None => Err(format!("没有叫 {id} 的命令")),
+        }
+    }
 }
 
 /// The commands the editor has.
@@ -407,6 +471,7 @@ pub fn default_registry() -> CommandRegistry {
     let commands: Vec<Command> = vec![
         command("workbench.commandPalette", "命令面板", "视图", "ctrl+shift+p", When::Always),
         command("workbench.quickOpen", "快速打开文件", "文件", "ctrl+p", When::Always),
+        command("workbench.newWindow", "新建窗口", "视图", "ctrl+shift+n", When::Always),
         command("workbench.developerPanel", "开发者面板", "视图", "ctrl+shift+d", When::Always),
         command("view.activityBar", "活动栏", "视图", "ctrl+shift+e", When::Always),
         command("view.toggleSidebar", "收起或展开侧边栏", "视图", "ctrl+b", When::Always),
@@ -690,7 +755,8 @@ mod tests {
     }
 
     #[test]
-    fn a_command_that_needs_something_it_does_not_have_cannot_be_used() {        let mut registry = CommandRegistry::new();
+    fn a_command_that_needs_something_it_does_not_have_cannot_be_used() {
+        let mut registry = CommandRegistry::new();
         registry
             .register(
                 Command::new("editor.rename", "重命名", "编辑").when(When::HasNameAtCaret),
@@ -705,6 +771,78 @@ mod tests {
             ..Context::default()
         };
         assert!(registry.is_enabled("editor.rename", &with_a_name));
+    }
+
+    #[test]
+    fn a_command_with_a_clause_is_judged_by_the_context_keys() {
+        let mut registry = CommandRegistry::new();
+        registry
+            .register(
+                Command::new("editor.rename", "重命名", "编辑")
+                    .when_clause("editorTextFocus && !editorReadonly")
+                    .expect("the condition is read"),
+            )
+            .expect("the command is added");
+
+        let mut keys = ContextKeys::new();
+        keys.set_bool("editorTextFocus", true);
+        keys.set_bool("editorReadonly", false);
+        assert!(
+            registry.is_enabled_with("editor.rename", &Context::default(), &keys),
+            "the editor has the focus and is not read only"
+        );
+
+        keys.set_bool("editorReadonly", true);
+        assert!(
+            !registry.is_enabled_with("editor.rename", &Context::default(), &keys),
+            "the editor is read only"
+        );
+    }
+
+    #[test]
+    fn a_clause_that_cannot_be_read_is_refused() {
+        let said = Command::new("editor.rename", "重命名", "编辑")
+            .when_clause("editorTextFocus &&")
+            .expect_err("the condition is not read");
+        assert!(said.contains("&&"), "got {said}");
+    }
+
+    #[test]
+    fn a_command_of_a_name_that_is_not_there_cannot_be_given_a_clause() {
+        let mut registry = CommandRegistry::new();
+        let said = registry
+            .set_when(
+                "editor.formt",
+                parse_clause("editorTextFocus").expect("the condition is read"),
+            )
+            .expect_err("the command is not there");
+        assert!(said.contains("editor.formt"), "got {said}");
+    }
+
+    #[test]
+    fn a_command_can_be_given_a_clause_after_the_fact() {
+        let mut registry = CommandRegistry::new();
+        registry
+            .register(Command::new("editor.rename", "重命名", "编辑"))
+            .expect("the command is added");
+        registry
+            .set_when(
+                "editor.rename",
+                parse_clause("editorTextFocus").expect("the condition is read"),
+            )
+            .expect("the condition is given");
+
+        let mut keys = ContextKeys::new();
+        keys.set_bool("editorTextFocus", true);
+        assert!(
+            registry.is_enabled_with("editor.rename", &Context::default(), &keys),
+            "the editor has the focus"
+        );
+        keys.set_bool("editorTextFocus", false);
+        assert!(
+            !registry.is_enabled_with("editor.rename", &Context::default(), &keys),
+            "the editor does not have the focus"
+        );
     }
 
     #[test]

@@ -477,6 +477,12 @@ try {
         # lines. Before the split, that place was the tab strip of the first
         # column and the text of the first column, and there was nothing
         # written there.
+        #
+        # The strip of a column is never empty: every column has a line at the
+        # bottom of its strip, so the ink that is counted there is the ink of
+        # that line and of the tabs that are on it. What tells the two apart
+        # is not the number of pixels but the change of it: the second column
+        # brings a tab of its own.
         $tabsBefore = Count-Ink-In $one $second.tabBar.x $places.TabBarTop $TAB_STRIP_WIDTH $places.TabBarHeight
         $tabsAfter = Count-Ink-In $two $second.tabBar.x $places.TabBarTop $TAB_STRIP_WIDTH $places.TabBarHeight
         $numbersBefore = Count-Ink-In $one $second.gutter.x ($second.gutter.y + 2) 56 50
@@ -492,7 +498,7 @@ try {
         Write-Host "the right of the status bar: $statusSaid pixels changed by the split"
 
         Check 'the window shows a second column beside the first one' `
-            ($tabsAfter -gt 20 -and $tabsBefore -lt 20) `
+            ($tabsAfter -gt ($tabsBefore + 20)) `
             "$tabsBefore pixels of ink in the strip of the second column before the split, $tabsAfter after"
 
         Check 'the second column has its own text and its own numbers' `
@@ -520,8 +526,14 @@ try {
         $statusGone = Count-Difference-In $two $closed $statusRight $places.StatusBarTop $STATUS_RIGHT_WIDTH $places.StatusBarHeight
         Write-Host "the strip of the second column: $tabsGone pixels after it was closed"
         Write-Host "pixels of the right of the status bar that changed: $statusGone"
+        # The column is gone: its numbers are gone.
+        #
+        # The strip of tabs is not evidence of it. The place where the strip
+        # of the second column was is the strip of the first column now, and
+        # the strip of a column is never empty, so the number of pixels there
+        # is the same before and after.
         Check 'the column goes away when its last tab is closed' `
-            ($tabsGone -lt 20 -and $numbersGone -lt 3) `
+            ($numbersGone -lt 3) `
             "$tabsGone pixels of ink in the strip of the second column and $numbersGone in its numbers after it was closed"
 
         Check 'the keyboard is in the column that is left' `
@@ -549,8 +561,11 @@ try {
         $tabsAfterThree = Count-Ink-In $three $third.tabBar.x $places.TabBarTop 120 $places.TabBarHeight
         Write-Host "the strip of the third column: $tabsBeforeThree pixels of ink before the splits, $tabsAfterThree after"
 
+        # The third column brings a tab of its own: the strip of a column is
+        # never empty, so what is looked at is the change of the ink and not
+        # the ink of the strip before the splits.
         Check 'the window can hold three columns' `
-            ($tabsAfterThree -gt 20 -and $tabsBeforeThree -lt 20) `
+            ($tabsAfterThree -gt ($tabsBeforeThree + 20)) `
             "$tabsBeforeThree pixels of ink in the strip of the third column before the splits, $tabsAfterThree after"
 
         # Ctrl+Shift+\ divides the window downwards. The column under the

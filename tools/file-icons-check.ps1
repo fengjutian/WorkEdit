@@ -130,6 +130,65 @@ $SETTING_RGB = @(242, 179, 77)   # the mark of a settings file, codeweaver.fileI
 $TEXT_RGB = @(112, 199, 143)     # the mark of a piece of text, codeweaver.fileIcon.text
 $PICTURE_RGB = @(209, 128, 219)  # the mark of a picture, codeweaver.fileIcon.picture
 
+# The hue of a colour: where on the wheel of colours it sits.
+#
+# The marks of the files are glyphs of an icon font, and the strokes of such
+# a glyph are thinner than a pixel: every one of them is blended with the
+# ground under it, and not one of them is the colour of the mark. Counting
+# the pixels of one colour therefore finds nothing at all. What is left of
+# the colour of a mark when it is blended with a grey is its hue, and that
+# is what the mark is looked for by.
+function Get-Hue($rgb) {
+    $red = [double]$rgb[0]
+    $green = [double]$rgb[1]
+    $blue = [double]$rgb[2]
+    $max = [Math]::Max($red, [Math]::Max($green, $blue))
+    $min = [Math]::Min($red, [Math]::Min($green, $blue))
+    $delta = $max - $min
+    if ($delta -eq 0) { return 0.0 }
+    if ($max -eq $red) { $hue = 60.0 * (($green - $blue) / $delta) }
+    elseif ($max -eq $green) { $hue = 60.0 * ((($blue - $red) / $delta) + 2.0) }
+    else { $hue = 60.0 * ((($red - $green) / $delta) + 4.0) }
+    if ($hue -lt 0) { $hue += 360.0 }
+    return $hue
+}
+
+# Counts the pixels that are of the hue of a colour and are strong enough to
+# be a colour and not a shade of grey.
+#
+# The name of a file next to the mark is a soft grey, and the ground under
+# the tree is a darker one: neither of them is a colour of its own, and
+# neither of them is counted.
+function Count-Hue($picture, [int]$left, [int]$top, [int]$width, [int]$height, [double]$hue) {
+    $count = 0
+    for ($y = $top; $y -lt $top + $height; $y++) {
+        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
+        for ($x = $left; $x -lt $left + $width; $x++) {
+            if ($x -lt 0 -or $x -ge $picture.Width) { continue }
+            $pixel = $picture.GetPixel($x, $y)
+            $red = [double]$pixel.R
+            $green = [double]$pixel.G
+            $blue = [double]$pixel.B
+            $max = [Math]::Max($red, [Math]::Max($green, $blue))
+            $min = [Math]::Min($red, [Math]::Min($green, $blue))
+            $delta = $max - $min
+            # A grey is not a colour: the ground and the names of the files
+            # are grey, and the marks are not.
+            if ($delta -lt 40) { continue }
+            # A weak colour is the ground with a little of the mark in it.
+            if (($delta / $max) -lt 0.35) { continue }
+            if ($max -eq $red) { $here = 60.0 * (($green - $blue) / $delta) }
+            elseif ($max -eq $green) { $here = 60.0 * ((($blue - $red) / $delta) + 2.0) }
+            else { $here = 60.0 * ((($red - $green) / $delta) + 4.0) }
+            if ($here -lt 0) { $here += 360.0 }
+            $away = [Math]::Abs($here - $hue)
+            if ($away -gt 180) { $away = 360.0 - $away }
+            if ($away -le 20) { $count++ }
+        }
+    }
+    return $count
+}
+
 # The places of the parts of the window are in the file the editor writes
 # them into, and not in this script: the tree of files is in the side bar,
 # under the title of the section.
@@ -327,21 +386,25 @@ try {
         $treeHeight = (To-Screen ($places.StatusBarTop - $treeTopInWindow))
         Write-Host "the tree of files is at $($places.SidebarLeft),$treeTopInWindow"
 
-        $code = Count-In $windowShot $treeLeft $treeTop $treeWidth $treeHeight $CODE_RGB 8
+        # The mark of a file is a glyph of the icon font, and the strokes of
+        # it are thinner than a pixel: what is left of the colour of the mark
+        # is its hue. The marks are looked for by that, and not by a colour
+        # that no pixel of them is exactly.
+        $code = Count-Hue $windowShot $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $CODE_RGB)
         Write-Host "pixels of the mark of the file of code: $code"
-        Check 'the file of code has a mark of its own' ($code -gt 15) "$code pixels of the mark of the code"
+        Check 'the file of code has a mark of its own' ($code -gt 8) "$code pixels of the hue of the mark of the code"
 
-        $setting = Count-In $windowShot $treeLeft $treeTop $treeWidth $treeHeight $SETTING_RGB 8
+        $setting = Count-Hue $windowShot $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $SETTING_RGB)
         Write-Host "pixels of the mark of the setting: $setting"
-        Check 'the setting has a mark of its own' ($setting -gt 10) "$setting pixels of the mark of the setting"
+        Check 'the setting has a mark of its own' ($setting -gt 8) "$setting pixels of the hue of the mark of the setting"
 
-        $text = Count-In $windowShot $treeLeft $treeTop $treeWidth $treeHeight $TEXT_RGB 8
+        $text = Count-Hue $windowShot $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $TEXT_RGB)
         Write-Host "pixels of the mark of the piece of text: $text"
-        Check 'the piece of text has a mark of its own' ($text -gt 10) "$text pixels of the mark of the text"
+        Check 'the piece of text has a mark of its own' ($text -gt 8) "$text pixels of the hue of the mark of the text"
 
-        $picture = Count-In $windowShot $treeLeft $treeTop $treeWidth $treeHeight $PICTURE_RGB 8
+        $picture = Count-Hue $windowShot $treeLeft $treeTop $treeWidth $treeHeight (Get-Hue $PICTURE_RGB)
         Write-Host "pixels of the mark of the picture: $picture"
-        Check 'the picture has a mark of its own' ($picture -gt 10) "$picture pixels of the mark of the picture"
+        Check 'the picture has a mark of its own' ($picture -gt 8) "$picture pixels of the hue of the mark of the picture"
 
         $passed = @($script:checks | Where-Object { $_.ok }).Count
         $failed = @($script:checks | Where-Object { -not $_.ok }).Count

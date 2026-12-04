@@ -98,7 +98,10 @@ $SW_SHOW = 5
 $instance = [Desk]::GetModuleHandle([IntPtr]::Zero)
 $class = New-Object Desk+WNDCLASS
 $class.style = 0x0003          # CS_HREDRAW | CS_VREDRAW
-$class.lpfnWndProc = [Desk]::Keep
+# The window procedure is a delegate, and the class wants the address of the
+# function behind it. Handing the delegate over directly does not convert,
+# and the probe dies before it has asked anything.
+$class.lpfnWndProc = [System.Runtime.InteropServices.Marshal]::GetFunctionPointerForDelegate([Desk]::Keep)
 $class.hInstance = $instance
 $class.hbrBackground = [IntPtr](16 + 1)   # COLOR_BTNFACE + 1
 $class.lpszClassName = 'CodeWeaverDeskProbe'

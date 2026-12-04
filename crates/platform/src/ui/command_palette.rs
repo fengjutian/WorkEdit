@@ -15,6 +15,7 @@ use crate::commands::{Command, CommandRegistry, Context};
 use crate::i18n::{self, Translator};
 use crate::rename::RenameBox;
 use crate::theme::Palette;
+use crate::when::ContextKeys;
 
 /// The width of the panel.
 const WIDTH: f32 = 640.0;
@@ -82,7 +83,12 @@ impl CommandPalette {
     /// interface, so that the panel is looked for in the language it is
     /// written in. A command whose title has no translation keeps the title
     /// it has.
-    pub fn open(registry: &CommandRegistry, context: &Context, translator: &Translator) -> Self {
+    pub fn open(
+        registry: &CommandRegistry,
+        context: &Context,
+        keys: &ContextKeys,
+        translator: &Translator,
+    ) -> Self {
         let mut rows: Vec<PaletteRow> = registry
             .all()
             .iter()
@@ -92,7 +98,7 @@ impl CommandPalette {
                 command.category =
                     translate(&translator.t(&i18n::category_key(&command.category)), &command.category);
                 PaletteRow {
-                    enabled: command.when.allows(context),
+                    enabled: command.when.allows_with(context, keys),
                     command,
                 }
             })
@@ -445,7 +451,7 @@ mod tests {
 
     #[test]
     fn the_panel_lists_the_commands_of_the_editor() {
-        let palette = CommandPalette::open(&registry(), &Context::default(), &translator());
+        let palette = CommandPalette::open(&registry(), &Context::default(), &ContextKeys::new(), &translator());
         let titles: Vec<&str> = palette
             .rows()
             .into_iter()
@@ -458,7 +464,7 @@ mod tests {
 
     #[test]
     fn writing_in_the_box_narrows_the_list_down() {
-        let mut palette = CommandPalette::open(&registry(), &Context::default(), &translator());
+        let mut palette = CommandPalette::open(&registry(), &Context::default(), &ContextKeys::new(), &translator());
         for letter in ["t", "e", "r"] {
             palette.handle_key(&Key::Character(letter), Some(letter), false);
         }
@@ -472,7 +478,7 @@ mod tests {
 
     #[test]
     fn the_letters_are_matched_without_the_case_counting() {
-        let mut palette = CommandPalette::open(&registry(), &Context::default(), &translator());
+        let mut palette = CommandPalette::open(&registry(), &Context::default(), &ContextKeys::new(), &translator());
         palette.handle_key(&Key::Character("F"), Some("F"), false);
         let titles: Vec<&str> = palette
             .rows()
@@ -484,7 +490,7 @@ mod tests {
 
     #[test]
     fn a_command_that_cannot_be_used_is_still_listed() {
-        let palette = CommandPalette::open(&registry(), &Context::default(), &translator());
+        let palette = CommandPalette::open(&registry(), &Context::default(), &ContextKeys::new(), &translator());
         let rename = palette
             .rows()
             .into_iter()
@@ -495,7 +501,7 @@ mod tests {
 
     #[test]
     fn the_enter_key_runs_the_command_that_is_picked() {
-        let mut palette = CommandPalette::open(&registry(), &Context::default(), &translator());
+        let mut palette = CommandPalette::open(&registry(), &Context::default(), &ContextKeys::new(), &translator());
         // The first command of the list is picked: the down key takes the
         // next one.
         palette.handle_key(&Key::<&str>::Named(NamedKey::ArrowDown), None, false);
@@ -505,7 +511,7 @@ mod tests {
 
     #[test]
     fn the_group_of_a_command_is_what_is_written_to_find_it() {
-        let mut palette = CommandPalette::open(&registry(), &Context::default(), &translator());
+        let mut palette = CommandPalette::open(&registry(), &Context::default(), &ContextKeys::new(), &translator());
         // The group is part of what the panel looks for: the name of an
         // extension finds the commands of that extension.
         for letter in ["终", "端"] {
@@ -521,7 +527,7 @@ mod tests {
 
     #[test]
     fn the_group_of_a_command_is_carried_by_its_row() {
-        let palette = CommandPalette::open(&registry(), &Context::default(), &translator());
+        let palette = CommandPalette::open(&registry(), &Context::default(), &ContextKeys::new(), &translator());
         let row = palette
             .rows()
             .into_iter()
@@ -532,7 +538,7 @@ mod tests {
 
     #[test]
     fn the_escape_key_closes_the_panel() {
-        let mut palette = CommandPalette::open(&registry(), &Context::default(), &translator());
+        let mut palette = CommandPalette::open(&registry(), &Context::default(), &ContextKeys::new(), &translator());
         assert_eq!(
             palette.handle_key(&Key::<&str>::Named(NamedKey::Escape), None, false),
             PaletteCommand::Close

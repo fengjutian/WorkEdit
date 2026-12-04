@@ -542,7 +542,10 @@ try {
         $made = Save-Window $handle $shotNew
         $branches = git -C $project branch --list
         Write-Host "the branches after the new one: $branches"
-        Check 'the name in the box is a branch' ($branches -match 'the-new') "$branches"
+        # The branches come back as a list of lines. Matching against the
+        # list gives back the lines that matched, not an answer of yes or
+        # no, and the check wants the answer.
+        Check 'the name in the box is a branch' (($branches -join ' ') -match 'the-new') "$branches"
 
         $current = Count-In $made $listLeft $rowTop $listWidth ($rowHeight * 6) $CURRENT_RGB 12
         Write-Host "pixels of the branch the program is on: $current"

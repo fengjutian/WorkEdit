@@ -314,6 +314,28 @@ pub fn rename_changes(
     changes_of(buffer, edits)
 }
 
+/// Whether two paths point at the same file.
+///
+/// A language server says a file in its own spelling: the drive letter may
+/// be small and its colon may be written as `%3A`. The file is the same file
+/// all the same, and a file that is open has to be recognized as open: a
+/// file that is not recognized is written to the disk behind the back of the
+/// person who is editing it.
+///
+/// Windows file names are not case sensitive, so a path that arrives with a
+/// different case still names the same file.
+pub fn same_file(left: &Path, right: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        left.to_string_lossy().replace('/', "\\").to_lowercase()
+            == right.to_string_lossy().replace('/', "\\").to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
+
 /// The edits of an answer, as ranges of the buffer.
 fn changes_of(
     buffer: &Buffer,

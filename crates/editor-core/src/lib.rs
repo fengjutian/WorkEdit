@@ -470,6 +470,15 @@ impl Editor {
         self.selections = selections;
     }
 
+    /// How many steps this document can still take back.
+    ///
+    /// The number says whether the document was changed after a change that
+    /// touched several files at once: the depth is the same as it was then,
+    /// nobody has touched this document since.
+    pub fn undo_depth(&self) -> usize {
+        self.undo_stack.len()
+    }
+
     pub fn undo(&mut self) -> Result<(), ApplyError> {
         let Some(entry) = self.undo_stack.pop() else {
             return Ok(());
@@ -638,13 +647,7 @@ impl Editor {
         let changes: Vec<(usize, usize, usize)> = transaction
             .edits
             .iter()
-            .map(|edit| {
-                (
-                    edit.range.start.0,
-                    edit.range.end.0,
-                    edit.replacement.len(),
-                )
-            })
+            .map(|edit| (edit.range.start.0, edit.range.end.0, edit.replacement.len()))
             .collect();
         let carets_to = carets_after_edits(&carets_from, &changes, self.buffer.len().0);
 

@@ -44,7 +44,7 @@ $workspaceFile = Join-Path $project 'proj.code-workspace'
 $shotAdded = Join-Path $logs 'roots-added.png'
 $shotPicking = Join-Path $logs 'roots-picking.png'
 $shotRemoved = Join-Path $logs 'roots-removed.png'
-$report = Join-Path $logs 'roots-check.json'
+$report = Join-Path $logs 'workspace-roots-check.json'
 
 # The helper that reads the places of the parts of the window out of the file
 # the editor writes them into.

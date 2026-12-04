@@ -32,6 +32,8 @@ $source = Join-Path $project 'main.rs'
 $shotBefore = Join-Path $logs 'fold-before.png'
 $shotFolded = Join-Path $logs 'fold-folded.png'
 $shotOpen = Join-Path $logs 'fold-open.png'
+# The report the runner reads: the name of it is the name of the check.
+$report = Join-Path $logs 'fold-check.json'
 
 $sig = @'
 using System;
@@ -112,7 +114,6 @@ $MOUSEEVENTF_LEFTUP = 0x0004
 # colour. The theme is the one the check writes into the settings of the
 # editor, so the colours do not depend on the theme of the person who runs
 # the check.
-$ARROW_RGB = @(140, 153, 179)  # the arrow that folds a region, codeweaver.gutter.arrowForeground
 
 if (-not (Test-Path $exe)) {
     throw "the editor is not built; run 'cargo build -p codeweaver-editor' first"
@@ -416,15 +417,20 @@ try {
         # the left of them. The line under it has no arrow, so both are
         # counted and compared: an arrow that is not there would be told
         # apart from one that is.
+        #
+        # The arrow is a glyph of the icon font, so its pixels are blended
+        # with the ground under it and are not all of one colour. It is
+        # looked for by what is drawn over the ground, not by the colour of
+        # the ink.
         $arrow = Region $before ($GUTTER_X + 2.0) $GUTTER_Y 14 $LINE
-        $arrowPixels = Count-Color $before.Bitmap $arrow.Left $arrow.Top $arrow.Width $arrow.Height $ARROW_RGB 24
+        $arrowPixels = Count-Ink $before.Bitmap $arrow.Left $arrow.Top $arrow.Width $arrow.Height
         $below = Region $before ($GUTTER_X + 2.0) ($GUTTER_Y + $LINE) 14 $LINE
-        $belowPixels = Count-Color $before.Bitmap $below.Left $below.Top $below.Width $below.Height $ARROW_RGB 24
-        Write-Host "the arrow of the region: $arrowPixels pixels, $belowPixels in the line under it"
+        $belowPixels = Count-Ink $before.Bitmap $below.Left $below.Top $below.Width $below.Height
+        Write-Host "the arrow of the region: $arrowPixels pixels of ink, $belowPixels in the line under it"
 
         Check 'the arrow of the region is in the strip with the line numbers' `
             ($arrowPixels -ge 6 -and $arrowPixels -gt $belowPixels) `
-            "$arrowPixels pixels of the colour of the arrow, $belowPixels in the line under it"
+            "$arrowPixels pixels of ink where the arrow is, $belowPixels in the line under it"
 
         # The second line of the file: it is under the arrow, and it goes
         # away when the region is folded.
@@ -442,8 +448,12 @@ try {
         $inkSecondFolded = Count-Ink $folded.Bitmap $secondFolded.Left $secondFolded.Top $secondFolded.Width $secondFolded.Height
         Write-Host "the second line after the fold: $inkSecondFolded pixels of ink"
 
+        # The text that is folded away is gone, but the line keeps a dot that
+        # says there is more text under it. What is left is that dot, not
+        # the text that was there, so the ink is compared with the ink that
+        # was there before.
         Check 'a click on the arrow folds the region' `
-            ($inkSecond -gt 5 -and $inkSecondFolded -le 2) `
+            ($inkSecond -gt 5 -and $inkSecondFolded -lt ($inkSecond / 4)) `
             "$inkSecond pixels of ink before, $inkSecondFolded after"
 
         # The arrow of the region says that the region is folded: it points
@@ -479,6 +489,13 @@ try {
         Check 'a click on the arrow opens the region again' `
             ($inkSecondOpen -gt 5) `
             "$inkSecondOpen pixels of ink in the second line"
+
+        # The report is what the runner reads to know what the check found.
+        $passed = @($script:checks | Where-Object { $_.ok }).Count
+        $failed = @($script:checks | Where-Object { -not $_.ok }).Count
+        @{ checks = $script:checks; passed = $passed; failed = $failed } |
+            ConvertTo-Json -Depth 4 | Set-Content -Path $report -Encoding UTF8
+        Write-Host "the report is in $report"
     }
     finally {
         Stop-Process -Id $editor.Process.Id -Force -ErrorAction SilentlyContinue

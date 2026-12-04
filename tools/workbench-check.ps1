@@ -139,11 +139,10 @@ $WM_CHAR = 0x0102
 # check reads the numbers from there instead of writing them down a second
 # time.
 #
-# Two numbers are not in that file: the title of the section of the side bar
-# is twenty-eight pixels tall, and a row of the tree is twenty-two pixels
-# tall.
-$SIDEBAR_TITLE = 28.0
-$TREE_ROW_HEIGHT = 22.0
+# The title of the section of the side bar and the height of a row of the
+# tree are in that file too: they are read from it and not written down
+# here, because a number that is written down twice goes wrong.
+#
 # The row of the second file of the fixture: the first row is the first file.
 $TREE_ROW_OF_SECOND = 1
 
@@ -397,6 +396,17 @@ function Start-Editor([string[]]$arguments) {
     return @{ Process = $process; Handle = $handle }
 }
 
+# The title of the window: the editor says there which file is on screen.
+#
+# The title is the fact itself and not a picture of it: the picture of the
+# window says that something is in front, and the title says which file that
+# is.
+function Get-WindowTitle([IntPtr]$handle) {
+    $text = New-Object System.Text.StringBuilder 256
+    [Win32]::GetWindowText($handle, $text, 256) | Out-Null
+    return $text.ToString()
+}
+
 $script:checks = @()
 function Check([string]$name, [bool]$ok, [string]$detail) {
     $script:checks += @{ name = $name; ok = $ok; detail = $detail }
@@ -423,7 +433,7 @@ try {
         # The tree of the files is on the left, under the title of the
         # section.
         $treeLeft = $places.SidebarLeft
-        $treeTop = $places.TabBarTop + $SIDEBAR_TITLE
+        $treeTop = $places.TabBarTop + $places.SidebarTitleHeight
 
         # 1. The tree of files is drawn.
         $treeShot = Save-Window $handle $shotTree
@@ -434,7 +444,7 @@ try {
         # The tree is in the side bar, under the title of the section.
         $treeX = $left + [int](To-Screen $treeLeft)
         $treeY = $top + [int](To-Screen $treeTop)
-        $treeHeight = [int](To-Screen ($TREE_ROW_HEIGHT * 3))
+        $treeHeight = [int](To-Screen ($places.SidebarRowHeight * 3))
         $treeWidth = [int](To-Screen $places.SidebarWidth)
         $bright = Count-Bright $picture $treeX $treeY $treeWidth $treeHeight
         Write-Host "bright pixels in the tree: $bright"
@@ -458,9 +468,32 @@ try {
         Start-Sleep -Milliseconds 300
         # The second file of the fixture is the second row of the tree.
         $clickX = $treeLeft + 40.0
-        $clickY = $treeTop + ($TREE_ROW_HEIGHT * $TREE_ROW_OF_SECOND) + 11.0
+        $clickY = $treeTop + ($places.SidebarRowHeight * $TREE_ROW_OF_SECOND) + ($places.SidebarRowHeight / 2)
         Click-At $treeShot $clickX $clickY
-        Start-Sleep -Seconds 2
+
+        # The title of the window says which file is on screen, and that is
+        # the fact that is looked at here.
+        #
+        # The bar of the tab in front was the thing that was looked at
+        # before, and it is only a proxy: it says which tab is in front, and
+        # a file that is opened is not necessarily the one that is in front.
+        # The title is the fact itself.
+        #
+        # The window is looked at until the title says the second file, and
+        # not for a fixed time: a click that lands takes as long as it
+        # takes, and a check that waits for a fixed time says nothing about
+        # the editor.
+        $secondName = [System.IO.Path]::GetFileName($second)
+        $title = ''
+        for ($attempt = 1; $attempt -le 12; $attempt++) {
+            Start-Sleep -Milliseconds 700
+            $title = Get-WindowTitle $handle
+            Write-Host "attempt ${attempt}: the title of the window is $title"
+            if ($title -like "*$secondName*") { break }
+        }
+        Check 'clicking a file in the tree opens it in a tab of its own' `
+            ($title -like "*$secondName*") `
+            "the title of the window is $title"
 
         $tabShot = Save-Window $handle $shotTab
         Write-Host "saved $shotTab"
@@ -471,9 +504,6 @@ try {
         $barTop = $top + [int](To-Screen $places.TabBarTop)
         $barAfter = Left-Of-Color $picture $barX $barTop $barWidth $barHeight $ACTIVE_RGB 14
         Write-Host "the bar of the tab in front starts at: $barAfter"
-        $moved = ($barAfter -ge 0) -and ($barAfter -gt $barBefore + 20)
-        Check 'clicking a file in the tree opens it in a tab of its own' $moved `
-            "the tab in front moved from $barBefore to $barAfter"
 
         # 3. Typing makes the tab dirty, and the dirty mark is drawn.
         [Win32]::SetCursorPos(10, 10) | Out-Null

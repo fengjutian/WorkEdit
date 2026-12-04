@@ -321,23 +321,29 @@ function Count-Bright-In($shot, [int]$left, [int]$top, [int]$width, [int]$height
 # activities, the side bar, the line numbers and the bar at the bottom all
 # move when the window does.
 function Get-WindowPlaces($layout, $shot) {
+    # The places of the first column: the line numbers are in it.
+    if (-not $layout.columns -or @($layout.columns).Count -eq 0) {
+        throw 'the layout on the disk does not say where the columns are; the editor is older than the checks'
+    }
+    $first = @($layout.columns)[0]
+    $gutterLeft = Get-Number $first.gutter 'x'
     return @{
         LogicalHeight = $shot.Height / $script:Scale
         # The bar with the activities is on the left, under the menu.
-        ActivityRight = $layout.ActivityBarWidth
-        ActivityTop = $layout.ActivityTop
-        ActivityItemHeight = $layout.ActivityItemHeight
+        ActivityRight = Get-Number $layout 'activityBarWidth'
+        ActivityTop = Get-Number $layout.activityBar 'y'
+        ActivityItemHeight = Get-Number $layout 'activityItemHeight'
         # The side bar is next to it.
-        SideBarLeft = $layout.SidebarLeft
-        SideBarWidth = $layout.SidebarWidth
+        SideBarLeft = Get-Number $layout.sidebar 'x'
+        SideBarWidth = Get-Number $layout 'sidebarWidth'
         # The line numbers are on the left of the text, below the row that
         # says where the file is.
-        GutterLeft = $layout.GutterLeft
-        GutterRight = $layout.GutterLeft + $layout.GutterWidth
-        GutterTop = $layout.GutterTop
+        GutterLeft = $gutterLeft
+        GutterRight = $gutterLeft + (Get-Number $layout 'gutterWidth')
+        GutterTop = Get-Number $first.gutter 'y'
         # The status bar is at the bottom of the window.
-        StatusTop = $layout.StatusBarTop
-        StatusHeight = $layout.StatusBarHeight
+        StatusTop = Get-Number $layout 'statusBarTop'
+        StatusHeight = Get-Number $layout 'statusBarHeight'
     }
 }
 
@@ -458,12 +464,16 @@ try {
         Check 'clicking another activity picks it' (($markSecondAfter -gt 20) -and ($markFirstAfter -lt 5)) "$markSecondAfter pixels of the mark on the second activity"
 
         # 4. Clicking the same activity again hides the side bar.
-        $sideBarBefore = Count-In $pickedShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 6
+        # The ground of the side bar is told apart from the ground of the
+        # editor next to it: the two are two apart, so the tolerance is one.
+        # A tolerance of six would count the ground of the editor as the
+        # ground of the side bar, and the side bar would never be gone.
+        $sideBarBefore = Count-In $pickedShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 1
         Focus-Editor $handle
         Click-At $handle ($places.ActivityRight / 2.0) $secondActivityY
         $hiddenShot = Save-Window $handle $shotHidden
         Write-Host "saved $shotHidden"
-        $sideBarAfter = Count-In $hiddenShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 6
+        $sideBarAfter = Count-In $hiddenShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 1
         Write-Host "pixels of the ground of the side bar: $sideBarBefore before, $sideBarAfter after"
         Check 'picking the same activity again hides the side bar' (($sideBarBefore -gt 1000) -and ($sideBarAfter -lt 100)) "the ground of the side bar went from $sideBarBefore pixels to $sideBarAfter pixels"
 
@@ -473,7 +483,7 @@ try {
         Start-Sleep -Seconds 2
         $shownShot = Save-Window $handle $shotShown
         Write-Host "saved $shotShown"
-        $sideBarShown = Count-In $shownShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 6
+        $sideBarShown = Count-In $shownShot (To-Screen $places.SideBarLeft) (To-Screen 100.0) (To-Screen $places.SideBarWidth) (To-Screen 100.0) $SIDEBAR_RGB 1
         Write-Host "pixels of the ground of the side bar after Ctrl+B: $sideBarShown"
         Check 'Ctrl+B shows the side bar again' ($sideBarShown -gt 1000) "$sideBarShown pixels of the ground of the side bar"
 

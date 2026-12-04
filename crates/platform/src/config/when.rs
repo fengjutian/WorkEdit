@@ -1,1 +1,647 @@
-//! The conditions a command may have.
+//! 上下文键：一条命令在什么条件下可以用。
+//!
+//! 写法是 VS Code 那种：`editorTextFocus && !editorReadonly`、
+//! `resourceLangId == rust`、`editorHasSelection || terminalFocus`。
+//! 这里把它读成一棵 [`Clause`] 树，再拿编辑器现在的样子（[`ContextKeys`]）
+//! 去问那棵树一句「行不行」。
+//!
+//! 两件事是分开的：
+//!
+//! - **读**（[`parse_clause`]）只管把一句话读成一棵树。读不出来要说清是
+//!   哪一个字读不出来，好让人顺着那句话找到那个地方。
+//! - **求值**（[`Clause::allows`]）只管拿现在的键问一句「行不行」。没有
+//!   定义的键当作假的：一条命令不该因为一个没人告诉它的键就用不了。
+//!
+//! 这个模块不碰窗口，也不碰 buffer：它只是字和字的关系，所以能被单测。
+
+use std::collections::HashMap;
+
+/// 一个上下文键的值。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContextValue {
+    /// 是或不是。
+    Bool(bool),
+    /// 一段字。
+    Text(String),
+}
+
+impl ContextValue {
+    /// 这个值当成一句话读，是什么。
+    ///
+    /// 是或不是读成 `true` 和 `false`，这样它也能跟字比。
+    fn as_text(&self) -> &str {
+        match self {
+            ContextValue::Bool(true) => "true",
+            ContextValue::Bool(false) => "false",
+            ContextValue::Text(text) => text,
+        }
+    }
+
+    /// 这个值算不算「有」。
+    ///
+    /// 一段空字算没有：空的东西不是东西。
+    fn is_truthy(&self) -> bool {
+        match self {
+            ContextValue::Bool(value) => *value,
+            ContextValue::Text(text) => !text.is_empty(),
+        }
+    }
+}
+
+/// 编辑器现在的样子：上下文键的表。
+///
+/// 键是名字（`editorTextFocus`），值是是或不是、或者一段字。
+/// 表里没有的键是假的。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContextKeys {
+    values: HashMap<String, ContextValue>,
+}
+
+impl ContextKeys {
+    /// 一张空的表。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 设一个键。
+    pub fn set(&mut self, key: &str, value: ContextValue) {
+        self.values.insert(key.to_owned(), value);
+    }
+
+    /// 设一个键：是或不是。
+    pub fn set_bool(&mut self, key: &str, value: bool) {
+        self.set(key, ContextValue::Bool(value));
+    }
+
+    /// 设一个键：一段字。
+    pub fn set_text(&mut self, key: &str, text: &str) {
+        self.set(key, ContextValue::Text(text.to_owned()));
+    }
+
+    /// 一个键的值。
+    pub fn get(&self, key: &str) -> Option<&ContextValue> {
+        self.values.get(key)
+    }
+
+    /// 这个键在不在表里。
+    pub fn contains(&self, key: &str) -> bool {
+        self.values.contains_key(key)
+    }
+
+    /// 拿走一个键，剩下它的值。
+    pub fn remove(&mut self, key: &str) -> Option<ContextValue> {
+        self.values.remove(key)
+    }
+}
+
+/// 一条 when 子句：读过之后的样子。
+///
+/// 树是这样长的：
+///
+/// ```text
+/// editorTextFocus && !editorReadonly
+/// └─ 与
+///    ├─ 键 editorTextFocus
+///    └─ 取反
+///       └─ 键 editorReadonly
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Clause {
+    /// 什么条件都没有：总是可以。
+    Always,
+    /// 一个上下文键：`editorTextFocus`。
+    Key(String),
+    /// 一个上下文键跟一个字比：`resourceLangId == rust`。
+    Equal {
+        /// 被比的键。
+        key: String,
+        /// 被比的值。
+        value: String,
+    },
+    /// 一个上下文键跟一个字比：`resourceLangId != rust`。
+    NotEqual {
+        /// 被比的键。
+        key: String,
+        /// 被比的值。
+        value: String,
+    },
+    /// 取反：`!editorReadonly`。
+    Not(Box<Clause>),
+    /// 与：`a && b`。
+    And(Box<Clause>, Box<Clause>),
+    /// 或：`a || b`。
+    Or(Box<Clause>, Box<Clause>),
+}
+
+impl Clause {
+    /// 这条条件在现在这些键下成不成立。
+    ///
+    /// 表里没有的键是假的：`key == value` 是假的，`key != value` 是真的。
+    pub fn allows(&self, keys: &ContextKeys) -> bool {
+        match self {
+            Clause::Always => true,
+            Clause::Key(key) => keys.get(key).is_some_and(ContextValue::is_truthy),
+            Clause::Equal { key, value } => match keys.get(key) {
+                Some(found) => found.as_text() == value,
+                None => false,
+            },
+            Clause::NotEqual { key, value } => match keys.get(key) {
+                Some(found) => found.as_text() != value,
+                None => true,
+            },
+            Clause::Not(inner) => !inner.allows(keys),
+            Clause::And(left, right) => left.allows(keys) && right.allows(keys),
+            Clause::Or(left, right) => left.allows(keys) || right.allows(keys),
+        }
+    }
+
+    /// 这条条件写成字，是什么样。
+    ///
+    /// 读回去的字跟写进去的差不多：括号只在必要的时候出现。
+    pub fn text(&self) -> String {
+        self.text_with(0)
+    }
+
+    /// 写成字，外面的条件有多紧。
+    fn text_with(&self, tightness: u8) -> String {
+        match self {
+            Clause::Always => String::new(),
+            Clause::Key(key) => key.clone(),
+            Clause::Equal { key, value } => format!("{key} == {value}"),
+            Clause::NotEqual { key, value } => format!("{key} != {value}"),
+            Clause::Not(inner) => {
+                let text = format!("!{}", inner.text_with(3));
+                if self.tightness() < tightness {
+                    format!("({text})")
+                } else {
+                    text
+                }
+            }
+            Clause::And(left, right) => {
+                let text = format!("{} && {}", left.text_with(2), right.text_with(2));
+                if self.tightness() < tightness {
+                    format!("({text})")
+                } else {
+                    text
+                }
+            }
+            Clause::Or(left, right) => {
+                let text = format!("{} || {}", left.text_with(1), right.text_with(1));
+                if self.tightness() < tightness {
+                    format!("({text})")
+                } else {
+                    text
+                }
+            }
+        }
+    }
+
+    /// 这条条件有多紧：数字越小越松。
+    ///
+    /// 或最松，与其次，取反最紧。用来决定要不要加括号。
+    fn tightness(&self) -> u8 {
+        match self {
+            Clause::Always | Clause::Key(_) | Clause::Equal { .. } | Clause::NotEqual { .. } => 4,
+            Clause::Not(_) => 3,
+            Clause::And(_, _) => 2,
+            Clause::Or(_, _) => 1,
+        }
+    }
+}
+
+/// 读一句 when 子句。
+///
+/// 空的话是「什么条件都没有」：它总是可以。读不出来的时候说的是哪一个
+/// 字读不出来。
+pub fn parse_clause(text: &str) -> Result<Clause, String> {
+    let tokens = lex(text)?;
+    if tokens.is_empty() {
+        return Ok(Clause::Always);
+    }
+    let mut parser = Parser { tokens, at: 0 };
+    let clause = parser.clause()?;
+    if let Some(token) = parser.peek() {
+        return Err(format!(
+            "when 子句后面多出来的 {} 读不出来",
+            describe(token)
+        ));
+    }
+    Ok(clause)
+}
+
+/// 句子里的一个东西。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Token {
+    /// 一个字：上下文键，或者值。
+    Word(String),
+    /// 引号里的话。
+    Quoted(String),
+    /// `!`
+    Not,
+    /// `&&`
+    And,
+    /// `||`
+    Or,
+    /// `==`
+    Equal,
+    /// `!=`
+    NotEqual,
+    /// `(`
+    Open,
+    /// `)`
+    Close,
+}
+
+/// 一个字读成什么话。
+fn describe(token: &Token) -> String {
+    match token {
+        Token::Word(word) => word.clone(),
+        Token::Quoted(text) => format!("「{text}」"),
+        Token::Not => "!".to_owned(),
+        Token::And => "&&".to_owned(),
+        Token::Or => "||".to_owned(),
+        Token::Equal => "==".to_owned(),
+        Token::NotEqual => "!=".to_owned(),
+        Token::Open => "(".to_owned(),
+        Token::Close => ")".to_owned(),
+    }
+}
+
+/// 一个字能不能是名字的一部分。
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_' || ch == '.' || ch == '-'
+}
+
+/// 把一句话切成一个个东西。
+fn lex(text: &str) -> Result<Vec<Token>, String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let ch = chars[at];
+        match ch {
+            ' ' | '\t' | '\n' | '\r' => at += 1,
+            '&' => {
+                if chars.get(at + 1) == Some(&'&') {
+                    tokens.push(Token::And);
+                    at += 2;
+                } else {
+                    return Err("when 子句里的 & 读不出来：与要写成 &&".to_owned());
+                }
+            }
+            '|' => {
+                if chars.get(at + 1) == Some(&'|') {
+                    tokens.push(Token::Or);
+                    at += 2;
+                } else {
+                    return Err("when 子句里的 | 读不出来：或要写成 ||".to_owned());
+                }
+            }
+            '=' => {
+                if chars.get(at + 1) == Some(&'=') {
+                    tokens.push(Token::Equal);
+                    at += 2;
+                } else {
+                    return Err("when 子句里的 = 读不出来：比较要写成 ==".to_owned());
+                }
+            }
+            '!' => {
+                if chars.get(at + 1) == Some(&'=') {
+                    tokens.push(Token::NotEqual);
+                    at += 2;
+                } else {
+                    tokens.push(Token::Not);
+                    at += 1;
+                }
+            }
+            '(' => {
+                tokens.push(Token::Open);
+                at += 1;
+            }
+            ')' => {
+                tokens.push(Token::Close);
+                at += 1;
+            }
+            '"' | '\'' => {
+                let quote = ch;
+                at += 1;
+                let mut word = String::new();
+                let mut closed = false;
+                while at < chars.len() {
+                    if chars[at] == quote {
+                        closed = true;
+                        at += 1;
+                        break;
+                    }
+                    word.push(chars[at]);
+                    at += 1;
+                }
+                if !closed {
+                    return Err(format!("when 子句里的 {quote} 没有关上"));
+                }
+                tokens.push(Token::Quoted(word));
+            }
+            _ if is_word_char(ch) => {
+                let mut word = String::new();
+                while at < chars.len() && is_word_char(chars[at]) {
+                    word.push(chars[at]);
+                    at += 1;
+                }
+                tokens.push(Token::Word(word));
+            }
+            _ => return Err(format!("when 子句里的 {ch} 读不出来：不是条件里能用的字")),
+        }
+    }
+    Ok(tokens)
+}
+
+/// 读树的人。
+struct Parser {
+    tokens: Vec<Token>,
+    at: usize,
+}
+
+impl Parser {
+    /// 下一个东西，不拿走。
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.at)
+    }
+
+    /// 一条子句：或。
+    fn clause(&mut self) -> Result<Clause, String> {
+        let mut left = self.and()?;
+        while matches!(self.peek(), Some(Token::Or)) {
+            self.at += 1;
+            if self.peek().is_none() {
+                return Err("when 子句里的 || 后面没有条件".to_owned());
+            }
+            let right = self.and()?;
+            left = Clause::Or(Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    /// 与。
+    fn and(&mut self) -> Result<Clause, String> {
+        let mut left = self.unary()?;
+        while matches!(self.peek(), Some(Token::And)) {
+            self.at += 1;
+            if self.peek().is_none() {
+                return Err("when 子句里的 && 后面没有条件".to_owned());
+            }
+            let right = self.unary()?;
+            left = Clause::And(Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    /// 取反，或者一个条件本身。
+    fn unary(&mut self) -> Result<Clause, String> {
+        if matches!(self.peek(), Some(Token::Not)) {
+            self.at += 1;
+            if self.peek().is_none() {
+                return Err("when 子句里的 ! 后面没有条件".to_owned());
+            }
+            let inner = self.unary()?;
+            return Ok(Clause::Not(Box::new(inner)));
+        }
+        self.primary()
+    }
+
+    /// 一个条件本身：括号里的、比较的，或者一个键。
+    fn primary(&mut self) -> Result<Clause, String> {
+        match self.peek().cloned() {
+            Some(Token::Open) => {
+                self.at += 1;
+                let inner = self.clause()?;
+                if !matches!(self.peek(), Some(Token::Close)) {
+                    return Err("when 子句里的 ( 没有关上".to_owned());
+                }
+                self.at += 1;
+                Ok(inner)
+            }
+            Some(Token::Word(word)) => {
+                self.at += 1;
+                match self.peek().cloned() {
+                    Some(Token::Equal) => {
+                        self.at += 1;
+                        let value = self.comparison_value("==")?;
+                        Ok(Clause::Equal { key: word, value })
+                    }
+                    Some(Token::NotEqual) => {
+                        self.at += 1;
+                        let value = self.comparison_value("!=")?;
+                        Ok(Clause::NotEqual { key: word, value })
+                    }
+                    _ => Ok(Clause::Key(word)),
+                }
+            }
+            Some(Token::Quoted(_)) => Err("when 子句里的引号用错了：引号只能包住值".to_owned()),
+            Some(token) => Err(format!("when 子句里的 {} 前面没有条件", describe(&token))),
+            None => Err("when 子句读完了，但还缺一个条件".to_owned()),
+        }
+    }
+
+    /// 比较后面的值：一个字，或者引号里的话。
+    fn comparison_value(&mut self, operator: &str) -> Result<String, String> {
+        match self.peek().cloned() {
+            Some(Token::Word(word)) => {
+                self.at += 1;
+                Ok(word)
+            }
+            Some(Token::Quoted(text)) => {
+                self.at += 1;
+                Ok(text)
+            }
+            _ => Err(format!("when 子句里的 {operator} 后面没有值")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys() -> ContextKeys {
+        let mut keys = ContextKeys::new();
+        keys.set_bool("editorTextFocus", true);
+        keys.set_bool("editorReadonly", false);
+        keys.set_bool("editorHasSelection", true);
+        keys.set_bool("terminalFocus", false);
+        keys.set_text("resourceLangId", "rust");
+        keys
+    }
+
+    #[test]
+    fn a_bare_key_is_the_key_itself() {
+        let clause = parse_clause("editorTextFocus").expect("the clause is read");
+        assert!(clause.allows(&keys()), "the editor has the focus");
+        let clause = parse_clause("editorReadonly").expect("the clause is read");
+        assert!(!clause.allows(&keys()), "the editor is not read only");
+    }
+
+    #[test]
+    fn a_key_that_is_not_there_is_false() {
+        let clause = parse_clause("editorSomethingElse").expect("the clause is read");
+        assert!(!clause.allows(&keys()), "nobody said it is true");
+    }
+
+    #[test]
+    fn the_not_flips_the_condition() {
+        let clause = parse_clause("!editorReadonly").expect("the clause is read");
+        assert!(clause.allows(&keys()), "the editor is not read only");
+        let clause = parse_clause("!editorTextFocus").expect("the clause is read");
+        assert!(!clause.allows(&keys()), "the editor has the focus");
+    }
+
+    #[test]
+    fn the_and_needs_both_sides() {
+        let clause =
+            parse_clause("editorTextFocus && !editorReadonly").expect("the clause is read");
+        assert!(clause.allows(&keys()), "both sides hold");
+        let clause = parse_clause("editorTextFocus && terminalFocus").expect("the clause is read");
+        assert!(
+            !clause.allows(&keys()),
+            "the terminal does not have the focus"
+        );
+    }
+
+    #[test]
+    fn the_or_needs_only_one_side() {
+        let clause =
+            parse_clause("editorHasSelection || terminalFocus").expect("the clause is read");
+        assert!(clause.allows(&keys()), "the selection is there");
+        let clause = parse_clause("terminalFocus || editorTextFocus").expect("the clause is read");
+        assert!(clause.allows(&keys()), "the editor has the focus");
+    }
+
+    #[test]
+    fn the_parentheses_change_the_meaning() {
+        // 不带括号时，与比或紧：editorTextFocus && (terminalFocus || editorHasSelection)。
+        let clause = parse_clause("editorTextFocus && terminalFocus || editorHasSelection")
+            .expect("the clause is read");
+        assert!(clause.allows(&keys()), "the selection is there");
+        // 带了括号就是另一件事：(editorTextFocus && terminalFocus) || editorHasSelection。
+        let clause = parse_clause("(editorTextFocus && terminalFocus) || editorHasSelection")
+            .expect("the clause is read");
+        assert!(clause.allows(&keys()), "the selection is there");
+        let clause =
+            parse_clause("!(editorTextFocus && terminalFocus)").expect("the clause is read");
+        assert!(
+            clause.allows(&keys()),
+            "the terminal does not have the focus"
+        );
+    }
+
+    #[test]
+    fn the_not_binds_tighter_than_the_and() {
+        let clause = parse_clause("!terminalFocus && editorTextFocus").expect("the clause is read");
+        assert!(clause.allows(&keys()), "both sides hold");
+    }
+
+    #[test]
+    fn a_key_can_be_compared_with_a_value() {
+        let clause = parse_clause("resourceLangId == rust").expect("the clause is read");
+        assert!(clause.allows(&keys()), "the file is rust");
+        let clause = parse_clause("resourceLangId == go").expect("the clause is read");
+        assert!(!clause.allows(&keys()), "the file is not go");
+        let clause = parse_clause("resourceLangId != go").expect("the clause is read");
+        assert!(clause.allows(&keys()), "the file is not go");
+        let clause = parse_clause("resourceLangId != rust").expect("the clause is read");
+        assert!(!clause.allows(&keys()), "the file is rust");
+    }
+
+    #[test]
+    fn a_value_can_be_written_in_quotes() {
+        let clause = parse_clause("resourceLangId == \"rust\"").expect("the clause is read");
+        assert!(clause.allows(&keys()), "the file is rust");
+        let clause = parse_clause("resourceLangId != \"go\"").expect("the clause is read");
+        assert!(clause.allows(&keys()), "the file is not go");
+    }
+
+    #[test]
+    fn a_key_that_is_not_there_is_not_equal_to_anything() {
+        let clause = parse_clause("resourceNothing == rust").expect("the clause is read");
+        assert!(!clause.allows(&keys()), "nobody said what it is");
+        let clause = parse_clause("resourceNothing != rust").expect("the clause is read");
+        assert!(clause.allows(&keys()), "nobody said what it is");
+    }
+
+    #[test]
+    fn a_boolean_key_can_be_compared_too() {
+        let clause = parse_clause("editorTextFocus == true").expect("the clause is read");
+        assert!(clause.allows(&keys()), "the editor has the focus");
+        let clause = parse_clause("editorReadonly == true").expect("the clause is read");
+        assert!(!clause.allows(&keys()), "the editor is not read only");
+    }
+
+    #[test]
+    fn the_spaces_around_the_operators_do_not_matter() {
+        let clause =
+            parse_clause("  editorTextFocus   &&   !editorReadonly  ").expect("the clause is read");
+        assert!(clause.allows(&keys()), "both sides hold");
+    }
+
+    #[test]
+    fn an_empty_clause_asks_nothing() {
+        let clause = parse_clause("").expect("the clause is read");
+        assert_eq!(clause, Clause::Always);
+        assert!(clause.allows(&keys()), "nothing can stop it");
+        let clause = parse_clause("   ").expect("the clause is read");
+        assert_eq!(clause, Clause::Always);
+    }
+
+    #[test]
+    fn a_clause_that_cannot_be_read_says_which_part_is_wrong() {
+        let said = parse_clause("editorTextFocus &&").expect_err("there is no second condition");
+        assert!(said.contains("&&"), "got {said}");
+        let said =
+            parse_clause("editorTextFocus && terminalFocus ||").expect_err("it is not finished");
+        assert!(said.contains("||"), "got {said}");
+        let said = parse_clause("editorTextFocus !").expect_err("the ! has nothing");
+        assert!(said.contains('!'), "got {said}");
+        let said = parse_clause("(editorTextFocus").expect_err("the parenthesis is not closed");
+        assert!(said.contains('('), "got {said}");
+        let said = parse_clause("resourceLangId ==").expect_err("there is no value");
+        assert!(said.contains("=="), "got {said}");
+        let said = parse_clause("editorTextFocus @ terminalFocus").expect_err("the @ is nothing");
+        assert!(said.contains('@'), "got {said}");
+        let said = parse_clause("editorTextFocus & terminalFocus").expect_err("the & is alone");
+        assert!(said.contains('&'), "got {said}");
+        let said =
+            parse_clause("editorTextFocus editorReadonly").expect_err("there are two conditions");
+        assert!(said.contains("editorReadonly"), "got {said}");
+    }
+
+    #[test]
+    fn the_keys_can_be_set_and_taken_away() {
+        let mut keys = ContextKeys::new();
+        assert!(!keys.contains("editorTextFocus"));
+        keys.set_bool("editorTextFocus", true);
+        assert!(keys.contains("editorTextFocus"));
+        assert_eq!(keys.get("editorTextFocus"), Some(&ContextValue::Bool(true)));
+        assert!(keys.remove("editorTextFocus").is_some());
+        assert!(!keys.contains("editorTextFocus"));
+        assert_eq!(keys.get("editorTextFocus"), None);
+    }
+
+    #[test]
+    fn a_value_of_text_that_is_empty_is_nothing() {
+        let mut keys = ContextKeys::new();
+        keys.set_text("resourceLangId", "");
+        assert!(keys.contains("resourceLangId"), "the key is there");
+        let clause = parse_clause("resourceLangId").expect("the clause is read");
+        assert!(!clause.allows(&keys), "an empty text is nothing");
+    }
+
+    #[test]
+    fn a_clause_can_be_written_back_as_words() {
+        let clause =
+            parse_clause("editorTextFocus && !editorReadonly").expect("the clause is read");
+        assert_eq!(clause.text(), "editorTextFocus && !editorReadonly");
+        let clause = parse_clause("resourceLangId == rust").expect("the clause is read");
+        assert_eq!(clause.text(), "resourceLangId == rust");
+        let clause = parse_clause("!(a && b) || c").expect("the clause is read");
+        assert_eq!(clause.text(), "!(a && b) || c");
+    }
+}

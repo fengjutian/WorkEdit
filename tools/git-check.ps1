@@ -493,7 +493,10 @@ try {
         Write-Host "pixels of the state of the file: $new"
         Check 'the panel says what happened to the file' ($new -gt 20) "$new pixels of the state"
 
-        $added = Count-In $panel $diffLeft $rowTop ($panel.Width - $diffLeft) (To-Screen 120) $ADDED_RGB 14
+        # The difference of the file is drawn under the row of the file, and
+        # it is longer than one row: the part that matters is further down.
+        # The region that is measured reaches the whole column.
+        $added = Count-In $panel $diffLeft $rowTop ($panel.Width - $diffLeft) (To-Screen 400) $ADDED_RGB 14
         Write-Host "pixels of the line that was put in: $added"
         Check 'the panel shows the difference of the file' ($added -gt 20) "$added pixels of the difference"
 
@@ -510,7 +513,7 @@ try {
 
         $said = git -C $project status --porcelain
         Write-Host "git says: $said"
-        Check 'git knows that the file is staged' ($said -match '^M') "git says: $said"
+        Check 'git knows that the file is staged' (($said -join "`n") -match '^M') "git says: $said"
 
         # The letter U takes the file out of the staging area again.
         $previous = Focus-Editor $handle
@@ -525,7 +528,7 @@ try {
 
         $said = git -C $project status --porcelain
         Write-Host "git says: $said"
-        Check 'git knows that the file is not staged any more' ($said -match '^ M') "git says: $said"
+        Check 'git knows that the file is not staged any more' (($said -join "`n") -match '^ M') "git says: $said"
 
         # The file is staged again, so that the commit can be made.
         $previous = Focus-Editor $handle
@@ -534,7 +537,7 @@ try {
 
         $said = git -C $project status --porcelain
         Write-Host "git says: $said"
-        Check 'the letter S stages the file again' ($said -match '^M') "git says: $said"
+        Check 'the letter S stages the file again' (($said -join "`n") -match '^M') "git says: $said"
 
         # The letter C opens the box that asks for the message of the commit.
         $previous = Focus-Editor $handle

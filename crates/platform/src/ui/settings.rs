@@ -1559,7 +1559,7 @@ mod tests {
     #[test]
     fn writing_in_the_search_box_narrows_the_list_down() {
         let mut page = Page::new(catalog(&values()));
-        assert_eq!(page.visible().len(), 10);
+        assert_eq!(page.visible().len(), 14);
         page.type_text("字号");
         let visible = page.visible();
         assert_eq!(visible.len(), 1);
@@ -1579,7 +1579,7 @@ mod tests {
         let mut page = Page::new(catalog(&values()));
         page.pick_category(Some(0));
         let visible = page.visible();
-        assert_eq!(visible.len(), 3, "the general settings are the three of them");
+        assert_eq!(visible.len(), 4, "the general settings are the four of them");
         assert_eq!(page.setting(COLOR_THEME).unwrap().title, "颜色主题");
         assert_eq!(
             page.setting(TRIM_TRAILING_WHITESPACE).unwrap().title,
@@ -1662,7 +1662,7 @@ mod tests {
         let mut page = Page::new(catalog(&values()));
         page.type_text("字号");
         page.clear_search();
-        assert_eq!(page.visible().len(), 10);
+        assert_eq!(page.visible().len(), 14);
     }
 
     #[test]

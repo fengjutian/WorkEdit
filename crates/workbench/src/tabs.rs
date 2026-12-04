@@ -111,11 +111,6 @@ pub struct TabBar {
     /// cannot silently shift the focus onto a neighbour. It is `None` exactly
     /// when the strip is empty.
     active: Option<TabId>,
-    /// The id the next tab will get.
-    ///
-    /// Ids start at 1: 0 is kept free to mean "no tab", so a default or
-    /// zeroed value is never mistaken for a real tab.
-    next_id: u64,
 }
 
 impl TabBar {
@@ -124,7 +119,6 @@ impl TabBar {
         TabBar {
             tabs: Vec::new(),
             active: None,
-            next_id: 1,
         }
     }
 
@@ -340,10 +334,15 @@ impl TabBar {
     }
 
     /// Hands out the next id.
+    ///
+    /// The counter belongs to the process and not to the strip: the tabs of
+    /// two windows must not share an id, or a command that means one tab
+    /// would mean the other one as well. Ids start at 1: 0 is kept free to
+    /// mean "no tab", so a default or zeroed value is never mistaken for a
+    /// real tab.
     fn allocate_id(&mut self) -> TabId {
-        let id = TabId(self.next_id);
-        self.next_id += 1;
-        id
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        TabId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
 
     /// Finds the tab that shows `path`, if the strip has one.
@@ -831,16 +830,29 @@ mod tests {
     }
 
     #[test]
-    fn tab_ids_start_at_one_and_increase() {
+    fn tab_ids_never_start_at_zero_and_they_increase() {
         let mut bar = TabBar::new();
         let first = bar.open("a.rs", "a.rs");
         let second = bar.open("b.rs", "b.rs");
         let third = bar.open_scratch("c");
 
-        assert_eq!(first.get(), 1, "0 is reserved for 'no tab'");
-        assert_eq!(second.get(), 2);
-        assert_eq!(third.get(), 3);
+        assert_ne!(first.get(), 0, "0 is reserved for 'no tab'");
+        assert_ne!(second.get(), 0);
+        assert_ne!(third.get(), 0);
         assert!(first < second && second < third);
+    }
+
+    #[test]
+    fn two_strips_do_not_share_an_id() {
+        let mut one = TabBar::new();
+        let mut other = TabBar::new();
+        let first = one.open("a.rs", "a.rs");
+        let second = other.open("a.rs", "a.rs");
+
+        assert_ne!(
+            first, second,
+            "the tabs of two windows are told apart by their id"
+        );
     }
 
     #[test]
@@ -851,7 +863,10 @@ mod tests {
         let second = bar.open("b.rs", "b.rs");
 
         assert_ne!(first, second);
-        assert_eq!(second.get(), 2);
+        assert!(
+            first < second,
+            "the id of a closed tab is not handed out again"
+        );
     }
 
     #[test]

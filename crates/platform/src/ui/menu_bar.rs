@@ -67,6 +67,7 @@ pub const MENUS: [Menu; 7] = [
         title: "File",
         entries: &[
             Entry::run("快速打开文件…", "workbench.quickOpen"),
+            Entry::run("新建窗口", "workbench.newWindow"),
             Entry::run("打开文件夹…", "workspace.openFolder"),
             Entry::run("加入工作区…", "workspace.addFolder"),
             Entry::run("移出工作区…", "workspace.removeFolder"),

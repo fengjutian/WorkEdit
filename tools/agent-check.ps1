@@ -152,6 +152,33 @@ if (-not (Test-Path $exe)) {
 if (-not (Test-Path $mock)) {
     throw "the mock endpoint is missing: $mock"
 }
+# The endpoint the check drives the editor against is the real agent
+# endpoint, with a scripted backend. The real one lives in the sibling
+# repository `codeweaver-hermes-lab`, and a machine that does not have it
+# built cannot run this check: the editor would talk to a node that died at
+# once, and every assertion after that would say nothing about the editor.
+#
+# The check says so and leaves with the code 2. The runner writes that down
+# as "not verified" and not as "failed": a thing that is not here is not a
+# fault of the editor.
+$hermes = if ($env:CODEWEAVER_REPO_ROOT) {
+    $env:CODEWEAVER_REPO_ROOT
+} else {
+    # The mock finds the repository the same way: five levels up from the
+    # folder it is in.
+    $up = $mock
+    for ($level = 0; $level -lt 6; $level++) { $up = Split-Path -Parent $up }
+    $up
+}
+$endpoint = Join-Path $hermes 'codeweaver-hermes-lab\dist\acp\server.js'
+if (-not (Test-Path $endpoint)) {
+    Write-Output "the endpoint of the check is not built: $endpoint is not there"
+    New-Item -ItemType Directory -Force -Path $logs | Out-Null
+    @{ checks = @(); passed = 0; failed = 0
+        note = ("the mock endpoint needs the built agent endpoint of the sibling repository; $endpoint is not there") } |
+        ConvertTo-Json -Depth 4 | Set-Content -Path $report -Encoding UTF8
+    exit 2
+}
 # The check drives the editor that is on disk, so that one has to be the one
 # the sources describe. `cargo test` does not build it.
 $editorCrates = @('app', 'platform', 'render', 'text', 'syntax', 'lsp', 'ui', 'workspace', 'workbench', 'editor-core', 'agent-acp', 'agent-ui', 'diff')

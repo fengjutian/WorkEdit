@@ -7,9 +7,15 @@
 //! ```json
 //! [
 //!   { "key": "ctrl+shift+p", "command": "editor.format" },
-//!   { "key": "alt+shift+m", "command": "editor.rename" }
+//!   { "key": "alt+shift+m", "command": "editor.rename" },
+//!   { "key": "f12", "command": "editor.gotoDefinition", "when": "editorTextFocus" }
 //! ]
 //! ```
+//!
+//! The `when` of a binding is optional. It is written the way VS Code
+//! writes it: `editorTextFocus && !editorReadonly`, or
+//! `resourceLangId == rust`. It says when the key does its command; a
+//! binding without one always does it.
 //!
 //! It is looked for in the folder of the project that is open and in the
 //! folder of the user; the project wins when both name the same command.
@@ -24,6 +30,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, Keybinding};
+use crate::when::parse_clause;
 
 /// One line of the file: this key runs that command.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +39,8 @@ pub struct Binding {
     pub key: String,
     /// The id of the command that it runs: `editor.format`.
     pub command: String,
+    /// When the key does its command, when the file says so.
+    pub when: Option<String>,
 }
 
 /// The name of the file.
@@ -73,10 +82,29 @@ pub fn parse(text: &str) -> Changes {
         let key = entry.get("key").and_then(Value::as_str);
         let command = entry.get("command").and_then(Value::as_str);
         match (key, command) {
-            (Some(key), Some(command)) => changes.bindings.push(Binding {
-                key: key.to_owned(),
-                command: command.to_owned(),
-            }),
+            (Some(key), Some(command)) => {
+                // The when of a line is read here, so that a line that cannot
+                // be read is named while the line is still numbered. The
+                // line itself is kept: a condition that cannot be read must
+                // not take the key with it.
+                let when = match entry.get("when").and_then(Value::as_str) {
+                    Some(text) => match parse_clause(text) {
+                        Ok(_) => Some(text.to_owned()),
+                        Err(said) => {
+                            changes
+                                .errors
+                                .push(format!("第 {number} 条的 when 读不出来：{said}"));
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                changes.bindings.push(Binding {
+                    key: key.to_owned(),
+                    command: command.to_owned(),
+                    when,
+                });
+            }
             (None, _) => changes
                 .errors
                 .push(format!("第 {number} 条没有 key，写不成键位")),
@@ -161,6 +189,9 @@ pub fn load_from(project: Option<&Path>, user: Option<&Path>) -> Changes {
 /// Every change that cannot be made is named: a command that is not there, or
 /// a key that cannot be read. The changes that can be made are made, whatever
 /// the others did.
+///
+/// The `when` of a binding is the condition of the command it names: the
+/// command keeps its own condition when the binding does not say one.
 pub fn apply(registry: &mut CommandRegistry, bindings: &[Binding]) -> Vec<String> {
     let mut errors = Vec::new();
     for binding in bindings {
@@ -175,6 +206,19 @@ pub fn apply(registry: &mut CommandRegistry, bindings: &[Binding]) -> Vec<String
                 binding.command, binding.key
             )),
         }
+        if let Some(text) = binding.when.as_deref() {
+            match parse_clause(text) {
+                Ok(clause) => {
+                    if let Err(said) = registry.set_when(&binding.command, clause) {
+                        errors.push(format!("键位文件：{said}"));
+                    }
+                }
+                Err(said) => errors.push(format!(
+                    "键位文件：命令 {} 的 when「{}」读不出来：{said}",
+                    binding.command, text
+                )),
+            }
+        }
     }
     errors
 }
@@ -182,7 +226,8 @@ pub fn apply(registry: &mut CommandRegistry, bindings: &[Binding]) -> Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::{Command, CommandRegistry};
+    use crate::commands::{Command, CommandRegistry, Context};
+    use crate::when::ContextKeys;
 
     fn registry() -> CommandRegistry {
         let mut registry = CommandRegistry::new();
@@ -246,6 +291,7 @@ mod tests {
             &[Binding {
                 key: "ctrl+shift+p".to_owned(),
                 command: "editor.formt".to_owned(),
+                when: None,
             }],
         );
         assert_eq!(errors.len(), 1);
@@ -261,10 +307,12 @@ mod tests {
                 Binding {
                     key: "ctrl+strange+p".to_owned(),
                     command: "editor.format".to_owned(),
+                    when: None,
                 },
                 Binding {
                     key: "alt+shift+m".to_owned(),
                     command: "editor.rename".to_owned(),
+                    when: None,
                 },
             ],
         );
@@ -287,6 +335,7 @@ mod tests {
             &[Binding {
                 key: "ctrl+shift+p".to_owned(),
                 command: "editor.format".to_owned(),
+                when: None,
             }],
         );
         let pressed = crate::commands::PressedKey {
@@ -314,5 +363,115 @@ mod tests {
         let changes = read(&missing);
         assert!(changes.bindings.is_empty());
         assert!(changes.errors.is_empty(), "got {:?}", changes.errors);
+    }
+
+    #[test]
+    fn a_binding_with_a_when_keeps_the_when_it_was_written_with() {
+        let changes =
+            parse(r#"[{ "key": "f2", "command": "editor.rename", "when": "editorTextFocus" }]"#);
+        assert!(changes.errors.is_empty(), "got {:?}", changes.errors);
+        assert_eq!(changes.bindings.len(), 1);
+        assert_eq!(
+            changes.bindings[0].when.as_deref(),
+            Some("editorTextFocus"),
+            "the when is kept"
+        );
+    }
+
+    #[test]
+    fn a_binding_without_a_when_has_none() {
+        // 老的文件没有 when 这个字段，它必须还是能用。
+        let changes = parse(r#"[{ "key": "f2", "command": "editor.rename" }]"#);
+        assert!(changes.errors.is_empty(), "got {:?}", changes.errors);
+        assert_eq!(changes.bindings.len(), 1);
+        assert_eq!(changes.bindings[0].when, None);
+    }
+
+    #[test]
+    fn a_when_that_cannot_be_read_is_named_and_the_binding_is_kept() {
+        let changes =
+            parse(r#"[{ "key": "f2", "command": "editor.rename", "when": "editorTextFocus &&" }]"#);
+        assert_eq!(changes.errors.len(), 1, "got {:?}", changes.errors);
+        assert!(changes.errors[0].contains("第 1 条"), "got {:?}", changes.errors);
+        assert!(changes.errors[0].contains("&&"), "got {:?}", changes.errors);
+        // 这一条还是要用的：读不出来的只是它的条件。
+        assert_eq!(changes.bindings.len(), 1);
+        assert_eq!(changes.bindings[0].command, "editor.rename");
+        assert_eq!(changes.bindings[0].when, None);
+    }
+
+    #[test]
+    fn a_binding_with_a_when_gives_the_command_that_condition() {
+        let mut registry = registry();
+        let errors = apply(
+            &mut registry,
+            &[Binding {
+                key: "f2".to_owned(),
+                command: "editor.rename".to_owned(),
+                when: Some("editorTextFocus".to_owned()),
+            }],
+        );
+        assert!(errors.is_empty(), "got {errors:?}");
+        let mut keys = ContextKeys::new();
+        keys.set_bool("editorTextFocus", true);
+        assert!(
+            registry.is_enabled_with("editor.rename", &Context::default(), &keys),
+            "the editor has the focus"
+        );
+        let mut keys = ContextKeys::new();
+        keys.set_bool("editorTextFocus", false);
+        assert!(
+            !registry.is_enabled_with("editor.rename", &Context::default(), &keys),
+            "the editor does not have the focus"
+        );
+    }
+
+    #[test]
+    fn a_when_that_cannot_be_read_is_named_when_it_is_applied_and_the_others_are_made() {
+        let mut registry = registry();
+        let errors = apply(
+            &mut registry,
+            &[
+                Binding {
+                    key: "f2".to_owned(),
+                    command: "editor.rename".to_owned(),
+                    when: Some("editorTextFocus &&".to_owned()),
+                },
+                Binding {
+                    key: "alt+shift+m".to_owned(),
+                    command: "editor.format".to_owned(),
+                    when: None,
+                },
+            ],
+        );
+        assert_eq!(errors.len(), 1, "got {errors:?}");
+        assert!(errors[0].contains("when"), "got {errors:?}");
+        // 其余的键位照常改了。
+        assert_eq!(
+            registry
+                .get("editor.format")
+                .and_then(|command| command.keybinding.as_ref())
+                .map(|key| key.text()),
+            Some("Alt+Shift+M".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_binding_without_a_when_leaves_the_command_as_it_was() {
+        let mut registry = registry();
+        let errors = apply(
+            &mut registry,
+            &[Binding {
+                key: "alt+shift+m".to_owned(),
+                command: "editor.rename".to_owned(),
+                when: None,
+            }],
+        );
+        assert!(errors.is_empty(), "got {errors:?}");
+        let keys = ContextKeys::new();
+        assert!(
+            registry.is_enabled_with("editor.rename", &Context::default(), &keys),
+            "the command keeps the condition it had"
+        );
     }
 }

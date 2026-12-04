@@ -1,6 +1,6 @@
 # The window-level regression, run one script after another.
 #
-# The editor has thirty-one checks under this folder. Each one of them opens
+# The editor has thirty-two checks under this folder. Each one of them opens
 # the editor, does one thing in the window, and says whether it worked. Run
 # them one by one, and the result is a picture of what the window really does.
 #
@@ -197,7 +197,7 @@ foreach ($check in $selected) {
     $process.WaitForExit()
     $code = $process.ExitCode
     if ($null -eq $code) { $code = -1 }
-    $verdict = if ($code -eq 0) { 'passed' } else { 'failed' }
+    $verdict = if ($code -eq 0) { 'passed' } elseif ($code -eq 2) { 'not verified' } else { 'failed' }
 
     # The check writes down what it found, one line per thing it looked at.
     # The exit code says only that something went wrong; the lines say what,
@@ -226,12 +226,18 @@ foreach ($check in $selected) {
                     $verdict = 'failed'
                     $note = ("{0} (the check said so, even though it left with the code 0)" -f $note)
                 }
+                # A check that says why it could not be judged says it in the
+                # report: the reason is what a reader of the report needs.
+                if ($found.note) { $note = [string]$found.note }
             }
         } catch {
             $note = 'the report of the check could not be read'
         }
     } elseif ($verdict -ne 'passed') {
-        $note = 'the check stopped before it could write its report'
+        # The report is not where the runner looks for it. That is not the
+        # same as "the script crashed": some checks write their report under
+        # another name, and some never write one at all. Say what is known.
+        $note = "the check left with the code $code and wrote no report at $own"
     }
 
     # A check that drives a device this machine does not have cannot be
@@ -279,10 +285,11 @@ $report = Join-Path $reportDir 'report.md'
 # groups do not overwrite each other's evidence.
 $groupReport = Join-Path $reportDir "report-$Group.md"
 $notVerified = @($results | Where-Object { $_.result -eq 'not verified' })
+$passedCount = $results.Count - $failed.Count - $notVerified.Count
 $lines = @()
 $lines += '# The window-level regression'
 $lines += ''
-$lines += ("Run at {0}. Group: {1}. {2} checks: {3} passed, {4} failed, {5} could not be verified on this machine." -f $stamp, $Group, $results.Count, ($results.Count - $failed.Count), $failed.Count, $notVerified.Count)
+$lines += ("Run at {0}. Group: {1}. {2} checks: {3} passed, {4} failed, {5} could not be verified on this machine." -f $stamp, $Group, $results.Count, $passedCount, $failed.Count, $notVerified.Count)
 $lines += ''
 $lines += ("Of the things the checks looked at, {0} went wrong." -f $lookedBad)
 $lines += ''
@@ -365,7 +372,7 @@ $verdict = if ($failed.Count -gt 0) {
 
 Write-Output ''
 Write-Output ("Report: {0}" -f $report)
-Write-Output ("{0} passed, {1} failed, {2} could not be verified on this machine." -f ($results.Count - $failed.Count), $failed.Count, $notVerified.Count)
+Write-Output ("{0} passed, {1} failed, {2} could not be verified on this machine." -f $passedCount, $failed.Count, $notVerified.Count)
 if ($failed.Count -gt 0) {
     exit 1
 }

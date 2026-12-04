@@ -159,6 +159,7 @@ $VK_C = 0x43
 $SIDEBAR_RGB = @(5, 5, 6)        # the ground of the side bar, sideBar.background
 $BODY_RGB = @(3, 3, 4)           # the ground of the document, editor.background
 $MIDDLE_RGB = @(115, 125, 145)   # the text in the middle of the status bar, codeweaver.text.faint
+$SEARCH_BOX_RGB = @(26, 31, 41)  # the ground of the box of the search, codeweaver.list.background
 
 # The places of the parts of the window, in the pixels of the window.
 #
@@ -168,6 +169,11 @@ $MIDDLE_RGB = @(115, 125, 145)   # the text in the middle of the status bar, cod
 $SIDEBAR_TITLE = 28
 # The height of one row of the side bar.
 $ROW_HEIGHT = 22
+# The height of the box of the search. It is not in the layout the editor
+# writes out: the box belongs to the search, and the search is in the side
+# bar. The number is the one of the search itself
+# (`crates/platform/src/ui/search.rs`).
+$SEARCH_BOX_HEIGHT = 40
 # The width of the area of the document that is looked at.
 $BODY_WIDTH = 500
 $BODY_HEIGHT = 300
@@ -257,10 +263,26 @@ function Send-Key([int]$virtualKey) {
     Start-Sleep -Milliseconds 60
 }
 
+# The key of one character.
+#
+# The code of a letter is not the key of the letter: the letters are in the
+# row of the letters of the keyboard, and the numbers of the code of a
+# letter are the keys of the small keyboard. A word that is typed with the
+# codes of its letters goes into the small keyboard, and the word never
+# reaches the box of the search.
+function Get-VirtualKey([char]$character) {
+    if ($character -eq ' ') { return 0x20 }
+    $code = [int][char]$character
+    if ($code -ge 97 -and $code -le 122) { return 0x41 + ($code - 97) }
+    if ($code -ge 65 -and $code -le 90) { return 0x41 + ($code - 65) }
+    if ($code -ge 48 -and $code -le 57) { return 0x30 + ($code - 48) }
+    throw "the check cannot press the key $character"
+}
+
 # Types a word, one letter at a time.
 function Send-Word([string]$word) {
     foreach ($letter in $word.ToCharArray()) {
-        Send-Key ([int][char]$letter)
+        Send-Key (Get-VirtualKey $letter)
     }
 }
 
@@ -532,8 +554,15 @@ try {
 
         $found = Save-Window $handle $shotFound
         Write-Host "saved $shotFound"
-        $foundRows = Count-InkRows $found.Bitmap ($found.Left + $sideLeft) ($found.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
-        $foundResults = $foundRows - 1
+        # The rows of the results of the search.
+        #
+        # The box of the search is above the results and has a colour of its
+        # own, and the title of the results is the first of them. So the
+        # rows are counted from under the box and the title is left out: what
+        # is left are the files that were found and the places in them.
+        $resultTop = $sideTop + (To-Screen $SEARCH_BOX_HEIGHT)
+        $foundRows = Count-InkRows $found.Bitmap ($found.Left + $sideLeft) ($found.Top + $resultTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $foundResults = [Math]::Max(0, $foundRows - 1)
         Write-Host "rows of results in the side bar: $foundResults"
         Check 'the places of the word are listed' ($foundResults -ge 4) "$foundResults rows of results in the side bar"
 
@@ -546,8 +575,8 @@ try {
 
         $caseShot = Save-Window $handle $shotCase
         Write-Host "saved $shotCase"
-        $caseRows = Count-InkRows $caseShot.Bitmap ($caseShot.Left + $sideLeft) ($caseShot.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
-        $caseResults = $caseRows - 1
+        $caseRows = Count-InkRows $caseShot.Bitmap ($caseShot.Left + $sideLeft) ($caseShot.Top + $resultTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $caseResults = [Math]::Max(0, $caseRows - 1)
         Write-Host "rows of results after the rule of the case was turned on: $caseResults"
         Check 'the rule of the case can be turned on' `
             ($caseResults -lt $foundResults -and $caseResults -ge 2) `
@@ -563,7 +592,8 @@ try {
         $opened = Save-Window $handle $shotOpened
         Write-Host "saved $shotOpened"
         $openedRows = Count-InkRows $opened.Bitmap ($opened.Left + $sideLeft) ($opened.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
-        $openedResults = $openedRows - 1
+        $openedResultRows = Count-InkRows $opened.Bitmap ($opened.Left + $sideLeft) ($opened.Top + $resultTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $openedResults = [Math]::Max(0, $openedResultRows - 1)
         Write-Host "rows of results after the place was opened: $openedResults"
         Check 'the side bar still shows the results after the place is opened' `
             ($openedResults -ge 2) "$openedResults rows of results in the side bar"
@@ -576,8 +606,13 @@ try {
         Write-Host "pixels of the middle of the status bar: $said"
         Check 'the editor says what it opened' ($said -gt 15) "$said pixels of the middle of the status bar"
 
-        # The escape key closes the search: the side bar shows the results
-        # without the row of the search itself.
+        # The escape key closes the search.
+        #
+        # The box of the search is the evidence of it: it has a colour of its
+        # own, and that colour is not in the side bar any more. The rows of
+        # the side bar are not the evidence of it: the tree of the files is
+        # in the side bar too, and it has rows of its own.
+        $boxBefore = Count-In $opened $sideLeft $sideTop $sideWidth (To-Screen $SEARCH_BOX_HEIGHT) $SEARCH_BOX_RGB 2
         $previous = Focus-Editor $handle
         Send-Key $VK_ESCAPE
         Start-Sleep -Seconds 2
@@ -585,10 +620,12 @@ try {
         $closed = Save-Window $handle $shotClosed
         Write-Host "saved $shotClosed"
         $closedRows = Count-InkRows $closed.Bitmap ($closed.Left + $sideLeft) ($closed.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
+        $boxAfter = Count-In $closed $sideLeft $sideTop $sideWidth (To-Screen $SEARCH_BOX_HEIGHT) $SEARCH_BOX_RGB 2
         Write-Host "rows of text in the side bar after the escape: $closedRows"
+        Write-Host "pixels of the ground of the box of the search: $boxBefore before the escape, $boxAfter after"
         Check 'the escape key closes the search' `
-            ($closedRows -eq ($openedRows - 1)) `
-            "$closedRows rows of text in the side bar, there were $openedRows"
+            ($boxBefore -gt 500 -and $boxAfter -lt 50) `
+            "$boxAfter pixels of the ground of the box of the search after the escape, there were $boxBefore"
 
         # The search opens again, and the word that is only in the build
         # products is looked for: the search must not find it.
