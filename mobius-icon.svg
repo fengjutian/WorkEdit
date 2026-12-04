@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Möbius Editor</title>
+  <defs>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#A7F3DB"/>
+      <stop offset="1" stop-color="#4AC9AC"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="29" fill="#132924"/>
+  <g fill="#A7F3DB">
+    <circle cx="51" cy="31" r="5.5"/>
+    <circle cx="77" cy="31" r="5.5"/>
+  </g>
+  <path fill="#3C9D88" d="M64 45c20 0 34 12 34 29 0 17-14 30-34 30v-13c13 0 21-7 21-17 0-9-8-16-21-16z"/>
+  <path fill="url(#ribbon)" d="M64 45c-20 0-34 12-34 29 0 17 14 30 34 30 13 0 23-5 29-13-11 4-18 3-29 0-13 0-21-7-21-17 0-9 8-16 21-16 11-3 18-4 29 0-6-8-16-13-29-13z"/>
+  <path fill="#D0FFEF" d="M64 45c13 0 23 5 29 13-11-4-18-3-29 0l11-7z"/>
+</svg>
