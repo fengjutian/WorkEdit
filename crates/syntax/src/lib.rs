@@ -518,7 +518,7 @@ mod tests {
     fn html_highlights_tags_attributes_and_values() {
         let language = Language::from_path(std::path::Path::new("index.html")).unwrap();
         assert_eq!(language, Language::Html);
-        let mut syntax = Syntax::new(language).unwrap();
+        let mut syntax = syntax_of(language);
         let tokens = kinds_of(&mut syntax, "<main id=\"root\">你好</main><!-- note -->");
         assert!(tokens.contains(&("main".to_owned(), HighlightKind::Type)));
         assert!(tokens.contains(&("id".to_owned(), HighlightKind::Attribute)));

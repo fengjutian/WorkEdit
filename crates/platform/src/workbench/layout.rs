@@ -138,6 +138,7 @@ impl ColumnLayout {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowLayout {
     pub bottom_height: f32,
+    pub bottom_panel: Rect,
     /// The size of the window.
     pub size: Size,
     /// The application menu (File, Edit, Selection, and so on).
@@ -196,6 +197,7 @@ impl WindowLayout {
             // The room that is kept at the bottom for the panel of a task or
             // of the debugger: the text of the document does not go under it.
             "bottomHeight": self.bottom_height,
+            "bottomPanel": rect(self.bottom_panel),
             "tabBarTop": self.menu_bar.max_y(),
             "textTop": text.map(|rect| rect.origin.y),
             "textLeft": text.map(|rect| rect.origin.x),
@@ -343,6 +345,7 @@ impl WindowLayout {
         // The columns share the room between the side bar and the panel of
         // the agent, in the shape the window has.
         let width = (right - edge).max(1.0);
+        let bottom_panel = Rect::new(edge, status_bar.origin.y - bottom, width, bottom);
         let inset = if centered {
             (width * 0.12).min(160.0)
         } else {
@@ -374,6 +377,7 @@ impl WindowLayout {
 
         WindowLayout {
             bottom_height: bottom,
+            bottom_panel,
             size,
             menu_bar,
             activity_bar,

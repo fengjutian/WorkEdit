@@ -334,22 +334,15 @@ fn first_shown(suggestions: &[CompletionItem], picked: usize) -> usize {
 pub fn draw(
     scene: &mut FrameScene,
     viewport: Rect,
-    size: Size,
-    height: f32,
+    panel: Rect,
     console: &Console,
     output: &[String],
     measurer: &mut dyn TextMeasurer,
     theme: &Palette,
 ) {
-    if size.width < 40.0 || size.height < HEADER + INPUT {
+    if panel.size.width < 40.0 || panel.size.height < HEADER + INPUT {
         return;
     }
-    let panel = Rect::new(
-        0.0,
-        size.height - crate::layout::STATUS_BAR_HEIGHT - height,
-        size.width,
-        height,
-    );
 
     // The ground of the console.
     scene.push_quad(panel, theme.window.list_background, viewport);

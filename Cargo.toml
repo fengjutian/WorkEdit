@@ -76,6 +76,9 @@ debug = false
 [profile.dev.package.tree-sitter-go]
 debug = false
 
+[profile.dev.package.tree-sitter-html]
+debug = false
+
 [profile.dev.package.tree-sitter-javascript]
 debug = false
 

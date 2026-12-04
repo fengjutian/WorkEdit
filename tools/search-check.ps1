@@ -173,11 +173,12 @@ $SEARCH_BOX_RGB = @(15, 18, 23)  # the ground of the box of the search, input.ba
 $SIDEBAR_TITLE = 28
 # The height of one row of the side bar.
 $ROW_HEIGHT = 22
-# The height of the box of the search. It is not in the layout the editor
-# writes out: the box belongs to the search, and the search is in the side
-# bar. The number is the one of the search itself
-# (`crates/platform/src/ui/search.rs`).
-$SEARCH_BOX_HEIGHT = 40
+# The height the boxes of the search take in the side bar: the field is
+# inset 8 pixels from the top and is 28 pixels high, and the results are
+# under it. The number is the one of the search itself
+# (`crates/platform/src/ui/search.rs`: SIDEBAR_FIELD_INSET and
+# SIDEBAR_FIELD_HEIGHT).
+$SEARCH_BOX_HEIGHT = 44
 # The width of the area of the document that is looked at.
 $BODY_WIDTH = 500
 $BODY_HEIGHT = 300
