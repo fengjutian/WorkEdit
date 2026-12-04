@@ -176,8 +176,13 @@ impl SignatureHelp {
                                 documentation: signature.documentation.clone(),
                             })
                             .collect();
-                        let text = choose(&signatures, help.active_signature).and_then(|signature| {
-                            let parameter = parameter_of(signature, help.active_parameter);
+                        let text = choose(
+                            &signatures,
+                            help.active_signature.map(|index| index as usize),
+                        )
+                        .and_then(|signature| {
+                            let parameter =
+                                parameter_of(signature, help.active_parameter.map(|index| index as usize));
                             Some(tip(signature, parameter))
                         });
                         self.pending = false;

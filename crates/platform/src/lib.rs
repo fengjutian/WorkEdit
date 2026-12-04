@@ -338,7 +338,7 @@ pub struct NativeApplication {
     /// The kinds the server gave to the pieces of the open document.
     semantic_tokens: semantic_tokens::SemanticTokens,
     /// The lenses the server gave for the open document.
-    code_lenses: code_lenses::CodeLenses,
+    code_lenses: code_lens::CodeLenses,
     /// The tip of the call the caret is in.
     signature_help: signature_help::SignatureHelp,
     /// Diagnostics kept by document URI for the Problems view.
@@ -1129,7 +1129,7 @@ impl NativeApplication {
             server,
             inlay_hints: Default::default(),
             semantic_tokens: semantic_tokens::SemanticTokens::new(),
-            code_lenses: code_lenses::CodeLenses::new(),
+            code_lenses: code_lens::CodeLenses::new(),
             signature_help: signature_help::SignatureHelp::new(),
             diagnostics: std::collections::HashMap::new(),
             navigation_request: None,

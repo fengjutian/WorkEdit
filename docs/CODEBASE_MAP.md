@@ -1,0 +1,18 @@
+# 代码地图
+
+从任务对应的入口开始，再顺着调用查实现和测试。工作区成员和实际 Cargo 包名见 [Cargo.toml](../Cargo.toml)，设计理由见 [ADR 索引](adr/README.md)。
+
+| 任务 | 从哪里看 |
+| --- | --- |
+| 启动、命令行与会话恢复 | [app/main.rs](../crates/app/src/main.rs) 中的 `main` 和 `build_application`，随后进入 `NativeApplication::run`。 |
+| 窗口、键盘、IME 和快捷键 | [platform/lib.rs](../crates/platform/src/lib.rs)，从 `NativeApplication` 和事件处理查起。 |
+| 打开、保存、自动保存 | 在 [platform](../crates/platform/src/lib.rs) 找 `open_file_with_preview`、`save_tab`，在 [workspace](../crates/workspace/src/lib.rs) 查磁盘读写和保存冲突。 |
+| 编辑、选区、查找与撤销 | [editor-core](../crates/editor-core/src/lib.rs) 管理编辑行为，[text](../crates/text/src/lib.rs) 管理缓冲区、快照、位置和事务。 |
+| 排版、命中测试与画帧 | [ui](../crates/ui/src/lib.rs) 负责排版和命中测试，[platform](../crates/platform/src/lib.rs) 组装场景，[render](../crates/render/src/lib.rs) 消费 `FrameScene`。 |
+| 标签、分栏与工作台 | 从 [workbench](../crates/workbench/src/lib.rs) 的状态模型和 [platform](../crates/platform/src/lib.rs) 的交互逻辑查起。 |
+| Agent 面板、权限与消息 | [agent-ui](../crates/agent-ui/src/lib.rs) 管理面板会话，[agent-acp](../crates/agent-acp/src/lib.rs) 处理协议与传输；界面接线在 [platform](../crates/platform/src/lib.rs)。 |
+| 高亮、补全与诊断 | [syntax](../crates/syntax/src/lib.rs) 处理高亮，[lsp](../crates/lsp/src/lib.rs) 处理协议与位置转换，界面接线在 [platform](../crates/platform/src/lib.rs)。 |
+| 调试与扩展 | [dap](../crates/dap/src/lib.rs) 处理调试协议，[extensions](../crates/extensions/src/lib.rs) 管理扩展，[extension-host](../crates/extension-host/src/lib.rs) 处理宿主通信。 |
+| 官网 | [website/src/pages/index.astro](../website/src/pages/index.astro) 是首页入口。 |
+
+优先在对应 crate 的 `src/` 就近找单元测试，在 `tests/` 找集成测试。例如，LSP 客户端的集成测试在 [lsp/tests/client.rs](../crates/lsp/tests/client.rs)。窗口级验收入口见 [CI 工作流](../.github/workflows/window-regression.yml)。
