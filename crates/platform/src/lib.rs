@@ -12494,6 +12494,9 @@ impl NativeApplication {
             "explorer.delete" => self.open_explorer_edit("delete"),
             "editor.format" => self.request_format(),
             "editor.documentPreview" => {
+                if self.document_preview.take().is_some() {
+                    return true;
+                }
                 let pane = &self.panes[front_tab(&self.groups)];
                 let path = pane.document.as_ref().map(|document| document.path());
                 self.document_preview = path.and_then(|path| {
@@ -12598,6 +12601,11 @@ impl NativeApplication {
             }
         }
         true
+    }
+
+    fn document_preview_area(&self, size: Size) -> Option<Rect> {
+        self.document_preview.as_ref()?;
+        self.window_layout(size).column(self.groups.active()).map(preview_area)
     }
 
     /// Runs a command that belongs to an extension.
@@ -14158,8 +14166,10 @@ impl ApplicationHandler for NativeApplication {
                 };
                 self.cursor = Some(point);
                 let size = self.window_size(scale_factor);
-                if let Some(preview) = &mut self.document_preview {
-                    preview.drag(point, size);
+                if let Some(area) = self.document_preview_area(size)
+                    && let Some(preview) = &mut self.document_preview
+                {
+                    preview.drag(Point { x: point.x - area.origin.x, y: point.y - area.origin.y }, area.size);
                     window.request_redraw();
                     return;
                 }
@@ -14205,19 +14215,31 @@ impl ApplicationHandler for NativeApplication {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let size = self.window_size(window.scale_factor());
-                if let Some(preview) = &mut self.document_preview {
-                    if button == MouseButton::Left {
-                        match state {
-                            ElementState::Pressed => {
-                                if let Some(point) = self.cursor {
-                                    preview.press(point, size);
-                                }
-                            }
-                            ElementState::Released => preview.release(),
+                if let Some(area) = self.document_preview_area(size) {
+                    if button == MouseButton::Left && state == ElementState::Released {
+                        if let Some(preview) = &mut self.document_preview {
+                            preview.release();
                         }
                         window.request_redraw();
+                        return;
                     }
-                    return;
+                    if let Some(point) = self.cursor.filter(|point| area.contains(*point)) {
+                        if button == MouseButton::Left
+                            && let Some(preview) = &mut self.document_preview
+                        {
+                            let local = Point { x: point.x - area.origin.x, y: point.y - area.origin.y };
+                            if document_preview::Preview::close_hit(local, area.size) {
+                                self.document_preview = None;
+                            } else {
+                                preview.press(local, area.size);
+                            }
+                            window.request_redraw();
+                        }
+                        return;
+                    }
+                    if state == ElementState::Pressed {
+                        self.document_preview = None;
+                    }
                 }
                 if button == MouseButton::Left {
                     let scale_factor = window.scale_factor();
@@ -14262,7 +14284,6 @@ impl ApplicationHandler for NativeApplication {
                     window.request_redraw();
                     return;
                 }
-                let height = self.window_size(window.scale_factor()).height;
                 if self.visible_bottom_tab() == Some(BottomTab::Terminal)
                     && let Some(terminal) = self.terminal_task.as_ref()
                     && let Some(point) = self.cursor
@@ -14281,14 +14302,17 @@ impl ApplicationHandler for NativeApplication {
                         return;
                     }
                 }
-                if let Some(preview) = &mut self.document_preview {
+                if let Some(area) = self.document_preview_area(size)
+                    && self.cursor.is_some_and(|point| area.contains(point))
+                    && let Some(preview) = &mut self.document_preview
+                {
                     let lines = match delta {
                         MouseScrollDelta::LineDelta(_, y) => (y * 3.0).round() as isize,
                         MouseScrollDelta::PixelDelta(pixels) => {
                             (pixels.y / (32.0 * window.scale_factor())).round() as isize
                         }
                     };
-                    preview.scroll(-lines, height);
+                    preview.scroll(-lines, area.size.height);
                     window.request_redraw();
                     return;
                 }
@@ -14353,7 +14377,14 @@ impl ApplicationHandler for NativeApplication {
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let height = self.window_size(window.scale_factor()).height;
-                if let Some(preview) = &mut self.document_preview {
+                if let Some(area) = self.document_preview_area(self.window_size(window.scale_factor())) {
+                    if self.command_of_the_key(&event.logical_key.as_ref()).as_deref() == Some("editor.documentPreview") {
+                        self.document_preview = None;
+                        window.request_redraw();
+                        return;
+                    }
+                    let preview = self.document_preview.as_mut().expect("preview area belongs to an open preview");
+                    let height = area.size.height;
                     match event.logical_key.as_ref() {
                         Key::Named(NamedKey::Escape) => self.document_preview = None,
                         Key::Named(NamedKey::ArrowDown) => preview.scroll(1, height),
@@ -14863,7 +14894,7 @@ impl ApplicationHandler for NativeApplication {
                     &columns,
                     &self.input,
                     Chrome {
-                        document_preview: self.document_preview.as_ref(),
+                        document_preview: self.document_preview.as_mut(),
                         theme: &self.theme.palette,
                         replace_review: self.replace_review.as_ref(),
                         bottom_tab,
@@ -15137,7 +15168,7 @@ fn push_outline_entry(
 
 /// The parts of the frame that are not the text body.
 struct Chrome<'a> {
-    document_preview: Option<&'a document_preview::Preview>,
+    document_preview: Option<&'a mut document_preview::Preview>,
     /// The colors of the window, from the theme that is in force.
     theme: &'a theme::Palette,
     replace_review: Option<&'a ReplaceReview>,
@@ -15587,7 +15618,7 @@ fn build_scene(
     panes: &mut [EditorPane],
     columns: &[ColumnData],
     input: &TextInputState,
-    chrome: Chrome<'_>,
+    mut chrome: Chrome<'_>,
 ) -> FrameScene {
     let size = layout.size;
     let viewport = Rect::new(0.0, 0.0, size.width, size.height);
@@ -15600,11 +15631,6 @@ fn build_scene(
     // The window is cleared with the color of the theme, so the places that
     // no part of the window covers are not the color of some other theme.
     scene.clear = theme.window.window_background;
-
-    if let Some(preview) = chrome.document_preview {
-        preview.draw(&mut scene, viewport, theme);
-        return scene;
-    }
 
     if let Some(review) = chrome.replace_review {
         draw_replace_review(&mut scene, viewport, review, theme);
@@ -15729,6 +15755,11 @@ fn build_scene(
     // shows two files, not one file twice.
     // The pages of the editor are drawn first: they are not text, they fill
     // the column of the tab they belong to, the way VS Code fills it.
+    if let Some(preview) = chrome.document_preview.as_deref_mut()
+        && let Some(place) = layout.column(active_column)
+    {
+        preview.draw(&mut scene, renderer, preview_area(place), theme);
+    }
     {
         let mut page_measurer = RendererMeasurer::new(renderer, TextFamily::SansSerif);
         for (index, column) in columns.iter().enumerate() {
@@ -15778,7 +15809,7 @@ fn build_scene(
             };
             // A page of the editor is not text: the column that shows it has
             // no document in it.
-            if matches!(
+            if (index == active_column && chrome.document_preview.is_some()) || matches!(
                 column.kind,
                 TabKind::Settings | TabKind::Shortcuts
             ) {
@@ -16381,6 +16412,10 @@ fn page_area(place: &ColumnLayout) -> Rect {
         place.column.size.width,
         (place.column.max_y() - top).max(1.0),
     )
+}
+
+fn preview_area(place: &ColumnLayout) -> Rect {
+    Rect::new(place.column.origin.x, place.body.origin.y, place.column.size.width, place.body.size.height)
 }
 
 /// The place the find bar in the corner of the editor body.

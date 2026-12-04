@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use codeweaver_render::{FrameScene, Point, Rect, Size, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Point, Rect, Renderer, Size, TextFamily, TextStyle};
 use codeweaver_ui::list::ListViewport;
 use codeweaver_ui::tree::{TreeRows, indent_x};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -15,6 +15,7 @@ struct Row {
     indent: usize,
     size: f32,
     monospace: bool,
+    table: Option<(Vec<String>, bool)>,
 }
 
 pub struct Preview {
@@ -23,6 +24,8 @@ pub struct Preview {
     tree: Option<TreeRows>,
     first: usize,
     drag_offset: Option<f32>,
+    markdown_offsets: Vec<f32>,
+    markdown_width: f32,
 }
 
 const ROW_HEIGHT: f32 = 32.0;
@@ -57,18 +60,21 @@ impl Preview {
         let tree = matches!(extension.as_str(), "json" | "yaml" | "yml")
             .then(|| TreeRows::new(rows.iter().map(|row| row.indent)));
         Some(Self {
-            title: format!(
-                "{}    ·    Esc 返回编辑",
-                path.file_name()?.to_string_lossy()
-            ),
+            title: path.file_name()?.to_string_lossy().into_owned(),
             rows,
             tree,
             first: 0,
             drag_offset: None,
+            markdown_offsets: Vec::new(),
+            markdown_width: 0.0,
         })
     }
 
     fn list(&self, height: f32) -> ListViewport {
+        if self.tree.is_none() {
+            let pixels = self.markdown_offsets.last().copied().unwrap_or(0.0).ceil() as usize;
+            return ListViewport::new(pixels, height - HEADER, 1.0);
+        }
         let count = self
             .tree
             .as_ref()
@@ -77,7 +83,8 @@ impl Preview {
     }
 
     pub fn scroll(&mut self, lines: isize, height: f32) {
-        self.first = self.list(height).scroll(self.first, lines);
+        let step = if self.tree.is_none() { 24 } else { 1 };
+        self.first = self.list(height).scroll(self.first, lines.saturating_mul(step));
     }
 
     fn track(size: Size) -> Rect {
@@ -87,6 +94,15 @@ impl Preview {
             12.0,
             (size.height - HEADER).max(0.0),
         )
+    }
+
+    fn close_button(size: Size) -> Rect {
+        let width = (size.width - 24.0).clamp(0.0, 84.0);
+        Rect::new(size.width - width - 12.0, 12.0, width, 28.0)
+    }
+
+    pub fn close_hit(point: Point, size: Size) -> bool {
+        Self::close_button(size).contains(point)
     }
 
     pub fn press(&mut self, point: Point, size: Size) {
@@ -132,9 +148,9 @@ impl Preview {
         self.drag_offset = None;
     }
 
-    pub fn draw(&self, scene: &mut FrameScene, viewport: Rect, theme: &Palette) {
+    pub fn draw(&mut self, scene: &mut FrameScene, renderer: &mut Renderer, viewport: Rect, theme: &Palette) {
         scene.push_quad(viewport, theme.window.editor_background, viewport);
-        let header = Rect::new(0.0, 0.0, viewport.size.width, HEADER);
+        let header = Rect::new(viewport.origin.x, viewport.origin.y, viewport.size.width, HEADER);
         scene.push_quad(header, theme.window.panel_background, viewport);
         let style = TextStyle {
             clip: viewport,
@@ -143,16 +159,30 @@ impl Preview {
             line_height: ROW_HEIGHT,
             family: TextFamily::SansSerif,
         };
+        let mut close = Self::close_button(viewport.size);
+        close.origin.x += viewport.origin.x;
+        close.origin.y += viewport.origin.y;
+        scene.push_quad(close, theme.window.button_background, header);
+        scene.push_text("返回源码", Rect::new(close.origin.x + 10.0, close.origin.y + 5.0,
+            (close.size.width - 20.0).max(1.0), 18.0), TextStyle {
+                clip: close, color: theme.window.button_foreground, font_size: 12.0,
+                line_height: 18.0, family: TextFamily::SansSerif,
+            });
         scene.push_text(
             &self.title,
             Rect::new(
-                24.0,
-                12.0,
-                (viewport.size.width - 48.0).max(1.0),
+                viewport.origin.x + 24.0,
+                viewport.origin.y + 12.0,
+                (close.origin.x - viewport.origin.x - 36.0).max(1.0),
                 ROW_HEIGHT,
             ),
             style.clone(),
         );
+        let content = Rect::new(viewport.origin.x, header.max_y(), viewport.size.width,
+            (viewport.size.height - HEADER).max(0.0));
+        if self.tree.is_none() {
+            self.draw_markdown(scene, renderer, content, theme);
+        } else {
         let list = self.list(viewport.size.height);
         for (index, visible_index) in list.visible(self.first).enumerate() {
             let row_index = self
@@ -160,8 +190,8 @@ impl Preview {
                 .as_ref()
                 .map_or(visible_index, |tree| tree.visible()[visible_index]);
             let row = &self.rows[row_index];
-            let mut x = indent_x(24.0, row.indent.min(16), 20.0);
-            let y = HEADER + index as f32 * ROW_HEIGHT;
+            let mut x = indent_x(viewport.origin.x + 24.0, row.indent.min(16), 20.0);
+            let y = content.origin.y + index as f32 * ROW_HEIGHT;
             if let Some(tree) = &self.tree {
                 if let Some(expanded) = tree.expanded(row_index) {
                     scene.push_text(
@@ -174,7 +204,7 @@ impl Preview {
             }
             scene.push_text(
                 &row.text,
-                Rect::new(x, y, (viewport.size.width - x - 24.0).max(1.0), ROW_HEIGHT),
+                Rect::new(x, y, (viewport.max_x() - x - 24.0).max(1.0), ROW_HEIGHT),
                 TextStyle {
                     font_size: row.size,
                     family: if row.monospace {
@@ -186,8 +216,11 @@ impl Preview {
                 },
             );
         }
-        let track = Self::track(viewport.size);
-        if let Some(bar) = list.scrollbar(self.first, track.size.height) {
+        }
+        let mut track = Self::track(viewport.size);
+        track.origin.x += viewport.origin.x;
+        track.origin.y += viewport.origin.y;
+        if let Some(bar) = self.list(viewport.size.height).scrollbar(self.first, track.size.height) {
             scene.push_quad(track, theme.window.panel_background, viewport);
             scene.push_quad(
                 Rect::new(
@@ -201,6 +234,70 @@ impl Preview {
             );
         }
     }
+
+    fn draw_markdown(&mut self, scene: &mut FrameScene, renderer: &mut Renderer, content: Rect, theme: &Palette) {
+        let width = (content.size.width - 48.0).clamp(1.0, 780.0);
+        let left = content.origin.x + (content.size.width - width) / 2.0;
+        let style_of = |row: &Row| TextStyle {
+            clip: content,
+            color: if row.size > 16.0 { theme.window.text_strong } else { theme.window.editor_foreground },
+            font_size: row.size,
+            line_height: row.size + 7.0,
+            family: if row.monospace { TextFamily::Monospace } else { TextFamily::SansSerif },
+        };
+        if self.markdown_offsets.is_empty() || self.markdown_width != width {
+            self.markdown_width = width;
+            self.markdown_offsets.clear();
+            self.markdown_offsets.push(16.0);
+            for row in &self.rows {
+                let style = style_of(row);
+                let available = (width - row.indent.min(12) as f32 * 16.0).max(1.0);
+                let height = if let Some((cells, _)) = &row.table {
+                    let cell_width = (available / cells.len().max(1) as f32 - 16.0).max(1.0);
+                    cells.iter().map(|text| renderer.wrapped_text_height(text, cell_width, style))
+                        .fold(style.line_height, f32::max) + 12.0
+                } else {
+                    let padding = if row.monospace { 16.0 } else { 0.0 };
+                    renderer.wrapped_text_height(&row.text, (available - padding).max(1.0), style)
+                        .max(style.line_height) + if row.monospace { 4.0 } else { 12.0 }
+                };
+                self.markdown_offsets.push(self.markdown_offsets.last().unwrap() + height);
+            }
+        }
+        self.first = self.list(content.size.height + HEADER).scroll(self.first, 0);
+        let scroll = self.first as f32;
+        let start = self.markdown_offsets.partition_point(|y| *y <= scroll).saturating_sub(1);
+        for (index, row) in self.rows.iter().enumerate().skip(start) {
+            let y = content.origin.y + self.markdown_offsets[index] - scroll;
+            if y >= content.max_y() { break; }
+            let height = self.markdown_offsets[index + 1] - self.markdown_offsets[index];
+            let indent = row.indent.min(12) as f32 * 16.0;
+            let x = left + indent;
+            let available = (width - indent).max(1.0);
+            let style = style_of(row);
+            if let Some((cells, header)) = &row.table {
+                let cell_width = available / cells.len().max(1) as f32;
+                if *header {
+                    scene.push_quad(Rect::new(x, y, available, height), theme.window.panel_background, content);
+                }
+                for (column, cell) in cells.iter().enumerate() {
+                    let cell_x = x + column as f32 * cell_width;
+                    scene.push_quad(Rect::new(cell_x, y, 1.0, height), theme.window.panel_border, content);
+                    scene.push_text(cell, Rect::new(cell_x + 8.0, y + 6.0,
+                        (cell_width - 16.0).max(1.0), height - 12.0), style);
+                }
+                scene.push_quad(Rect::new(x, y + height - 1.0, available, 1.0), theme.window.panel_border, content);
+                scene.push_quad(Rect::new(x + available - 1.0, y, 1.0, height), theme.window.panel_border, content);
+            } else {
+                let padding = if row.monospace { 8.0 } else { 0.0 };
+                if row.monospace {
+                    scene.push_quad(Rect::new(x, y, available, height), theme.window.panel_background, content);
+                }
+                scene.push_text(&row.text, Rect::new(x + padding, y + if row.monospace { 2.0 } else { 0.0 },
+                    (available - 2.0 * padding).max(1.0), height), style);
+            }
+        }
+    }
 }
 
 fn push_rows(rows: &mut Vec<Row>, text: &str, indent: usize, size: f32, monospace: bool) {
@@ -210,6 +307,7 @@ fn push_rows(rows: &mut Vec<Row>, text: &str, indent: usize, size: f32, monospac
             indent,
             size,
             monospace,
+            table: None,
         });
     }
 }
@@ -260,13 +358,26 @@ fn markdown(source: &str, rows: &mut Vec<Row>) {
     let mut size = 16.0;
     let mut monospace = false;
     let mut indent: usize = 0;
+    let mut cells = Vec::new();
+    let mut table_header = false;
     for event in Parser::new_ext(
         source,
-        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES,
     ) {
         match event {
             Event::Start(Tag::Heading { level, .. }) => size = 30.0 - 2.0 * level as u8 as f32,
             Event::Start(Tag::CodeBlock(_)) => monospace = true,
+            Event::Start(Tag::TableHead) => table_header = true,
+            Event::End(TagEnd::TableCell) => cells.push(std::mem::take(&mut text)),
+            Event::End(TagEnd::TableHead | TagEnd::TableRow) => {
+                if !cells.is_empty() {
+                    rows.push(Row {
+                        text: String::new(), indent, size: 14.0, monospace: false,
+                        table: Some((std::mem::take(&mut cells), table_header)),
+                    });
+                }
+                table_header = false;
+            }
             Event::Start(Tag::List(_) | Tag::BlockQuote(_)) => indent += 1,
             Event::End(TagEnd::List(_) | TagEnd::BlockQuote(_)) => {
                 indent = indent.saturating_sub(1)
