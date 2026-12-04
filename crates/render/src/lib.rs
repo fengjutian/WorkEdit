@@ -672,7 +672,14 @@ impl Renderer {
         );
         self.prepare_text(scene, scale)?;
 
-        let output = self.surface.get_current_texture()?;
+        let output = match self.surface.get_current_texture() {
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                // The swap chain can become invalid even at the same size.
+                self.surface.configure(&self.device, &self.config);
+                self.surface.get_current_texture()?
+            }
+            result => result?,
+        };
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());

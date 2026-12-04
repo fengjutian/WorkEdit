@@ -2079,7 +2079,10 @@ impl NativeApplication {
             self.zen_mode = value["zen"].as_bool().unwrap_or(false);
             self.centered_layout = value["centered"].as_bool().unwrap_or(false);
             self.fullscreen = value["fullscreen"].as_bool().unwrap_or(false);
-            self.sidebar_width = value["sidebarWidth"].as_f64().unwrap_or(220.0).clamp(96.0, 2000.0) as f32;
+            self.sidebar_width = value["sidebarWidth"]
+                .as_f64()
+                .unwrap_or(layout::SIDEBAR_WIDTH as f64)
+                .clamp(96.0, 2000.0) as f32;
             self.agent_width = value["agentWidth"].as_f64().map(|width| width.clamp(140.0, 2000.0) as f32);
             self.split_ratios = value["splits"].as_array().into_iter().flatten().take(32)
                 .map(|ratio| ratio.as_f64().map(|ratio| ratio.clamp(0.15, 0.85) as f32)).collect();
@@ -3238,6 +3241,10 @@ impl NativeApplication {
                     command: "explorer.collapseAll".to_owned(),
                 },
             ],
+            Section::Builtin(Activity::Search) => vec![sidebar::TitleAction {
+                title: "替换".to_owned(),
+                command: "search.replaceInFiles".to_owned(),
+            }],
             Section::Builtin(Activity::SourceControl) => vec![
                 sidebar::TitleAction {
                     title: "刷新".to_owned(),
@@ -9320,6 +9327,11 @@ impl NativeApplication {
                     });
                 }
                 if self.search_hits.is_empty() && rows.is_empty() {
+                    if self.the_roots_to_search().is_empty() {
+                        let mut row = sidebar::Row::text("打开文件夹以搜索", "");
+                        row.action = SideBarAction::RunCommand("workspace.openFolder".to_owned());
+                        return sidebar::list_rows(panel, vec![row]);
+                    }
                     return sidebar::list_rows(panel, vec![sidebar::Row {
                         title: "搜索整个工程…".to_owned(),
                         detail: "点击输入搜索内容".to_owned(),
@@ -12867,8 +12879,9 @@ impl NativeApplication {
     /// place of what is found: it replaces as well as it finds.
     fn open_search_panel(&mut self, replacing: bool) {
         let roots = self.the_roots_to_search();
+        self.sidebar.show(Section::Builtin(Activity::Search));
         if roots.is_empty() {
-            self.status = Some("没有打开的文件，不知道在哪儿找".to_owned());
+            self.status = Some("打开文件夹后即可搜索或替换".to_owned());
             return;
         }
         let needle = self.search_needle.clone();
@@ -12880,7 +12893,6 @@ impl NativeApplication {
             String::new()
         };
         self.take_the_keyboard_from_the_terminal();
-        self.sidebar.show(Section::Builtin(Activity::Search));
         let mut panel = if replacing {
             SearchPanel::with_replace(roots, &needle)
         } else {
@@ -13099,7 +13111,9 @@ impl NativeApplication {
             .as_ref()
             .map(|document| document.path().to_path_buf())
         else {
-            return Vec::new();
+            return self.tree.as_ref().map_or_else(Vec::new, |tree| {
+                tree.roots().into_iter().map(Path::to_path_buf).collect()
+            });
         };
         vec![lsp::workspace_root(&path)]
     }
@@ -14759,6 +14773,11 @@ impl ApplicationHandler for NativeApplication {
                 let Some(renderer) = self.renderer.as_mut() else {
                     return;
                 };
+                let size = window.inner_size();
+                if size.width == 0 || size.height == 0 {
+                    return;
+                }
+                renderer.resize(size);
                 let prompt_text = self.prompt.as_ref().map(|prompt| prompt.text());
                 let conflict = self.conflicts.as_ref().map(|pending| ConflictView {
                     total: pending.merge.conflicts.len(),
@@ -14846,17 +14865,12 @@ impl ApplicationHandler for NativeApplication {
                 );
                 match renderer.render(&scene, scale_factor) {
                     Ok(()) => {}
-                    Err(RendererError::Surface(wgpu::SurfaceError::Lost)) => {
-                        renderer.resize(window.inner_size());
-                        window.request_redraw();
-                    }
                     Err(RendererError::Surface(wgpu::SurfaceError::OutOfMemory)) => {
                         eprintln!("GPU is out of memory; exiting");
                         event_loop.exit();
                     }
                     Err(error) => {
                         eprintln!("frame rendering failed: {error}");
-                        window.request_redraw();
                     }
                 }
             }
@@ -18377,8 +18391,17 @@ mod tests {
 
         // The places of the parts of the window.
         assert_eq!(numbers["textTop"], 88.0);
-        assert_eq!(numbers["textLeft"], 328.0);
-        assert_eq!(numbers["columns"][0]["gutter"]["x"], 272.0);
+        assert_eq!(
+            numbers["textLeft"],
+            layout::ACTIVITY_BAR_WIDTH
+                + layout::SIDEBAR_WIDTH
+                + 4.0
+                + layout::GUTTER_WIDTH
+        );
+        assert_eq!(
+            numbers["columns"][0]["gutter"]["x"],
+            layout::ACTIVITY_BAR_WIDTH + layout::SIDEBAR_WIDTH + 4.0
+        );
         // The sizes of the things in it: a check that clicks on the second
         // activity has to know how high one activity is.
         assert_eq!(numbers["activityItemHeight"], 48.0);
@@ -18905,6 +18928,16 @@ mod tests {
         app.handle_search_key(&character("f"), None);
         app.modifiers = ModifiersState::default();
         app
+    }
+
+    #[test]
+    fn an_open_folder_can_be_searched_and_replaced_from_an_untitled_tab() {
+        let mut app = app_with_a_folder("search-from-untitled");
+        assert!(app.panes[front_tab(&app.groups)].document.is_none());
+        assert!(app.run_named_command("search.findInFiles"));
+        assert!(app.search.is_some());
+        assert!(app.run_named_command("search.replaceInFiles"));
+        assert!(app.search.as_ref().unwrap().is_replacing());
     }
 
     #[test]
@@ -25050,7 +25083,7 @@ mod tests {
         app.sidebar.section = Section::Builtin(Activity::Search);
         assert_eq!(
             app.sidebar_rows(panel)[0].action,
-            SideBarAction::RunCommand("search.findInFiles".to_owned())
+            SideBarAction::RunCommand("workspace.openFolder".to_owned())
         );
         app.sidebar.section = Section::Builtin(Activity::SourceControl);
         assert_eq!(

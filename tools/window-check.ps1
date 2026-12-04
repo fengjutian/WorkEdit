@@ -84,6 +84,7 @@ public class Win32 {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int command);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
@@ -130,10 +131,9 @@ Write-Output "the script is scale aware: $scriptIsAware"
 $TOPMOST = [IntPtr](-1)
 $SWP_SHOWWINDOW = 0x0040
 
-$WM_MOUSEMOVE = 0x0200
-$WM_LBUTTONDOWN = 0x0201
-$WM_LBUTTONUP = 0x0202
-$MK_LBUTTON = 0x0001
+# The flags of the mouse of Windows.
+$MOUSEEVENTF_LEFTDOWN = 0x0002
+$MOUSEEVENTF_LEFTUP = 0x0004
 
 # Where the body sits inside the client area is read from the editor itself
 # once it is on the screen: the body is where the text is, to the right of
@@ -226,11 +226,6 @@ function To-Screen([double]$logical) {
 function To-Physical([double]$value) {
     if ($scriptIsAware) { return $value }
     return $value * $script:Factor
-}
-
-function Send-Mouse([IntPtr]$handle, [uint32]$message, [int]$x, [int]$y, [int]$extra) {
-    $packed = [int64](($y -band 0xFFFF) -shl 16) -bor ($x -band 0xFFFF) -bor $extra
-    [Win32]::PostMessage($handle, $message, [IntPtr]0, [IntPtr]$packed) | Out-Null
 }
 
 function Save-Window([IntPtr]$handle, [string]$path) {
@@ -397,31 +392,41 @@ try {
         # up. The line is far enough from the find bar, which sits in the
         # top right corner, so the two do not cover each other.
         #
-        # The real cursor is put out of the way first: it must not be over
-        # the editor while the drag runs, or its own messages would arrive
-        # after the posted ones.
+        # The **real** mouse is used, and not messages posted to the window:
+        # a message that is posted says where the mouse is, and the editor
+        # follows the mouse that is really there. The mouse of the machine
+        # is put out of the way afterwards, so that the checks that come
+        # after this one are not a race with it.
         #
-        # The drag is tried a few times: the messages are posted to the
-        # window, and what the machine does with them while the editor is
-        # starting up is not in the editor's hands. A check that fails now
-        # and then says more about the machine than about the editor.
+        # The drag is tried a few times: the mouse of a machine that nobody
+        # is sitting at does not always land where it is told to. A check
+        # that fails now and then says more about the machine than about the
+        # editor.
         $selected = 0
         for ($attempt = 1; $attempt -le 4; $attempt++) {
-            [Win32]::SetCursorPos(10, 10) | Out-Null
-            Start-Sleep -Milliseconds 300
             $dragLine = 2
-            $x = [int](To-Screen $places.TextLeft)
-            $y = [int](To-Screen ($places.TextTop + $LINE_HEIGHT * $dragLine))
-            Send-Mouse $handle $WM_MOUSEMOVE $x $y 0
-            Start-Sleep -Milliseconds 200
-            Send-Mouse $handle $WM_LBUTTONDOWN $x $y 0
+            $from = New-Object Win32+POINT
+            $from.X = [int](To-Screen $places.TextLeft)
+            $from.Y = [int](To-Screen ($places.TextTop + $LINE_HEIGHT * $dragLine))
+            [Win32]::ClientToScreen($handle, [ref]$from) | Out-Null
+            $to = New-Object Win32+POINT
+            $to.X = [int](To-Screen ($places.TextLeft + 200))
+            $to.Y = $from.Y
+            [Win32]::ClientToScreen($handle, [ref]$to) | Out-Null
+
+            [Win32]::SetCursorPos($from.X, $from.Y) | Out-Null
+            Start-Sleep -Milliseconds 300
+            [Win32]::mouse_event($MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
             Start-Sleep -Milliseconds 200
             foreach ($dx in 40, 90, 140, 200) {
-                Send-Mouse $handle $WM_MOUSEMOVE ([int](To-Screen ($places.TextLeft + $dx))) $y $MK_LBUTTON
+                $x = [int]($from.X + (($to.X - $from.X) * $dx / 200))
+                [Win32]::SetCursorPos($x, $from.Y) | Out-Null
                 Start-Sleep -Milliseconds 150
             }
-            Send-Mouse $handle $WM_LBUTTONUP ([int](To-Screen ($places.TextLeft + 200))) $y 0
+            [Win32]::mouse_event($MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
             Start-Sleep -Milliseconds 800
+            [Win32]::SetCursorPos(10, 10) | Out-Null
+            Start-Sleep -Milliseconds 300
 
             $shot_result = Save-Window $handle $shot
             Write-Output "print window: $($shot_result.Ok)"

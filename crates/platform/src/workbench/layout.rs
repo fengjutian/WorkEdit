@@ -32,13 +32,13 @@ pub const ACTIVITY_BAR_WIDTH: f32 = 48.0;
 /// The height of the application menu at the top of the window.
 pub const MENU_BAR_HEIGHT: f32 = 30.0;
 /// The width of the side bar.
-pub const SIDEBAR_WIDTH: f32 = 220.0;
+pub const SIDEBAR_WIDTH: f32 = 248.0;
 /// The height of the strip the tabs are drawn in.
 pub const TAB_BAR_HEIGHT: f32 = 34.0;
 /// The height of the status bar at the bottom of the window.
 pub const STATUS_BAR_HEIGHT: f32 = 22.0;
 /// The width of the strip the line numbers are drawn in.
-pub const GUTTER_WIDTH: f32 = 56.0;
+pub const GUTTER_WIDTH: f32 = 44.0;
 /// The space between the side bar and the text of the document.
 const GAP: f32 = 4.0;
 
@@ -47,7 +47,7 @@ pub const SEPARATOR: f32 = 1.0;
 
 /// How wide a column has to be before it gets a map of the document.
 ///
-/// The map is 90 pixels wide and the line numbers 56: in a narrow column the
+/// The map is 90 pixels wide and the line numbers 44: in a narrow column the
 /// map would take the room the text needs. The text comes first.
 pub const MINIMAP_MIN_WIDTH: f32 = 360.0;
 

@@ -15,7 +15,7 @@ use crate::icons::Icon;
 use crate::theme::Palette;
 
 /// The space between the numbers and the text of the document.
-const PADDING: f32 = 10.0;
+const PADDING: f32 = 8.0;
 /// How far the number is moved down, so that its bottom line is the bottom
 /// line of the text.
 const BASELINE_OFFSET: f32 = 3.0;

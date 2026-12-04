@@ -26,6 +26,8 @@ pub const ROW_HEIGHT: f32 = 22.0;
 pub const INDENT: f32 = 14.0;
 /// The space on the left of the rows.
 const PADDING: f32 = 8.0;
+/// The inset of a hierarchy guide from the start of its indentation level.
+const GUIDE_INSET: f32 = 5.0;
 /// The room the mark of a row takes before the name of the file.
 ///
 /// A folder has an arrow and a file has a mark of its own. Both take the same
@@ -290,6 +292,18 @@ pub fn draw(
         theme.window.side_bar_background,
         viewport,
     );
+    // A quiet divider gives the title and the tree their own visual levels
+    // without turning the title into a heavy toolbar.
+    scene.push_quad(
+        Rect::new(
+            panel.origin.x,
+            panel.origin.y + TITLE_HEIGHT - 1.0,
+            panel.size.width,
+            1.0,
+        ),
+        theme.window.side_bar_border,
+        viewport,
+    );
     let title_x = panel.origin.x + PADDING;
     let title_right = buttons.last().map_or(panel.max_x(), |button| button.rect.origin.x) - PADDING;
     let title_bounds = Rect::new(title_x, panel.origin.y + 6.0, (title_right - title_x).max(0.0), 18.0);
@@ -345,6 +359,16 @@ pub fn draw_rows(
 ) {
     for row in rows {
         let indent = codeweaver_ui::tree::indent_x(panel.origin.x + PADDING, row.depth, INDENT);
+        // Thin hierarchy guides make a deep tree readable without spending
+        // more horizontal room on exaggerated indentation.
+        for level in 0..row.depth {
+            let x = panel.origin.x + PADDING + level as f32 * INDENT + GUIDE_INSET;
+            scene.push_quad(
+                Rect::new(x, row.rect.origin.y, 1.0, row.rect.size.height),
+                theme.window.side_bar_border,
+                panel,
+            );
+        }
         let kind = kind_of(&row.action);
         let name_x = if row.directory || kind.is_some() {
             indent + MARK_WIDTH
