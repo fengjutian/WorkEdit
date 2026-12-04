@@ -10,6 +10,7 @@
 //! - [`view`] holds the scroll position and the caret's shape.
 
 pub mod layout;
+pub mod list;
 pub mod measure;
 pub mod view;
 

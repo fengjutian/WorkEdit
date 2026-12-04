@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use codeweaver_render::{FrameScene, Rect, TextFamily, TextStyle};
+use codeweaver_render::{FrameScene, Point, Rect, Size, TextFamily, TextStyle};
+use codeweaver_ui::list::ListViewport;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde_yaml::Value;
 
@@ -19,6 +20,7 @@ pub struct Preview {
     title: String,
     rows: Vec<Row>,
     first: usize,
+    drag_offset: Option<f32>,
 }
 
 const ROW_HEIGHT: f32 = 32.0;
@@ -57,14 +59,58 @@ impl Preview {
             ),
             rows,
             first: 0,
+            drag_offset: None,
         })
     }
 
-    pub fn scroll(&mut self, lines: isize) {
-        self.first = self
-            .first
-            .saturating_add_signed(lines)
-            .min(self.rows.len().saturating_sub(1));
+    fn list(&self, height: f32) -> ListViewport {
+        ListViewport::new(self.rows.len(), height - HEADER, ROW_HEIGHT)
+    }
+
+    pub fn scroll(&mut self, lines: isize, height: f32) {
+        self.first = self.list(height).scroll(self.first, lines);
+    }
+
+    fn track(size: Size) -> Rect {
+        Rect::new(
+            size.width - 12.0,
+            HEADER,
+            12.0,
+            (size.height - HEADER).max(0.0),
+        )
+    }
+
+    pub fn press(&mut self, point: Point, size: Size) {
+        let track = Self::track(size);
+        if track.contains(point)
+            && let Some(bar) = self
+                .list(size.height)
+                .scrollbar(self.first, track.size.height)
+        {
+            let y = point.y - track.origin.y;
+            let offset = y - bar.thumb_top;
+            let anchor = if (0.0..bar.thumb_height).contains(&offset) {
+                offset
+            } else {
+                self.first = bar.first_at(y - bar.thumb_height / 2.0);
+                bar.thumb_height / 2.0
+            };
+            self.drag_offset = Some(anchor);
+        }
+    }
+
+    pub fn drag(&mut self, point: Point, size: Size) {
+        if let Some(offset) = self.drag_offset
+            && let Some(bar) = self
+                .list(size.height)
+                .scrollbar(self.first, Self::track(size).size.height)
+        {
+            self.first = bar.first_at(point.y - HEADER - offset);
+        }
+    }
+
+    pub fn release(&mut self) {
+        self.drag_offset = None;
     }
 
     pub fn draw(&self, scene: &mut FrameScene, viewport: Rect, theme: &Palette) {
@@ -88,10 +134,8 @@ impl Preview {
             ),
             style.clone(),
         );
-        let visible = ((viewport.size.height - HEADER) / ROW_HEIGHT)
-            .floor()
-            .max(1.0) as usize;
-        for (index, row) in self.rows.iter().skip(self.first).take(visible).enumerate() {
+        let list = self.list(viewport.size.height);
+        for (index, row) in self.rows[list.visible(self.first)].iter().enumerate() {
             let x = 24.0 + 20.0 * row.indent.min(16) as f32;
             let y = HEADER + index as f32 * ROW_HEIGHT;
             scene.push_text(
@@ -106,6 +150,20 @@ impl Preview {
                     },
                     ..style.clone()
                 },
+            );
+        }
+        let track = Self::track(viewport.size);
+        if let Some(bar) = list.scrollbar(self.first, track.size.height) {
+            scene.push_quad(track, theme.window.panel_background, viewport);
+            scene.push_quad(
+                Rect::new(
+                    track.origin.x + 2.0,
+                    track.origin.y + bar.thumb_top,
+                    8.0,
+                    bar.thumb_height,
+                ),
+                theme.window.minimap_slider,
+                track,
             );
         }
     }

@@ -4573,7 +4573,6 @@ impl NativeApplication {
             .map(|window| window.scale_factor())
             .unwrap_or(1.0);
         let content = self.window_layout(self.window_size(scale_factor)).sidebar_content();
-        let visible = ((content.size.height / sidebar::ROW_HEIGHT).floor() as usize).max(1);
         let Some(tree) = self.tree.as_mut() else { return false; };
         let mut folders: Vec<PathBuf> = path.ancestors().skip(1).map(Path::to_path_buf).collect();
         folders.reverse();
@@ -4588,11 +4587,10 @@ impl NativeApplication {
         let Some(index) = tree.nodes().iter().position(|node| node.path == path) else {
             return false;
         };
-        if index < self.explorer_scroll {
-            self.explorer_scroll = index;
-        } else if index >= self.explorer_scroll + visible {
-            self.explorer_scroll = index + 1 - visible;
-        }
+        let list = codeweaver_ui::list::ListViewport::new(
+            tree.nodes().len(), content.size.height, sidebar::ROW_HEIGHT,
+        );
+        self.explorer_scroll = list.reveal(self.explorer_scroll, index);
         self.explorer_selection = Some(path.to_path_buf());
         true
     }
@@ -7839,9 +7837,10 @@ impl NativeApplication {
         match &self.sidebar.section {
             Section::Builtin(Activity::Files) => match self.tree.as_ref() {
                 Some(tree) => {
-                    let visible = (panel.size.height / sidebar::ROW_HEIGHT).floor() as usize;
-                    let offset = self.explorer_scroll.min(tree.nodes().len().saturating_sub(visible.max(1)));
-                    let mut rows = sidebar::tree_rows(&tree.nodes()[offset..], panel);
+                    let list = codeweaver_ui::list::ListViewport::new(
+                        tree.nodes().len(), panel.size.height, sidebar::ROW_HEIGHT,
+                    );
+                    let mut rows = sidebar::tree_rows(&tree.nodes()[list.visible(self.explorer_scroll)], panel);
                     for row in &mut rows {
                         if let SideBarAction::OpenFile(path) | SideBarAction::ToggleDirectory(path) = &row.action
                             && self.explorer_selection.as_ref() == Some(path)
@@ -12233,6 +12232,12 @@ impl ApplicationHandler for NativeApplication {
                     y: position.y as f32 / scale_factor as f32,
                 };
                 self.cursor = Some(point);
+                let size = self.window_size(scale_factor);
+                if let Some(preview) = &mut self.document_preview {
+                    preview.drag(point, size);
+                    window.request_redraw();
+                    return;
+                }
                 let edge = self.resizing_panel.or_else(|| {
                     if self.a_modal_is_open() {
                         return None;
@@ -12274,7 +12279,19 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if self.document_preview.is_some() {
+                let size = self.window_size(window.scale_factor());
+                if let Some(preview) = &mut self.document_preview {
+                    if button == MouseButton::Left {
+                        match state {
+                            ElementState::Pressed => {
+                                if let Some(point) = self.cursor {
+                                    preview.press(point, size);
+                                }
+                            }
+                            ElementState::Released => preview.release(),
+                        }
+                        window.request_redraw();
+                    }
                     return;
                 }
                 if button == MouseButton::Left {
@@ -12303,14 +12320,15 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                let height = self.window_size(window.scale_factor()).height;
                 if let Some(preview) = &mut self.document_preview {
                     let lines = match delta {
                         MouseScrollDelta::LineDelta(_, y) => (y * 3.0).round() as isize,
                         MouseScrollDelta::PixelDelta(pixels) => {
-                            (pixels.y / (24.0 * window.scale_factor())).round() as isize
+                            (pixels.y / (32.0 * window.scale_factor())).round() as isize
                         }
                     };
-                    preview.scroll(-lines);
+                    preview.scroll(-lines, height);
                     window.request_redraw();
                     return;
                 }
@@ -12320,13 +12338,14 @@ impl ApplicationHandler for NativeApplication {
                 {
                     let area = self.window_layout(self.window_size(window.scale_factor())).sidebar_content();
                     if area.size.width > 0.0 && area.contains(point) {
-                        let visible = (area.size.height / sidebar::ROW_HEIGHT).floor() as usize;
-                        let limit = tree.nodes().len().saturating_sub(visible.max(1));
+                        let list = codeweaver_ui::list::ListViewport::new(
+                            tree.nodes().len(), area.size.height, sidebar::ROW_HEIGHT,
+                        );
                         let lines = match delta {
                             MouseScrollDelta::LineDelta(_, lines) => (lines * 3.0).round() as isize,
                             MouseScrollDelta::PixelDelta(pixels) => (pixels.y / f64::from(sidebar::ROW_HEIGHT)).round() as isize,
                         };
-                        self.explorer_scroll = self.explorer_scroll.min(limit).saturating_add_signed(-lines).min(limit);
+                        self.explorer_scroll = list.scroll(self.explorer_scroll, -lines);
                         window.request_redraw();
                         return;
                     }
@@ -12381,15 +12400,16 @@ impl ApplicationHandler for NativeApplication {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                let height = self.window_size(window.scale_factor()).height;
                 if let Some(preview) = &mut self.document_preview {
                     match event.logical_key.as_ref() {
                         Key::Named(NamedKey::Escape) => self.document_preview = None,
-                        Key::Named(NamedKey::ArrowDown) => preview.scroll(1),
-                        Key::Named(NamedKey::ArrowUp) => preview.scroll(-1),
-                        Key::Named(NamedKey::PageDown) => preview.scroll(15),
-                        Key::Named(NamedKey::PageUp) => preview.scroll(-15),
-                        Key::Named(NamedKey::Home) => preview.scroll(isize::MIN),
-                        Key::Named(NamedKey::End) => preview.scroll(isize::MAX),
+                        Key::Named(NamedKey::ArrowDown) => preview.scroll(1, height),
+                        Key::Named(NamedKey::ArrowUp) => preview.scroll(-1, height),
+                        Key::Named(NamedKey::PageDown) => preview.scroll(15, height),
+                        Key::Named(NamedKey::PageUp) => preview.scroll(-15, height),
+                        Key::Named(NamedKey::Home) => preview.scroll(isize::MIN, height),
+                        Key::Named(NamedKey::End) => preview.scroll(isize::MAX, height),
                         _ => {}
                     }
                     window.request_redraw();
