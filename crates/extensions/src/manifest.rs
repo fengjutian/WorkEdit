@@ -256,9 +256,8 @@ pub fn parse(text: &str) -> Loaded {
                                     if !command.trim().is_empty() && !title.trim().is_empty() =>
                                 {
                                     if !seen.insert(command.to_owned()) {
-                                        errors.push(format!(
-                                            "扩展 {name} 把命令 {command} 写了两遍"
-                                        ));
+                                        errors
+                                            .push(format!("扩展 {name} 把命令 {command} 写了两遍"));
                                         continue;
                                     }
                                     commands.push(Contribution {
@@ -308,9 +307,8 @@ pub fn parse(text: &str) -> Loaded {
                                             && !view_name.trim().is_empty() =>
                                     {
                                         if !seen_views.insert(id.to_owned()) {
-                                            errors.push(format!(
-                                                "扩展 {name} 把视图 {id} 写了两遍"
-                                            ));
+                                            errors
+                                                .push(format!("扩展 {name} 把视图 {id} 写了两遍"));
                                             continue;
                                         }
                                         views.push(ViewContribution {
@@ -325,7 +323,9 @@ pub fn parse(text: &str) -> Loaded {
                             }
                         }
                     }
-                    Some(_) => errors.push(format!("扩展 {name} 的 contributes.views 不是一个对象")),
+                    Some(_) => {
+                        errors.push(format!("扩展 {name} 的 contributes.views 不是一个对象"))
+                    }
                 }
                 match contributes.get("menus") {
                     None | Some(Value::Null) => {}
@@ -385,7 +385,9 @@ pub fn parse(text: &str) -> Loaded {
                             }
                         }
                     }
-                    Some(_) => errors.push(format!("扩展 {name} 的 contributes.menus 不是一个对象")),
+                    Some(_) => {
+                        errors.push(format!("扩展 {name} 的 contributes.menus 不是一个对象"))
+                    }
                 }
             }
         }
@@ -485,9 +487,9 @@ fn is_a_name(name: &str) -> bool {
 fn is_a_version(version: &str) -> bool {
     let parts: Vec<&str> = version.split('.').collect();
     parts.len() == 3
-        && parts
-            .iter()
-            .all(|part| !part.is_empty() && part.chars().all(|character| character.is_ascii_digit()))
+        && parts.iter().all(|part| {
+            !part.is_empty() && part.chars().all(|character| character.is_ascii_digit())
+        })
 }
 
 #[cfg(test)]
@@ -561,7 +563,10 @@ mod tests {
         let loaded = parse(r#"{ "name": "one", "version": "1.0.0" }"#);
         assert!(loaded.manifest.is_none());
         assert!(
-            loaded.errors.iter().any(|error| error.contains("engines.codeweaver")),
+            loaded
+                .errors
+                .iter()
+                .any(|error| error.contains("engines.codeweaver")),
             "got {:?}",
             loaded.errors
         );
@@ -595,7 +600,10 @@ mod tests {
                     { "command": "one.go", "title": "go again" }
                  ] } }"#,
         );
-        assert!(loaded.manifest.is_none(), "a manifest with a mistake is not used");
+        assert!(
+            loaded.manifest.is_none(),
+            "a manifest with a mistake is not used"
+        );
         assert!(loaded.errors.iter().any(|error| error.contains("两遍")));
     }
 
@@ -672,7 +680,10 @@ mod tests {
         );
         assert!(loaded.manifest.is_none());
         assert!(
-            loaded.errors.iter().any(|error| error.contains("id 和 name")),
+            loaded
+                .errors
+                .iter()
+                .any(|error| error.contains("id 和 name")),
             "got {:?}",
             loaded.errors
         );
@@ -689,7 +700,10 @@ mod tests {
                     ] }
                  } }"#,
         );
-        assert!(loaded.manifest.is_none(), "a manifest with a mistake is not used");
+        assert!(
+            loaded.manifest.is_none(),
+            "a manifest with a mistake is not used"
+        );
         assert!(
             loaded.errors.iter().any(|error| error.contains("两遍")),
             "got {:?}",
@@ -731,7 +745,10 @@ mod tests {
         );
         assert!(loaded.manifest.is_none());
         assert!(
-            loaded.errors.iter().any(|error| error.contains("editor/context")),
+            loaded
+                .errors
+                .iter()
+                .any(|error| error.contains("editor/context")),
             "got {:?}",
             loaded.errors
         );

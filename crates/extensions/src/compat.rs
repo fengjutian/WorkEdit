@@ -54,18 +54,16 @@ impl Version {
         let text = text.trim();
         let parts: Vec<&str> = text.split('.').collect();
         if parts.len() != 3 {
-            return Err(format!(
-                "版本号 {text} 不是「主.次.修订」这样三个数字"
-            ));
+            return Err(format!("版本号 {text} 不是「主.次.修订」这样三个数字"));
         }
         let mut numbers = [0u64; 3];
         for (index, part) in parts.iter().enumerate() {
             if part.is_empty() || !part.chars().all(|character| character.is_ascii_digit()) {
                 return Err(format!("版本号 {text} 的第 {} 段不是数字", index + 1));
             }
-            numbers[index] = part.parse::<u64>().map_err(|_| {
-                format!("版本号 {text} 的第 {} 段太大了", index + 1)
-            })?;
+            numbers[index] = part
+                .parse::<u64>()
+                .map_err(|_| format!("版本号 {text} 的第 {} 段太大了", index + 1))?;
         }
         Ok(Version {
             major: numbers[0],
@@ -195,13 +193,10 @@ impl Comparator {
             Op::Less => version < &self.version,
             Op::Equal => version == &self.version,
             Op::Caret => {
-                version >= &self.version
-                    && version
-                        < &Comparator::the_end_of_a_caret(&self.version)
+                version >= &self.version && version < &Comparator::the_end_of_a_caret(&self.version)
             }
             Op::Tilde => {
-                version >= &self.version
-                    && version < &Comparator::the_end_of_a_tilde(&self.version)
+                version >= &self.version && version < &Comparator::the_end_of_a_tilde(&self.version)
             }
         }
     }
@@ -328,10 +323,7 @@ pub enum Compatibility {
 ///
 /// A constraint or a version that cannot be read is an **error**: the answer
 /// is not "no", it is "this cannot be told".
-pub fn compatibility(
-    constraint: &str,
-    editor_version: &str,
-) -> Result<Compatibility, String> {
+pub fn compatibility(constraint: &str, editor_version: &str) -> Result<Compatibility, String> {
     let constraint = parse_constraint(constraint)?;
     let version = Version::parse(editor_version)?;
     if constraint.matches(&version) {
@@ -481,9 +473,7 @@ pub fn implemented_permissions() -> Vec<&'static str> {
 
 /// The permission a message of the host protocol belongs to.
 pub fn permission_of_method(method: &str) -> Option<&'static Permission> {
-    PERMISSIONS
-        .iter()
-        .find(|one| one.methods.contains(&method))
+    PERMISSIONS.iter().find(|one| one.methods.contains(&method))
 }
 
 /// Refuses everything that is not a permission the editor really has.
@@ -501,10 +491,7 @@ pub fn check_permissions(requested: &[String]) -> Result<(), String> {
             ));
         };
         if !one.implemented {
-            return Err(format!(
-                "编辑器还不支持这个权限：{name}（{}）",
-                one.summary
-            ));
+            return Err(format!("编辑器还不支持这个权限：{name}（{}）", one.summary));
         }
     }
     Ok(())

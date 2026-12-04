@@ -1115,25 +1115,30 @@ fn handshake(
     // do: the characters it wants to hear about when a character is typed,
     // and whether it can say whether a place can be renamed.
     if let Ok(result) = serde_json::from_value::<crate::protocol::InitializeResult>(answer) {
-        let mut read = Abilities::default();
-        // The three things the server says it can do about the code itself:
-        // the tokens it paints, the help it gives about a call, and the
-        // lenses it offers above it. They are read before the others,
-        // because the others are taken out of the answer.
-        read.semantic_tokens = result.capabilities.semantic_tokens_legend();
-        read.signature_help = result.capabilities.supports_signature_help();
-        read.code_lens = result.capabilities.supports_code_lens();
-        read.sync_kind = result.capabilities.text_document_sync;
-        read.inlay_hints = matches!(
-            result.capabilities.inlay_hint_provider,
-            Some(Value::Bool(true) | Value::Object(_))
-        );
-        if let Some(options) = result.capabilities.document_on_type_formatting_provider {
-            read.on_type_triggers = options.triggers();
-        }
-        if let Some(options) = result.capabilities.rename_provider {
-            read.prepare_rename = options.prepare_provider.unwrap_or(false);
-        }
+        let capabilities = result.capabilities;
+        // The three things the server says it can do about the code itself
+        // are the tokens it paints, the help it gives about a call, and the
+        // lenses it offers above it.
+        let read = Abilities {
+            semantic_tokens: capabilities.semantic_tokens_legend(),
+            signature_help: capabilities.supports_signature_help(),
+            code_lens: capabilities.supports_code_lens(),
+            sync_kind: capabilities.text_document_sync,
+            inlay_hints: matches!(
+                capabilities.inlay_hint_provider,
+                Some(Value::Bool(true) | Value::Object(_))
+            ),
+            on_type_triggers: capabilities
+                .document_on_type_formatting_provider
+                .as_ref()
+                .map(|options| options.triggers())
+                .unwrap_or_default(),
+            prepare_rename: capabilities
+                .rename_provider
+                .as_ref()
+                .and_then(|options| options.prepare_provider)
+                .unwrap_or(false),
+        };
         // The server says this once, and it does not say it again.
         let _ = abilities.set(read);
     }

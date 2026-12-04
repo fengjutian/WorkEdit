@@ -88,8 +88,9 @@ fn a_manifest_that_says_everything_is_read() {
 
 #[test]
 fn a_manifest_without_a_name_says_exactly_what_is_wrong() {
-    let loaded =
-        codeweaver_extensions::parse(r#"{ "version": "1.0.0", "engines": { "codeweaver": ">=0.10.0" } }"#);
+    let loaded = codeweaver_extensions::parse(
+        r#"{ "version": "1.0.0", "engines": { "codeweaver": ">=0.10.0" } }"#,
+    );
     assert_eq!(loaded.manifest, None);
     assert_eq!(
         loaded.errors,
@@ -102,8 +103,9 @@ fn a_manifest_without_a_name_says_exactly_what_is_wrong() {
 
 #[test]
 fn a_manifest_without_a_version_says_exactly_what_is_wrong() {
-    let loaded =
-        codeweaver_extensions::parse(r#"{ "name": "one", "engines": { "codeweaver": ">=0.10.0" } }"#);
+    let loaded = codeweaver_extensions::parse(
+        r#"{ "name": "one", "engines": { "codeweaver": ">=0.10.0" } }"#,
+    );
     assert_eq!(loaded.manifest, None);
     assert_eq!(
         loaded.errors,
@@ -127,7 +129,11 @@ fn a_manifest_that_says_nothing_says_all_three_things() {
     assert_eq!(loaded.manifest, None);
     assert_eq!(loaded.errors.len(), 3, "got {:?}", loaded.errors);
     assert!(loaded.errors[0].contains("name"), "got {:?}", loaded.errors);
-    assert!(loaded.errors[1].contains("version"), "got {:?}", loaded.errors);
+    assert!(
+        loaded.errors[1].contains("version"),
+        "got {:?}",
+        loaded.errors
+    );
     assert!(
         loaded.errors[2].contains("engines.codeweaver"),
         "got {:?}",
@@ -172,7 +178,9 @@ fn a_version_is_three_numbers_and_nothing_else() {
         "1.2.3"
     );
     assert_eq!(
-        parse_version("0.12.0").expect("it is a version").to_string(),
+        parse_version("0.12.0")
+            .expect("it is a version")
+            .to_string(),
         "0.12.0"
     );
     // Two numbers are not a version.
@@ -321,8 +329,8 @@ fn a_permission_that_is_not_there_is_refused() {
 fn a_permission_that_is_not_implemented_yet_is_refused_too() {
     // The name is in the contract, but the editor does not do it yet: that is
     // a different mistake from a name nobody knows, and it is said apart.
-    let said = check_permissions(&["network.http".to_owned()])
-        .expect_err("the editor does not do it yet");
+    let said =
+        check_permissions(&["network.http".to_owned()]).expect_err("the editor does not do it yet");
     assert!(said.contains("network.http"), "got {said}");
     assert!(said.contains("还不支持"), "got {said}");
 }

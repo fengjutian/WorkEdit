@@ -176,6 +176,13 @@ pub use codeweaver_syntax::HighlightPolicy;
 
 const WINDOW_TITLE: &str = "CodeWeaver";
 
+/// The name of the setting that says which markets the extensions may be
+/// installed from.
+///
+/// The value is a list of texts: each one of them is a file on the disk or
+/// an address on the network that says which extensions there are.
+const EXTENSION_MARKETPLACES: &str = "extensions.marketplaces";
+
 /// The height of the output panel of a task.
 const TASK_PANEL_HEIGHT: f32 = 200.0;
 
@@ -2938,7 +2945,7 @@ impl NativeApplication {
         self.search = None;
         self.extension_box = Some(RenameBox::message("扩展的路径（文件夹或 zip 包）"));
         self.status = Some(
-            "写扩展的文件夹路径或 zip 包的路径（里面有 extension.json），回车确认，Esc 取消"
+            "写扩展的文件夹路径、zip 包的路径，或者市场里的扩展 id，回车确认，Esc 取消"
                 .to_owned(),
         );
     }
@@ -2952,11 +2959,16 @@ impl NativeApplication {
     /// out loud**, and the box stays open so that the path can be written
     /// again.
     fn install_the_extension(&mut self, path: &str) -> bool {
+        let source = PathBuf::from(path);
+        // A name that is not a path is the id of an extension in one of the
+        // markets: the person names the extension, not the file it is in.
+        if !source.exists() {
+            return self.install_the_extension_from_a_market(path);
+        }
         let Some(folder) = self.the_extension_folder() else {
             self.status = Some("找不到你的扩展目录，装不了扩展".to_owned());
             return false;
         };
-        let source = PathBuf::from(path);
         let from_a_package = source.is_file();
         match extension_host::install_into(&source, &folder, &self.extensions) {
             Ok(installed) => {
@@ -2981,6 +2993,54 @@ impl NativeApplication {
                 false
             }
         }
+    }
+
+    /// Installs the extension of that id out of one of the markets.
+    ///
+    /// The markets are named in the settings of the person, under
+    /// `extensions.marketplaces`: each one of them is a file on the disk or
+    /// an address on the network. The first market that has the extension is
+    /// the one it is installed from, and the market it came from is written
+    /// down with the extension.
+    fn install_the_extension_from_a_market(&mut self, id: &str) -> bool {
+        let Some(folder) = self.the_extension_folder() else {
+            self.status = Some("找不到你的扩展目录，装不了扩展".to_owned());
+            return false;
+        };
+        let Some(store_path) = self.extension_store_path.clone() else {
+            self.status = Some("找不到扩展的开关文件，装不了扩展".to_owned());
+            return false;
+        };
+        let markets = self.user_settings.texts(EXTENSION_MARKETPLACES);
+        if markets.is_empty() {
+            self.status = Some(format!(
+                "没有配市场：在设置的 {EXTENSION_MARKETPLACES} 里写一个市场地址"
+            ));
+            return false;
+        }
+        let mut said = format!("市场里没有扩展 {id}");
+        for market in &markets {
+            match extensions::install_from_registry(
+                market,
+                id,
+                &folder,
+                &self.extensions,
+                &store_path,
+            ) {
+                Ok(installed) => {
+                    self.reload_the_extensions();
+                    self.status = Some(format!(
+                        "扩展 {id} 从市场 {market} 装好了：{}{}",
+                        installed.folder.display(),
+                        self.extension_host_note()
+                    ));
+                    return true;
+                }
+                Err(reason) => said = reason,
+            }
+        }
+        self.status = Some(said);
+        false
     }
 
     /// Asks which extension is taken away.
@@ -22123,7 +22183,7 @@ mod tests {
     }
 
     #[test]
-    fn a_submitted_agent_question_is_cleared_even_when_the_endpoint_cannot_start() {
+    fn a_submitted_agent_question_is_kept_when_the_endpoint_cannot_start() {
         let mut app = NativeApplication::new(None).expect("the application starts");
         app.endpoint = Some(EndpointSettings {
             program: "codeweaver-endpoint-that-does-not-exist.exe".to_owned(),
@@ -22135,7 +22195,7 @@ mod tests {
 
         assert!(app.handle_agent_input_key(&named(NamedKey::Enter), None));
 
-        assert_eq!(app.agent_input.text(), "");
+        assert_eq!(app.agent_input.text(), "explain this code");
 
         // The endpoint is started behind the window, so the reason it cannot
         // start is reported by the next frame and not by the key press.
@@ -22148,6 +22208,7 @@ mod tests {
             app.agent_error.is_some(),
             "the missing endpoint is reported"
         );
+        assert_eq!(app.agent_input.text(), "explain this code");
     }
 
     // ---- DF-1004: the extensions are installed, taken away, and read again.

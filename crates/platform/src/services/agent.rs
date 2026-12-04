@@ -94,15 +94,16 @@ impl AgentSession {
         instruction: &str,
         context: &[ContextItem],
     ) -> Result<(), String> {
-        self.panel.begin_turn_with_prompt(instruction);
-        self.started_at = Instant::now();
         let mut blocks = vec![PromptBlock::text(instruction)];
         for item in context {
             blocks.push(PromptBlock::resource(item.path.clone(), item.text.clone()));
         }
         self.client
             .start_prompt_blocks(&self.session_id, &blocks)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        self.panel.begin_turn_with_prompt(instruction);
+        self.started_at = Instant::now();
+        Ok(())
     }
 
     /// Cancels the running turn.

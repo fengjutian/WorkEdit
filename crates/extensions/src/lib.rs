@@ -21,23 +21,25 @@ mod store;
 mod testing;
 
 pub use compat::{
-    API_VERSION, EDITOR_VERSION, PERMISSIONS, Comparator, Compatibility, Constraint, Op, Permission,
-    Version, check_permissions, compatibility, implemented_permissions, is_compatible, parse_constraint,
-    parse_version, permission, permission_of_method,
+    API_VERSION, Comparator, Compatibility, Constraint, EDITOR_VERSION, Op, PERMISSIONS,
+    Permission, Version, check_permissions, compatibility, implemented_permissions, is_compatible,
+    parse_constraint, parse_version, permission, permission_of_method,
 };
 pub use discovery::{
-    discover, project_folder, user_folder, Discovery, Installed, FILE_NAME as MANIFEST_FILE_NAME,
+    Discovery, FILE_NAME as MANIFEST_FILE_NAME, Installed, discover, project_folder, user_folder,
 };
-pub use install::{install, is_in, uninstall};
 pub use download::install_from_url;
-pub use package::install_from_zip;
+pub use install::{install, is_in, uninstall};
 pub use manifest::{
-    parse, read, Contribution, Loaded as LoadedManifest, Manifest, MenuContribution,
-    ViewContribution, SIDEBAR_CONTAINER, VIEW_TITLE_MENU,
+    Contribution, Loaded as LoadedManifest, Manifest, MenuContribution, SIDEBAR_CONTAINER,
+    VIEW_TITLE_MENU, ViewContribution, parse, read,
 };
+pub use package::install_from_zip;
 pub use registry::{
-    Entry as RegistryEntry, Index as RegistryIndex, install_from_registry,
-    load as load_registry, load_from_file as load_registry_from_file,
-    load_from_url as load_registry_from_url, parse as parse_registry,
+    Entry as RegistryEntry, Index as RegistryIndex, install_from_registry, load as load_registry,
+    load_from_file as load_registry_from_file, load_from_url as load_registry_from_url,
+    parse as parse_registry,
 };
-pub use store::{read as read_store, user_path, write as write_store, Loaded as LoadedStore, Store};
+pub use store::{
+    Loaded as LoadedStore, Store, read as read_store, user_path, write as write_store,
+};

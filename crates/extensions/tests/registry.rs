@@ -70,12 +70,12 @@ fn a_package(name: &str) -> Vec<u8> {
     archive
         .start_file("main.js", zip::write::SimpleFileOptions::default())
         .expect("the program starts");
-    std::io::Write::write_all(
-        &mut archive,
-        b"export function activate() {}\n",
-    )
-    .expect("the program is written");
-    archive.finish().expect("the package is finished").into_inner()
+    std::io::Write::write_all(&mut archive, b"export function activate() {}\n")
+        .expect("the program is written");
+    archive
+        .finish()
+        .expect("the package is finished")
+        .into_inner()
 }
 
 /// The index of a market, as it is written in a file.
@@ -171,7 +171,11 @@ fn a_market_that_cannot_be_read_says_so() {
     let index = load_registry_from_file(&path).expect("the market is read");
     assert!(index.entries.is_empty());
     assert_eq!(index.errors.len(), 1);
-    assert!(index.errors[0].contains("读不出来"), "got {:?}", index.errors);
+    assert!(
+        index.errors[0].contains("读不出来"),
+        "got {:?}",
+        index.errors
+    );
 }
 
 #[test]
@@ -331,7 +335,10 @@ fn a_download_that_fails_leaves_nothing_behind() {
     assert!(said.contains("装扩展 market-tool 失败"), "got {said}");
     assert!(said.contains("HTTP 404"), "got {said}");
     // Nothing is installed, and nothing is written down.
-    assert!(!folder.join("market-tool").exists(), "nothing was installed");
+    assert!(
+        !folder.join("market-tool").exists(),
+        "nothing was installed"
+    );
     let loaded = codeweaver_extensions::read_store(&store);
     assert!(loaded.errors.is_empty(), "got {:?}", loaded.errors);
     assert_eq!(loaded.store.source_of("market-tool"), None);
@@ -344,8 +351,8 @@ fn a_market_is_read_from_a_file_or_from_an_address() {
         "registry-source-file",
         r#"{ "id": "one.tool", "version": "1.0.0", "downloadUrl": "https://example.org/a.zip" }"#,
     );
-    let index = load_registry(path.to_str().expect("the path is text"))
-        .expect("the market is read");
+    let index =
+        load_registry(path.to_str().expect("the path is text")).expect("the market is read");
     assert_eq!(index.entries.len(), 1);
     assert_eq!(index.entries[0].id, "one.tool");
 

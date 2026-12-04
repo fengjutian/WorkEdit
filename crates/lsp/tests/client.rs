@@ -291,8 +291,7 @@ fn the_semantic_tokens_of_the_server_arrive() {
     assert_eq!(tokens.data, vec![0, 0, 2, 0, 0, 0, 3, 4, 1, 1]);
 
     // The legend says what the numbers mean.
-    let abilities = client.abilities();
-    let legend = abilities
+    let legend = client
         .semantic_tokens_legend()
         .expect("the server says what it paints");
     assert_eq!(legend.token_types, vec!["keyword", "function", "variable"]);

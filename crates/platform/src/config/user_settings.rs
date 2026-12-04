@@ -114,6 +114,26 @@ impl UserSettings {
         self.values.get(key).and_then(Value::as_str)
     }
 
+    /// What the file says about one setting, as a list of texts.
+    ///
+    /// A setting that is not a list is no list at all: the values that are
+    /// not texts are left out, and the rest is what is left.
+    pub fn texts(&self, key: &str) -> Vec<String> {
+        self.values
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Every setting the file has, by name.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.values.keys().map(String::as_str)

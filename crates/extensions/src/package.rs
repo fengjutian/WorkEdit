@@ -41,14 +41,10 @@ pub fn install_from_zip(
     folder: &Path,
     known: &[Installed],
 ) -> Result<Installed, String> {
-    let file = File::open(package)
-        .map_err(|error| format!("{} 打不开：{error}", package.display()))?;
-    let mut archive = ZipArchive::new(file).map_err(|error| {
-        format!(
-            "{} 不是能读的 zip 包：{error}",
-            package.display()
-        )
-    })?;
+    let file =
+        File::open(package).map_err(|error| format!("{} 打不开：{error}", package.display()))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|error| format!("{} 不是能读的 zip 包：{error}", package.display()))?;
 
     let (index, prefix) = where_the_manifest_is(&mut archive)?;
     let text = read_the_manifest(&mut archive, index)?;
@@ -199,11 +195,7 @@ fn the_path_of(name: &str) -> Result<String, String> {
 /// Only what is under `prefix` is taken: the package may hold things that are
 /// not the extension (a readme of the publisher, the resource forks of a
 /// mac), and those are not installed.
-fn unpack(
-    archive: &mut ZipArchive<File>,
-    prefix: &str,
-    target: &Path,
-) -> Result<(), String> {
+fn unpack(archive: &mut ZipArchive<File>, prefix: &str, target: &Path) -> Result<(), String> {
     std::fs::create_dir_all(target)
         .map_err(|error| format!("{} 建不出来：{error}", target.display()))?;
     for index in 0..archive.len() {
@@ -348,10 +340,7 @@ mod tests {
 
         let said = install_from_zip(&package, &folder, &[]).expect_err("it is not a package");
         assert!(said.contains("zip"), "got {said}");
-        assert!(
-            !folder.join("my-tool").exists(),
-            "nothing was written"
-        );
+        assert!(!folder.join("my-tool").exists(), "nothing was written");
     }
 
     #[test]
@@ -437,12 +426,13 @@ mod tests {
 
         let said = install_from_zip(&package, &folder, &[]).expect_err("it runs outside");
         assert!(said.contains("evil.txt"), "got {said}");
+        assert!(!folder.join("my-tool").exists(), "nothing was written");
         assert!(
-            !folder.join("my-tool").exists(),
-            "nothing was written"
-        );
-        assert!(
-            !folder.parent().expect("the folder has a parent").join("evil.txt").exists(),
+            !folder
+                .parent()
+                .expect("the folder has a parent")
+                .join("evil.txt")
+                .exists(),
             "nothing was written outside either"
         );
     }
@@ -485,4 +475,3 @@ mod tests {
         );
     }
 }
-

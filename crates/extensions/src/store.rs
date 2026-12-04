@@ -159,9 +159,7 @@ pub fn parse(text: &str) -> Loaded {
                             .sources
                             .insert(id.to_owned(), source.to_owned());
                     }
-                    _ => loaded
-                        .errors
-                        .push(format!("扩展 {id} 的来源不是一个地址")),
+                    _ => loaded.errors.push(format!("扩展 {id} 的来源不是一个地址")),
                 }
             }
         }

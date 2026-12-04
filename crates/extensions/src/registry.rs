@@ -41,11 +41,11 @@ use std::time::Duration;
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient as _, HttpRequestExt as _, RedirectPolicy, Request, Url};
 
+use crate::Installed;
 use crate::compat::Version;
 use crate::download::install_from_url;
 use crate::install::check_the_id;
 use crate::store;
-use crate::Installed;
 
 /// How much of an index is read at most.
 ///
@@ -115,7 +115,10 @@ pub fn parse(text: &str) -> Index {
             errors: vec!["市场索引要是一个对象：{ \"extensions\": [...] }".to_owned()],
         };
     };
-    let Some(items) = object.get("extensions").and_then(serde_json::Value::as_array) else {
+    let Some(items) = object
+        .get("extensions")
+        .and_then(serde_json::Value::as_array)
+    else {
         return Index {
             entries: Vec::new(),
             errors: vec!["市场索引的 extensions 不是一个列表".to_owned()],
@@ -141,7 +144,9 @@ pub fn parse(text: &str) -> Index {
             continue;
         };
         if let Err(reason) = check_the_id(&id) {
-            index.errors.push(format!("市场索引的第 {at} 条的 id 不能用：{reason}"));
+            index
+                .errors
+                .push(format!("市场索引的第 {at} 条的 id 不能用：{reason}"));
             continue;
         }
         if seen.contains(&id) {
@@ -153,17 +158,23 @@ pub fn parse(text: &str) -> Index {
 
         let version = text_of(entry, "version");
         let Some(version) = version else {
-            index.errors.push(format!("市场索引的第 {at} 条没有 version"));
+            index
+                .errors
+                .push(format!("市场索引的第 {at} 条没有 version"));
             continue;
         };
         if let Err(reason) = Version::parse(&version) {
-            index.errors.push(format!("市场索引的第 {at} 条的 version 不对：{reason}"));
+            index
+                .errors
+                .push(format!("市场索引的第 {at} 条的 version 不对：{reason}"));
             continue;
         }
 
         let download_url = text_of(entry, "downloadUrl");
         let Some(download_url) = download_url else {
-            index.errors.push(format!("市场索引的第 {at} 条没有 downloadUrl"));
+            index
+                .errors
+                .push(format!("市场索引的第 {at} 条没有 downloadUrl"));
             continue;
         };
         if !is_a_download_url(&download_url) {
@@ -195,9 +206,9 @@ pub fn parse(text: &str) -> Index {
                     }
                 }
             }
-            Some(_) => index.errors.push(format!(
-                "市场索引的第 {at} 条的 categories 不是一个列表"
-            )),
+            Some(_) => index
+                .errors
+                .push(format!("市场索引的第 {at} 条的 categories 不是一个列表")),
         }
 
         seen.push(id.clone());

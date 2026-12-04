@@ -35,11 +35,7 @@ use crate::manifest;
 /// The manifest is read **before** anything is written: an extension whose
 /// manifest cannot be read is not installed, and the reason it could not be
 /// read is what is said.
-pub fn install(
-    source: &Path,
-    folder: &Path,
-    known: &[Installed],
-) -> Result<Installed, String> {
+pub fn install(source: &Path, folder: &Path, known: &[Installed]) -> Result<Installed, String> {
     if !source.is_dir() {
         return Err(format!(
             "{} 不是一个文件夹，没有东西可以装",
@@ -88,9 +84,7 @@ pub(crate) fn check_the_id(id: &str) -> Result<(), String> {
         return Err("扩展的 id 是空的：装不了".to_owned());
     }
     if id.contains('/') || id.contains('\\') {
-        return Err(format!(
-            "扩展的 id {id} 里有斜杠：它不能当文件夹的名字"
-        ));
+        return Err(format!("扩展的 id {id} 里有斜杠：它不能当文件夹的名字"));
     }
     if id.contains(':') {
         // A colon is a drive letter or a stream on Windows: a name with one
@@ -129,9 +123,28 @@ fn is_a_name_of_windows(id: &str) -> bool {
     let stem = id.split('.').next().unwrap_or(id).to_ascii_uppercase();
     matches!(
         stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6"
-            | "COM7" | "COM8" | "COM9" | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6"
-            | "LPT7" | "LPT8" | "LPT9"
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
     )
 }
 
@@ -210,8 +223,8 @@ pub fn is_in(folder: &Path, parent: &Path) -> bool {
 /// Copies a folder and everything in it.
 fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|error| format!("{} 建不出来：{error}", to.display()))?;
-    let entries = std::fs::read_dir(from)
-        .map_err(|error| format!("{} 读不出来：{error}", from.display()))?;
+    let entries =
+        std::fs::read_dir(from).map_err(|error| format!("{} 读不出来：{error}", from.display()))?;
     for entry in entries {
         let entry = entry.map_err(|error| format!("{} 读不出来：{error}", from.display()))?;
         let path = entry.path();
@@ -230,8 +243,7 @@ fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Takes a folder away, with everything in it.
 fn remove_folder(folder: &Path) -> Result<(), String> {
-    std::fs::remove_dir_all(folder)
-        .map_err(|error| format!("{} 删不掉：{error}", folder.display()))
+    std::fs::remove_dir_all(folder).map_err(|error| format!("{} 删不掉：{error}", folder.display()))
 }
 
 #[cfg(test)]
@@ -267,7 +279,10 @@ mod tests {
 
         let installed = install(&source, &folder, &[]).expect("the extension is installed");
         assert_eq!(installed.manifest.id(), "my-tool");
-        assert!(installed.folder.join(FILE_NAME).is_file(), "the manifest came along");
+        assert!(
+            installed.folder.join(FILE_NAME).is_file(),
+            "the manifest came along"
+        );
         assert!(
             installed.folder.join("main.js").is_file(),
             "the program came along"
@@ -342,10 +357,7 @@ mod tests {
             said.contains("C:/somewhere/else/one"),
             "the place of the other one is said: {said}"
         );
-        assert!(
-            !folder.join("one").exists(),
-            "the second copy was not made"
-        );
+        assert!(!folder.join("one").exists(), "the second copy was not made");
     }
 
     #[test]
