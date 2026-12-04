@@ -51,6 +51,9 @@ pub fn lines(
     line_height: f32,
     arrows: &[FoldArrow],
 ) -> Vec<GutterLine> {
+    if buffer.is_empty() {
+        return Vec::new();
+    }
     let mut previous: Option<usize> = None;
     visual
         .iter()

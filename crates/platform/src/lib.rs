@@ -6711,7 +6711,7 @@ impl NativeApplication {
             }
             // The strip with the line numbers: the arrow of a region is in it,
             // and a click on the arrow folds the region or opens it again.
-            if place.gutter.contains(cursor) {
+            if place.gutter.size.width > 0.0 && place.gutter.contains(cursor) {
                 self.press_gutter(cursor, column, &layout);
                 return;
             }
@@ -9019,7 +9019,7 @@ impl NativeApplication {
         } else {
             0.0
         };
-        let layout = WindowLayout::custom(
+        let mut layout = WindowLayout::custom(
             size,
             bottom,
             self.sidebar.is_open() && !self.zen_mode,
@@ -9031,6 +9031,12 @@ impl NativeApplication {
             self.zen_mode,
             self.centered_layout,
         );
+        for (index, column) in layout.columns.iter_mut().enumerate() {
+            let pane = self.groups.front_of(index).and_then(|tab| self.panes.get(tab));
+            if pane.is_none_or(|pane| pane.editor.buffer().is_empty()) {
+                column.hide_gutter();
+            }
+        }
         self.write_the_layout_out(&layout);
         layout
     }
@@ -18733,6 +18739,23 @@ mod tests {
         // line.
         pane.editor.insert("\nfour").expect("the text goes in");
         assert_eq!(pane.view.minimap(pane.editor.buffer()).len(), 4);
+    }
+
+    #[test]
+    fn an_empty_document_gives_the_gutter_space_back_to_the_body() {
+        let mut app = NativeApplication::new(None).expect("the application starts");
+        let size = Size::new(1280.0, 800.0);
+        let empty = *app.window_layout(size).column(0).unwrap();
+        assert_eq!(empty.gutter.size.width, 0.0);
+        assert_eq!(empty.body.origin.x, empty.gutter.origin.x);
+
+        app.editor_mut().load_text("text");
+        let populated = *app.window_layout(size).column(0).unwrap();
+        assert_eq!(populated.gutter.size.width, layout::GUTTER_WIDTH);
+        assert_eq!(populated.body.max_x(), empty.body.max_x());
+
+        app.editor_mut().load_text("");
+        assert_eq!(*app.window_layout(size).column(0).unwrap(), empty);
     }
 
     #[test]

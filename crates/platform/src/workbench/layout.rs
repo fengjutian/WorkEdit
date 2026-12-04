@@ -84,6 +84,12 @@ pub struct ColumnLayout {
 }
 
 impl ColumnLayout {
+    pub fn hide_gutter(&mut self) {
+        self.body.origin.x = self.gutter.origin.x;
+        self.body.size.width += self.gutter.size.width;
+        self.gutter.size.width = 0.0;
+    }
+
     /// The column in one place.
     ///
     /// The strip of tabs starts at the top of the column; the text of the
@@ -181,7 +187,7 @@ impl WindowLayout {
             "breadcrumbsHeight": breadcrumbs::HEIGHT,
             "activityBarWidth": self.activity_bar.size.width,
             "sidebarWidth": self.sidebar.size.width,
-            "gutterWidth": GUTTER_WIDTH,
+            "gutterWidth": column.map_or(0.0, |column| column.gutter.size.width),
             "statusBarHeight": STATUS_BAR_HEIGHT,
             "gap": GAP,
             // The room that is kept at the bottom for the panel of a task or
