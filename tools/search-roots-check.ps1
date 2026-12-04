@@ -231,10 +231,26 @@ function Send-Key([int]$virtualKey) {
     Start-Sleep -Milliseconds 60
 }
 
+# The key of one character.
+#
+# The code of a letter is not the key of the letter: the letters are in the
+# row of the letters of the keyboard, and the numbers of the code of a
+# letter are the keys of the small keyboard. A word that is typed with the
+# codes of its letters goes into the small keyboard, and the word never
+# reaches the box of the search.
+function Get-VirtualKey([char]$character) {
+    if ($character -eq ' ') { return 0x20 }
+    $code = [int][char]$character
+    if ($code -ge 97 -and $code -le 122) { return 0x41 + ($code - 97) }
+    if ($code -ge 65 -and $code -le 90) { return 0x41 + ($code - 65) }
+    if ($code -ge 48 -and $code -le 57) { return 0x30 + ($code - 48) }
+    throw "the check cannot press the key $character"
+}
+
 # Types a word, one letter at a time.
 function Send-Word([string]$word) {
     foreach ($letter in $word.ToCharArray()) {
-        Send-Key ([int][char]$letter)
+        Send-Key (Get-VirtualKey $letter)
     }
 }
 
@@ -496,12 +512,18 @@ try {
         # The results are in the side bar, one row for every file and one
         # for every place in it. The files are told apart by the row of the
         # file that holds them.
+        #
+        # The rows under the box of the search are: the title of the search,
+        # then the name of the first file and its place, then the name of
+        # the second file and its place. So the name of the first file is
+        # the second row under the box, and the name of the second file is
+        # the fourth.
         $foundRows = Count-InkRows $found.Bitmap ($found.Left + $sideLeft) ($found.Top + $sideTop) $sideWidth $sideHeight $SIDEBAR_RGB 2
         Write-Host "rows of text in the side bar: $foundRows"
 
-        $firstTop = $found.Top + $sideTop + (To-Screen ($ROW_HEIGHT * 1))
+        $firstTop = $found.Top + $sideTop + (To-Screen ($SEARCH_BOX_HEIGHT + $ROW_HEIGHT * 1))
         $first = Count-Ink $found.Bitmap ($found.Left + $sideLeft) $firstTop $sideWidth (To-Screen $ROW_HEIGHT) $SIDEBAR_RGB 2
-        $secondTop = $found.Top + $sideTop + (To-Screen ($ROW_HEIGHT * 3))
+        $secondTop = $found.Top + $sideTop + (To-Screen ($SEARCH_BOX_HEIGHT + $ROW_HEIGHT * 3))
         $second = Count-Ink $found.Bitmap ($found.Left + $sideLeft) $secondTop $sideWidth (To-Screen $ROW_HEIGHT) $SIDEBAR_RGB 2
         Write-Host "pixels of the places: $first in the first file, $second in the second file"
 
