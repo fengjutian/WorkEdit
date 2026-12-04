@@ -77,11 +77,42 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
 
+      # The check of the agent panel drives the editor against the real agent
+      # endpoint of the sibling repository: the mock endpoint imports the
+      # `AcpAgentServer` from it, so it has to be built. Without it the check
+      # says "not verified" and the run has no evidence of the panel of the
+      # agent at all.
+      #
+      # The two repositories are public, so the sibling one is checked out
+      # without a token.
+      #
+      # These two steps do not stop the run when they fail: the other twenty
+      # seven checks have nothing to do with the agent, and one repository
+      # that does not build must not take the whole window with it. The check
+      # says "not verified" when the endpoint is not there, and that is what
+      # the report says.
+      - name: Check the parent repository out
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: fengjutian/DocuFlowAI
+          path: parent
+
+      - name: Build the agent endpoint
+        continue-on-error: true
+        working-directory: parent/codeweaver-hermes-lab
+        run: |
+          npm ci
+          npm run build
+
       - name: Run the checks that need the desktop
         run: pwsh -File tools/run-window-regression.ps1 -Group window -SkipBuild
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
+          # The endpoint of the agent is found through this: the mock imports
+          # the real server from it, and the check reads it from there too.
+          CODEWEAVER_REPO_ROOT: ${{ github.workspace }}/parent
 
       - name: Keep the report
         if: always()
