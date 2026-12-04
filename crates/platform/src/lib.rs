@@ -5192,6 +5192,29 @@ impl NativeApplication {
         buttons: &[sidebar::TitleButton],
     ) {
         if let Some(button) = sidebar::hit_button(buttons, point) {
+            if button.command == sidebar::MORE_COMMAND {
+                let context = self.command_context();
+                let keys = self.command_context_keys();
+                let actions = self.the_actions_of_the_title_bar().into_iter()
+                    .filter(|action| !buttons.iter().any(|button| button.command == action.command))
+                    .map(|action| {
+                        let requires_selection = matches!(
+                            action.command.as_str(), "explorer.rename" | "explorer.delete"
+                        );
+                        let enabled = (!requires_selection || self.explorer_selection.is_some())
+                            && self.commands.is_enabled_with(&action.command, &context, &keys);
+                        ExplorerMenuAction::Command {
+                            id: action.command,
+                            title: action.title,
+                            enabled,
+                        }
+                    })
+                    .collect();
+                self.take_the_keyboard_from_the_terminal();
+                self.agent_input_focused = false;
+                self.explorer_menu = Some(ExplorerMenu::overflow(button.rect, actions));
+                return;
+            }
             let command = button.command.clone();
             self.run_the_command_of_the_side_bar(&command);
             return;
@@ -5282,23 +5305,6 @@ impl NativeApplication {
     /// The command of the side bar is the command of the editor: it may belong
     /// to an extension, and then the host runs it.
     fn run_the_command_of_the_side_bar(&mut self, id: &str) {
-        if id == sidebar::MORE_COMMAND {
-            self.take_the_keyboard_from_the_terminal();
-            self.agent_input_focused = false;
-            let mut registry = commands::CommandRegistry::new();
-            for action in self.the_actions_of_the_title_bar() {
-                if let Some(command) = self.commands.get(&action.command) {
-                    let _ = registry.register(command.clone());
-                }
-            }
-            self.palette = Some(CommandPalette::open(
-                &registry,
-                &self.command_context(),
-                &self.command_context_keys(),
-                &self.translator,
-            ));
-            return;
-        }
         if self.commands.get(id).is_none() {
             self.status = Some(format!("没有这条命令：{id}"));
             self.note(&format!("没有这条命令：{id}"));
@@ -6860,6 +6866,12 @@ impl NativeApplication {
     }
 
     fn run_explorer_menu_action(&mut self, menu: &ExplorerMenu, action: ExplorerMenuAction) {
+        if let ExplorerMenuAction::Command { id, enabled, .. } = &action {
+            if *enabled {
+                self.run_the_command_of_the_side_bar(id);
+            }
+            return;
+        }
         self.explorer_selection = Some(menu.path.clone());
         let command = match action {
             ExplorerMenuAction::Copy => return self.remember_explorer_clipboard(false),
@@ -6874,6 +6886,7 @@ impl NativeApplication {
             ExplorerMenuAction::NewFolder => "newFolder",
             ExplorerMenuAction::Rename => "rename",
             ExplorerMenuAction::Delete => "delete",
+            ExplorerMenuAction::Command { .. } => unreachable!(),
         };
         if matches!(action, ExplorerMenuAction::NewFile | ExplorerMenuAction::NewFolder) {
             self.explorer_selection = Some(menu.target_directory().to_path_buf());
@@ -6888,8 +6901,11 @@ impl NativeApplication {
             Key::Named(NamedKey::ArrowDown) => { menu.select_next(); self.explorer_menu = Some(menu); }
             Key::Named(NamedKey::ArrowUp) => { menu.select_previous(); self.explorer_menu = Some(menu); }
             Key::Named(NamedKey::Enter) => {
-                let action = menu.selected();
-                self.run_explorer_menu_action(&menu, action);
+                if let Some(action) = menu.selected() {
+                    self.run_explorer_menu_action(&menu, action);
+                } else {
+                    self.explorer_menu = Some(menu);
+                }
             }
             _ => self.explorer_menu = Some(menu),
         }

@@ -4,7 +4,7 @@ use codeweaver_render::{FrameScene, Point, Rect, TextFamily, TextStyle};
 
 use crate::theme::Palette;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Preview,
     Copy,
@@ -15,10 +15,15 @@ pub enum Action {
     NewFolder,
     Rename,
     Delete,
+    Command { id: String, title: String, enabled: bool },
 }
 
 impl Action {
-    fn label(self) -> &'static str {
+    fn enabled(&self) -> bool {
+        !matches!(self, Self::Command { enabled: false, .. })
+    }
+
+    fn label(&self) -> &str {
         match self {
             Self::Preview => "预览文件",
             Self::Copy => "复制",
@@ -29,6 +34,7 @@ impl Action {
             Self::NewFolder => "新建文件夹",
             Self::Rename => "重命名",
             Self::Delete => "删除",
+            Self::Command { title, .. } => title,
         }
     }
 }
@@ -38,7 +44,7 @@ pub struct ExplorerMenu {
     pub path: PathBuf,
     pub origin: Point,
     actions: Vec<Action>,
-    selected: usize,
+    selected: Option<usize>,
 }
 
 impl ExplorerMenu {
@@ -51,7 +57,17 @@ impl ExplorerMenu {
         }
         actions.extend([Action::Rename, Action::Delete]);
         actions.extend([Action::Copy, Action::Cut, Action::Paste, Action::CopyPath]);
-        Self { path, origin, actions, selected: 0 }
+        Self { path, origin, actions, selected: Some(0) }
+    }
+
+    pub fn overflow(anchor: Rect, actions: Vec<Action>) -> Self {
+        let selected = actions.iter().position(Action::enabled);
+        Self {
+            path: PathBuf::new(),
+            origin: Point { x: anchor.origin.x, y: anchor.max_y() },
+            actions,
+            selected,
+        }
     }
 
     pub fn target_directory(&self) -> &Path {
@@ -63,15 +79,23 @@ impl ExplorerMenu {
     }
 
     pub fn select_next(&mut self) {
-        self.selected = (self.selected + 1).min(self.actions.len().saturating_sub(1));
+        let start = self.selected.map_or(0, |index| index + 1);
+        if let Some(index) = (start..self.actions.len()).find(|&i| self.actions[i].enabled()) {
+            self.selected = Some(index);
+        }
     }
 
     pub fn select_previous(&mut self) {
-        self.selected = self.selected.saturating_sub(1);
+        if let Some(index) = (0..self.selected.unwrap_or(self.actions.len()))
+            .rev()
+            .find(|&i| self.actions[i].enabled())
+        {
+            self.selected = Some(index);
+        }
     }
 
-    pub fn selected(&self) -> Action {
-        self.actions[self.selected]
+    pub fn selected(&self) -> Option<Action> {
+        self.selected.map(|index| self.actions[index].clone())
     }
 
     pub fn hit(&self, point: Point, viewport: Rect) -> Option<Action> {
@@ -79,8 +103,11 @@ impl ExplorerMenu {
         if !rect.contains(point) {
             return None;
         }
-        let row = ((point.y - rect.origin.y - 4.0) / 25.0).floor() as usize;
-        self.actions.get(row).copied()
+        let row = ((point.y - rect.origin.y - 4.0) / 25.0).floor();
+        if row < 0.0 {
+            return None;
+        }
+        self.actions.get(row as usize).filter(|action| action.enabled()).cloned()
     }
 }
 
@@ -105,13 +132,19 @@ pub fn draw(scene: &mut FrameScene, viewport: Rect, menu: &ExplorerMenu, theme: 
     );
     for (index, action) in menu.actions.iter().enumerate() {
         let row = Rect::new(rect.origin.x + 4.0, rect.origin.y + 4.0 + index as f32 * 25.0, rect.size.width - 8.0, 25.0);
-        if index == menu.selected {
+        if Some(index) == menu.selected {
             // The thing that is picked is the one that stands out.
             scene.push_overlay_quad(row, theme.window.menu_selection_background, rect);
         }
         scene.push_overlay_text(action.label(), Rect::new(row.origin.x + 10.0, row.origin.y + 3.0, row.size.width - 20.0, 20.0), TextStyle {
             clip: rect,
-            color: theme.window.menu_foreground,
+            color: if !action.enabled() {
+                theme.window.disabled_foreground
+            } else if Some(index) == menu.selected {
+                theme.window.menu_selection_foreground
+            } else {
+                theme.window.menu_foreground
+            },
             font_size: 13.0,
             line_height: 19.0,
             family: TextFamily::SansSerif,
@@ -124,6 +157,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn overflow_is_anchored_and_skips_disabled_commands() {
+        let anchor = Rect::new(100.0, 30.0, 24.0, 22.0);
+        let viewport = Rect::new(0.0, 0.0, 800.0, 600.0);
+        let disabled = Action::Command {
+            id: "explorer.rename".to_owned(),
+            title: "重命名".to_owned(),
+            enabled: false,
+        };
+        let enabled = Action::Command {
+            id: "explorer.refresh".to_owned(),
+            title: "刷新".to_owned(),
+            enabled: true,
+        };
+        let mut menu = ExplorerMenu::overflow(anchor, vec![disabled, enabled.clone()]);
+        assert_eq!(menu_rect(&menu, viewport).origin.y, anchor.max_y());
+        assert_eq!(menu.hit(Point { x: 110.0, y: 60.0 }, viewport), None);
+        menu.select_previous();
+        assert_eq!(menu.selected(), Some(enabled));
+    }
+
+    #[test]
     fn a_file_has_only_file_actions() {
         let menu = ExplorerMenu::new(PathBuf::from("src/main.rs"), Point { x: 10.0, y: 10.0 });
         assert_eq!(menu.actions, vec![Action::Preview, Action::Rename, Action::Delete,
@@ -134,10 +188,10 @@ mod tests {
     fn keyboard_selection_moves_through_the_menu() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let mut menu = ExplorerMenu::new(root, Point { x: 10.0, y: 10.0 });
-        assert_eq!(menu.selected(), Action::NewFile);
+        assert_eq!(menu.selected(), Some(Action::NewFile));
         menu.select_next();
-        assert_eq!(menu.selected(), Action::NewFolder);
+        assert_eq!(menu.selected(), Some(Action::NewFolder));
         menu.select_previous();
-        assert_eq!(menu.selected(), Action::NewFile);
+        assert_eq!(menu.selected(), Some(Action::NewFile));
     }
 }
