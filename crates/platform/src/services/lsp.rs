@@ -128,6 +128,7 @@ pub fn language_id(language: Language) -> &'static str {
         Language::TypeScript => "typescript",
         Language::Tsx => "typescriptreact",
         Language::Json => "json",
+        Language::Html => "html",
         Language::C => "c",
         Language::Cpp => "cpp",
         Language::Go => "go",

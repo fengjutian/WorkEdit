@@ -57,7 +57,7 @@ impl HighlightKind {
         Some(match kind {
             "keyword" => HighlightKind::Keyword,
             "function" => HighlightKind::Function,
-            "type" => HighlightKind::Type,
+            "type" | "tag" => HighlightKind::Type,
             "string" => HighlightKind::String,
             "number" => HighlightKind::Number,
             "comment" => HighlightKind::Comment,

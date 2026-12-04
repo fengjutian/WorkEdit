@@ -39,6 +39,8 @@ pub const TAB_BAR_HEIGHT: f32 = 34.0;
 pub const STATUS_BAR_HEIGHT: f32 = 22.0;
 /// The width of the strip the line numbers are drawn in.
 pub const GUTTER_WIDTH: f32 = 44.0;
+/// Breathing room between the gutter and the code.
+pub const BODY_INSET: f32 = 8.0;
 /// The space between the side bar and the text of the document.
 const GAP: f32 = 4.0;
 
@@ -85,7 +87,7 @@ pub struct ColumnLayout {
 
 impl ColumnLayout {
     pub fn hide_gutter(&mut self) {
-        self.body.origin.x = self.gutter.origin.x;
+        self.body.origin.x = self.gutter.origin.x + BODY_INSET;
         self.body.size.width += self.gutter.size.width;
         self.gutter.size.width = 0.0;
     }
@@ -100,21 +102,22 @@ impl ColumnLayout {
         let top = y + TAB_BAR_HEIGHT + breadcrumbs::HEIGHT;
         let text_height = (height - TAB_BAR_HEIGHT - breadcrumbs::HEIGHT).max(1.0);
         let gutter = Rect::new(x + GAP, top, GUTTER_WIDTH, text_height);
+        let text_left = gutter.max_x() + BODY_INSET;
         let (body, minimap) = if width >= MINIMAP_MIN_WIDTH {
             let minimap = Rect::new(x + width - minimap::WIDTH, top, minimap::WIDTH, text_height);
             let body = Rect::new(
-                gutter.max_x(),
+                text_left,
                 top,
-                (minimap.origin.x - minimap::GAP - gutter.max_x()).max(1.0),
+                (minimap.origin.x - minimap::GAP - text_left).max(1.0),
                 text_height,
             );
             (body, Some(minimap))
         } else {
             (
                 Rect::new(
-                    gutter.max_x(),
+                    text_left,
                     top,
-                    (x + width - gutter.max_x()).max(1.0),
+                    (x + width - text_left).max(1.0),
                     text_height,
                 ),
                 None,
@@ -523,7 +526,7 @@ mod tests {
         // The text of the document starts below the tabs and the row that
         // says where the file is, and to the right of the line numbers.
         assert_eq!(numbers["textTop"], MENU_BAR_HEIGHT + TAB_BAR_HEIGHT + breadcrumbs::HEIGHT);
-        assert_eq!(numbers["textLeft"], ACTIVITY_BAR_WIDTH + SIDEBAR_WIDTH + GAP + GUTTER_WIDTH);
+        assert_eq!(numbers["textLeft"], ACTIVITY_BAR_WIDTH + SIDEBAR_WIDTH + GAP + GUTTER_WIDTH + BODY_INSET);
         assert_eq!(numbers["statusBarTop"], 800.0 - STATUS_BAR_HEIGHT);
         // The room at the bottom is kept for the panel of a task.
         assert_eq!(numbers["bottomHeight"], 0.0);
@@ -652,7 +655,7 @@ mod tests {
         let layout = WindowLayout::of(size(), 0.0, true, &one());
         let column = layout.column(0).expect("there is a column");
         assert_eq!(column.gutter.size.width, GUTTER_WIDTH);
-        assert_eq!(column.body.origin.x, column.gutter.max_x());
+        assert_eq!(column.body.origin.x, column.gutter.max_x() + BODY_INSET);
     }
 
     #[test]

@@ -14951,6 +14951,7 @@ fn language_label(language: Option<Language>) -> &'static str {
         Some(Language::TypeScript) => "TypeScript",
         Some(Language::Tsx) => "TypeScript React",
         Some(Language::Json) => "JSON",
+        Some(Language::Html) => "HTML",
         Some(Language::C) => "C",
         Some(Language::Cpp) => "C++",
         Some(Language::Go) => "Go",
@@ -15425,7 +15426,7 @@ fn push_the_text_of_a_column(
     // the surface turns them back into the colours of the theme.
     scene.push_quad(body, theme.window.editor_background, viewport);
     scene.push_quad(
-        Rect::new(body.origin.x, body.origin.y, 3.0, body.size.height),
+        Rect::new(layout.gutter.max_x(), body.origin.y, 1.0, body.size.height),
         theme.window.focus_border,
         viewport,
     );
@@ -18432,6 +18433,7 @@ mod tests {
                 + layout::SIDEBAR_WIDTH
                 + 4.0
                 + layout::GUTTER_WIDTH
+                + layout::BODY_INSET
         );
         assert_eq!(
             numbers["columns"][0]["gutter"]["x"],
@@ -18776,7 +18778,7 @@ mod tests {
         let size = Size::new(1280.0, 800.0);
         let empty = *app.window_layout(size).column(0).unwrap();
         assert_eq!(empty.gutter.size.width, 0.0);
-        assert_eq!(empty.body.origin.x, empty.gutter.origin.x);
+        assert_eq!(empty.body.origin.x, empty.gutter.origin.x + layout::BODY_INSET);
 
         app.editor_mut().load_text("text");
         let populated = *app.window_layout(size).column(0).unwrap();
@@ -24356,14 +24358,30 @@ mod tests {
     }
 
     #[test]
-    fn another_panel_does_not_open_over_the_console() {
+    fn the_console_keeps_the_keyboard_until_a_command_key_comes() {
         let mut app = NativeApplication::new(None).expect("the application starts");
         app.console = Some(Console::new());
-        // Ctrl+Shift+F asks for the search panel: the console is a panel of
-        // its own, and a second one must not open over it.
+        app.select_bottom_tab(BottomTab::DebugConsole);
+        // The console has the keyboard: a letter goes into it, and not into
+        // the document behind it.
+        assert!(app.handle_console_key(&character("x"), Some("x")));
+        assert_eq!(
+            app.console.as_ref().expect("the console is open").input().field().text(),
+            "x"
+        );
+        // A key that runs a command takes the keyboard back: the console
+        // gives it up, and the command runs. The console is a panel of the
+        // bottom now, and the panel of the command is in the side bar: they
+        // are not on top of each other.
         app.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
-        assert!(!app.run_the_command_of_the_key(&character("f")));
-        assert!(app.search.is_none(), "the search panel stays closed");
+        assert!(
+            !app.handle_console_key(&character("f"), None),
+            "the key belongs to the command, not to the console"
+        );
+        assert!(
+            !app.console_has_focus,
+            "the keyboard went back to the editor"
+        );
     }
 
     /// A project with one file and, when asked for, a launch.json.
