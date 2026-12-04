@@ -8,6 +8,8 @@
 //! the file that is open decides which repository is meant.
 
 use std::{
+    collections::BTreeMap,
+    ops::Range,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -283,6 +285,172 @@ pub fn diff(root: &Path, path: &str, staged: bool) -> Result<String, String> {
     args.push("--".to_owned());
     args.push(path.to_owned());
     run(root, &args)
+}
+
+/// What happened to one line of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineChange {
+    /// The line is new: it was not in the file before.
+    Added,
+    /// The line took the place of another line.
+    Modified,
+    /// The line is gone: it was in the file and is not there any more.
+    Deleted,
+}
+
+/// One piece of a change: the lines that were taken away, and the lines that
+/// took their place.
+///
+/// The lines are counted from one. A side that is empty says where the
+/// change was made: the lines that were taken away are the ones that start
+/// after the line the range ends at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hunk {
+    /// The lines of the file as it was.
+    pub old: Range<usize>,
+    /// The lines of the file as it is now.
+    pub new: Range<usize>,
+}
+
+/// The lines of a file that a change touched.
+///
+/// The change is kept as the pieces git gave it: every piece says which
+/// lines were taken away and which lines took their place.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LineChanges {
+    /// The pieces of the change, in the order git gave them.
+    pub hunks: Vec<Hunk>,
+}
+
+impl LineChanges {
+    /// The lines that are new: the lines of the file as it is now that were
+    /// not there before.
+    pub fn added(&self) -> Vec<Range<usize>> {
+        let mut lines = Vec::new();
+        for hunk in &self.hunks {
+            if hunk.old.is_empty() {
+                lines.push(hunk.new.clone());
+            } else if hunk.new.len() > hunk.old.len() {
+                // The lines that are more than the lines that were taken
+                // away are new: the rest took the place of the old ones.
+                let start = hunk.new.start + hunk.old.len();
+                lines.push(start..hunk.new.end);
+            }
+        }
+        lines
+    }
+
+    /// The lines that took the place of other lines.
+    pub fn modified(&self) -> Vec<Range<usize>> {
+        let mut lines = Vec::new();
+        for hunk in &self.hunks {
+            if hunk.old.is_empty() || hunk.new.is_empty() {
+                continue;
+            }
+            let count = hunk.old.len().min(hunk.new.len());
+            lines.push(hunk.new.start..hunk.new.start + count);
+        }
+        lines
+    }
+
+    /// The lines that are gone: the lines of the file as it was that are not
+    /// there any more.
+    pub fn deleted(&self) -> Vec<Range<usize>> {
+        let mut lines = Vec::new();
+        for hunk in &self.hunks {
+            if !hunk.old.is_empty() {
+                lines.push(hunk.old.clone());
+            }
+        }
+        lines
+    }
+
+    /// The marks of the lines of the file as it is now, by the number of the
+    /// line.
+    ///
+    /// A line that was taken away has no line of its own in the file as it
+    /// is now: its mark is put on the line above the place where the lines
+    /// were taken away, because that is the line where the change was made.
+    pub fn marks(&self) -> BTreeMap<usize, LineChange> {
+        let mut marks = BTreeMap::new();
+        for hunk in &self.hunks {
+            if hunk.old.is_empty() {
+                for line in hunk.new.clone() {
+                    marks.insert(line, LineChange::Added);
+                }
+            } else if hunk.new.is_empty() {
+                marks.insert(hunk.new.start.max(1), LineChange::Deleted);
+            } else {
+                let count = hunk.old.len().min(hunk.new.len());
+                for line in hunk.new.start..hunk.new.start + count {
+                    marks.insert(line, LineChange::Modified);
+                }
+                for line in hunk.new.start + count..hunk.new.end {
+                    marks.insert(line, LineChange::Added);
+                }
+            }
+        }
+        marks
+    }
+}
+
+/// Reads the changed lines out of a unified diff.
+///
+/// The diff is the one that `git diff --unified=0` gives: every piece of it
+/// says which lines were taken away and which lines took their place, and
+/// nothing else is of use here.
+///
+/// The reading is a pure calculation: git is not asked anything, and the
+/// words of git are turned into lines. That way the rules of the reading can
+/// be checked without a repository and without git.
+pub fn changed_lines(unified_diff: &str) -> LineChanges {
+    let mut hunks = Vec::new();
+    for line in unified_diff.lines() {
+        let Some(header) = line.strip_prefix("@@ ") else {
+            continue;
+        };
+        let Some((old, new)) = parse_hunk_header(header) else {
+            continue;
+        };
+        hunks.push(Hunk { old, new });
+    }
+    LineChanges { hunks }
+}
+
+/// Reads the header of one piece of a change.
+///
+/// Git writes it as `@@ -1,2 +3,4 @@`, and the count is left out when it is
+/// one: `@@ -1 +3 @@`. The words after the second `@@` are the name of the
+/// place the change was made in, and are of no use here.
+fn parse_hunk_header(header: &str) -> Option<(Range<usize>, Range<usize>)> {
+    let (old, new) = header.split_once(" +")?;
+    let old = parse_hunk_side(old.strip_prefix('-')?)?;
+    let (new, _) = new.split_once(" @@")?;
+    let new = parse_hunk_side(new)?;
+    Some((old, new))
+}
+
+/// Reads one side of the header of a piece of a change.
+fn parse_hunk_side(side: &str) -> Option<Range<usize>> {
+    let (start, count) = match side.split_once(',') {
+        Some((start, count)) => (start, count),
+        // A side without a count is one line.
+        None => (side, "1"),
+    };
+    let start: usize = start.trim().parse().ok()?;
+    let count: usize = count.trim().parse().ok()?;
+    Some(start..start + count)
+}
+
+/// The lines of a file that git knows have changed, compared to HEAD.
+///
+/// The comparison is with the commit the repository is on, so that the
+/// lines of the file that is on the disk and the lines that are in the
+/// commit are told apart. The whole change is asked for at once, and the
+/// pieces of it are told apart here.
+pub fn changed_lines_of_file(root: &Path, path: &str) -> Result<LineChanges, String> {
+    let output = run(root, &["diff", "--unified=0", "HEAD", "--", path])?;
+    Ok(changed_lines(&output))
 }
 
 /// One commit of the repository.

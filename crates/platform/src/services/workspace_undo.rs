@@ -1,4 +1,4 @@
-//! 跨文件的撤销：一次改多个文件，一次 Ctrl+Z 全退。
+//! Undo across files: one edit touches several files, one Ctrl+Z takes all of them back.
 //!
 //! 编辑器自己的 undo 栈是每个文档一个，一次编辑退一步。跨文件的编辑不一样：
 //! 工作区里做一次多文件查找替换，改的是好几个文件，退的时候也应该只按一次

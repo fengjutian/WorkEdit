@@ -32,7 +32,7 @@
 #[path = "editor/gutter.rs"] mod gutter;
 #[path = "config/hot_exit.rs"] mod hot_exit;
 #[path = "ui/icons.rs"] mod icons;
-#[path = "i18n.rs"] mod i18n;
+#[path = "i18n.rs"] pub mod i18n;
 #[path = "workbench/input.rs"] mod input;
 #[path = "config/keybindings.rs"] mod keybindings;
 #[path = "config/when.rs"] mod when;
@@ -18427,16 +18427,59 @@ mod tests {
         let layout = WindowLayout::of(Size::new(1280.0, 800.0), 0.0, true, &Shape::leaf());
         let viewport = Rect::new(0.0, 0.0, 1280.0, 800.0);
 
-        // The first thing of the view menu is the command palette.
+        // The thing that runs the command palette is looked up in the menu:
+        // the menu grows a thing above it now and then, and the palette is
+        // not always the first thing of the view menu.
         app.open_app_menu(3);
-        let menu = app.app_menu.as_ref().expect("the menu of the view is open");
-        let rect = menu_bar::menu_rect(layout.menu_bar, menu, viewport, &mut MonospaceMeasurer::new(8.0));
-        let point = Point { x: rect.origin.x + 20.0, y: rect.origin.y + 12.0 };
+        let menu = app
+            .app_menu
+            .as_ref()
+            .expect("the menu of the view is open")
+            .clone();
+        let palette = menu
+            .items()
+            .iter()
+            .position(|item| item.command == Some("workbench.commandPalette"))
+            .expect("the palette is in the view menu");
+        let point = the_place_of_the_thing(&menu, &layout, viewport, palette)
+            .expect("the thing that runs the palette is under a point");
 
         app.press_app_menu(point, &layout, viewport);
 
         assert!(app.app_menu.is_none(), "the menu is closed");
         assert!(app.palette.is_some(), "the command palette is open");
+    }
+
+    /// The place of one thing of an open menu.
+    ///
+    /// The place is found by hitting the menu with a point: the menu knows
+    /// where its things are, and a test does not have to know it.
+    fn the_place_of_the_thing(
+        menu: &menu_bar::MenuState,
+        layout: &WindowLayout,
+        viewport: Rect,
+        index: usize,
+    ) -> Option<Point> {
+        let rect = menu_bar::menu_rect(layout.menu_bar, menu, viewport, &mut MonospaceMeasurer::new(8.0));
+        let mut y = rect.origin.y;
+        while y < rect.max_y() {
+            let point = Point {
+                x: rect.origin.x + 20.0,
+                y,
+            };
+            let hit = menu_bar::hit(
+                layout.menu_bar,
+                menu,
+                point,
+                viewport,
+                &mut MonospaceMeasurer::new(8.0),
+            );
+            if hit == menu_bar::Hit::Entry(index) {
+                return Some(point);
+            }
+            y += 1.0;
+        }
+        None
     }
 
     #[test]
