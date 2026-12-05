@@ -345,23 +345,6 @@ function Region($shot, [double]$x, [double]$y, [double]$width, [double]$height) 
     }
 }
 
-# The bottom of the panel of the symbols.
-#
-# The panel is drawn over the document, and the ground of the panel is not
-# the ground of the document: the panel ends where its ground ends.
-function Get-PanelBottom($picture, [int]$left, [int]$top, [int]$limit, [int[]]$panelGround) {
-    for ($y = $top; $y -lt $top + $limit; $y++) {
-        if ($y -lt 0 -or $y -ge $picture.Height) { continue }
-        $pixel = $picture.GetPixel($left, $y)
-        if ([Math]::Abs($pixel.R - $panelGround[0]) -gt 2 -or
-            [Math]::Abs($pixel.G - $panelGround[1]) -gt 2 -or
-            [Math]::Abs($pixel.B - $panelGround[2]) -gt 2) {
-            return $y
-        }
-    }
-    return $top + $limit
-}
-
 # The rows of the list that have something written in them.
 #
 # The list is looked for in the picture instead of being counted from a
